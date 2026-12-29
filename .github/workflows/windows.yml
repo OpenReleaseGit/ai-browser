@@ -1,0 +1,80 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+    paths: [core/**, host/**, ui/**, assets/**, tools/**, .github/workflows/windows.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: windows
+  cancel-in-progress: true
+env:
+  BLOOD: 0.0.26
+  CEF: 152.0.6
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get Blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory build\get | Out-Null
+          gh release view --repo anomalyco/blood "v$env:BLOOD" --json assets --jq '.assets[].name'
+          gh release download --repo anomalyco/blood "v$env:BLOOD" --dir build\get --pattern "*windows-x86_64.zip" --pattern "*SHA256SUMS*"
+          $zip = Get-Item build\get\*windows-x86_64.zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if (!(Select-String -Path build\get\*SHA256SUMS* -Pattern $hash -Quiet)) { throw "Blood does not match its checksum" }
+          Expand-Archive $zip build\blood
+          $exe = Get-ChildItem build\blood -Recurse -Filter blood.exe | Select-Object -First 1
+          $exe.DirectoryName >> $env:GITHUB_PATH
+      - name: Get Chromium
+        run: |
+          $all = Invoke-RestMethod https://cef-builds.spotifycdn.com/index.json
+          $v = $all.windows64.versions | Where-Object { $_.cef_version -like "$env:CEF+*" } | Select-Object -First 1
+          $f = $v.files | Where-Object type -eq minimal
+          Write-Host $v.cef_version $f.name
+          Invoke-WebRequest "https://cef-builds.spotifycdn.com/$([uri]::EscapeDataString($f.name))" -OutFile cef.tar.bz2
+          if ((Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash -ne $f.sha1) { throw "CEF does not match its checksum" }
+          New-Item -ItemType Directory build\sdk | Out-Null
+          & "$env:SystemRoot\System32\tar.exe" -xf cef.tar.bz2 -C build\sdk --strip-components 1
+          if ($LASTEXITCODE) { throw "tar failed" }
+          Get-ChildItem build\sdk, build\sdk\Release | Format-Table Name, Length
+      - name: Build
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
+          clang-cl --version
+          blood --version
+          tools\build-windows.ps1 -Cef build\sdk
+      - name: Try it
+        run: tools\try-windows.ps1
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: build/shots
+          if-no-files-found: ignore
+      - name: Make the installer
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Q "/DVersion=0.1.$env:GITHUB_RUN_NUMBER" tools\setup.iss
+          if ($LASTEXITCODE) { throw "the installer did not build" }
+          Compress-Archive build\windows\* build\Kinglet-portable.zip
+          Get-Item build\KingletSetup.exe, build\Kinglet-portable.zip | Format-Table Name, Length
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v0.1.$env:GITHUB_RUN_NUMBER"
+          gh release create $tag build\KingletSetup.exe build\Kinglet-portable.zip --target $env:GITHUB_SHA --prerelease --title "Kinglet $tag" --notes "Early test build for 64-bit Windows 10 and 11. Run KingletSetup.exe to install, or unpack the zip and open kinglet.exe. The files are not signed, so Windows SmartScreen shows a warning."
+          if ($LASTEXITCODE) { throw "publishing failed" }

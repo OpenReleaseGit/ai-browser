@@ -39,7 +39,7 @@ std::string ExeDir() {
   std::string s = Slash(U(std::wstring(b, n)));
   return s.substr(0, s.rfind('/'));
 }
-std::string DataDir() { return Known(FOLDERID_LocalAppData).replace(0, 0, "") + "/Kinglet"; }
+std::string DataDir() { return Known(FOLDERID_LocalAppData) + "/Kinglet"; }
 std::string DownloadsDir() { return Known(FOLDERID_Downloads); }
 std::filesystem::path FsPath(const std::string& s) { return W(s); }
 void* CoreSymbol(const char* name) {

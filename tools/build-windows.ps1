@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Force $Out, build\obj | Out-Null
 $Out = (Resolve-Path $Out).Path
 
 if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
-  cmake -S $Cef -B build\cef -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+  cmake -S $Cef -B build\cef -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
@@ -18,7 +18,7 @@ clang-cl @flags /c host\host.cc /Fobuild\obj\host.obj
 clang-cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
 lld-link /nologo /dll "/out:$Out\kinglet.dll" build\obj\host.obj build\obj\platform.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
-  user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib
+  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib
 
 # Any 64-bit processor, not only those with AVX2.
 $env:BLOOD_CPU = "x86-64"

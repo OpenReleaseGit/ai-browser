@@ -1,0 +1,80 @@
+/// Small JSON helpers: `Obj` writes one object, `flat` reads one.
+namespace kinglet.json
+
+pub struct Obj { priv out: std.bytes.Bytes, priv first: bool }
+
+pub fn Obj.new() -> Obj {
+    let out = std.bytes.Bytes.new()
+    out.push_byte('{')
+    Obj { out, first: true }
+}
+/// An object that starts with `"t": kind`, which is how every message to a page begins.
+pub fn Obj.of(kind: str) -> Obj {
+    let o = Obj.new()
+    o.text("t", kind)
+    o
+}
+priv fn Obj.key(mut o: Obj, k: str) {
+    if !o.first { o.out.push_byte(',') }
+    o.first = false
+    std.json.push_str(mut o.out, k)
+    o.out.push_byte(':')
+}
+pub fn Obj.text(mut o: Obj, k: str, v: str) { o.key(k); std_push(mut o.out, v) }
+priv fn std_push(mut out: std.bytes.Bytes, v: str) { std.json.push_str(mut out, v) }
+pub fn Obj.num(mut o: Obj, k: str, v: i64) { o.key(k); o.out.push_i64(v) }
+pub fn Obj.flag(mut o: Obj, k: str, v: bool) { o.key(k); o.out.push_str(if v { "true" } else { "false" }) }
+/// `v` is already JSON.
+pub fn Obj.raw(mut o: Obj, k: str, v: str) { o.key(k); o.out.push_str(v) }
+pub fn Obj.end(move o: Obj) -> str {
+    o.out.push_byte('}')
+    std.text.from_utf8_lossy(o.out)
+}
+
+pub fn list(items: Vec<str>) -> str {
+    let out = "["
+    out.push(std.text.join(items, ","))
+    out.push("]")
+    out
+}
+
+/// The members of an object as text: strings unescaped, everything else as it was written.
+pub fn flat(text: str) -> Map<str, str> {
+    let m: Map<str, str> = Map.new()
+    try {
+        let c = std.json.Cursor.new(text)
+        while c.next_field()? is .Some(f) { m.insert(f.key_str()?, plain(f.value)?) }
+    } catch { std.json.Bad { .. } => {} }
+    m
+}
+
+priv fn plain(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    if c.kind()? is .Str { c.as_str()? } else { std.text.from_utf8_lossy(c.raw()?) }
+}
+
+pub fn get(m: Map<str, str>, k: str) -> str { m.get_cloned(k) ?? "" }
+pub fn int(m: Map<str, str>, k: str) -> i64 { std.num.parse_i64(get(m, k)) ?? 0 }
+pub fn yes(m: Map<str, str>, k: str) -> bool { get(m, k) == "true" }
+
+/// The objects of an array, each as its own text.
+pub fn items(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    try {
+        let c = std.json.Cursor.new(text)
+        while c.next_elem()? is .Some(e) { out.push(std.text.from_utf8_lossy(e.raw()?)) }
+    } catch { std.json.Bad { .. } => {} }
+    out
+}
+
+test "write, then read back" {
+    let o = Obj.of("x")
+    o.text("a", "say \"hi\"\n\u{1F426}")
+    o.num("n", -5)
+    o.flag("f", true)
+    o.raw("l", list(["1", "\"two\""]))
+    let m = flat(o.end())
+    assert get(m, "a") == "say \"hi\"\n\u{1F426}"
+    assert int(m, "n") == -5 && yes(m, "f") && get(m, "l") == "[1,\"two\"]" && get(m, "none") == ""
+    assert flat("[broken").len() == 0
+    assert items("[{\"a\":1}, 2]") == ["{\"a\":1}", "2"]
+}

@@ -1,0 +1,652 @@
+/// The main loop's two halves: what the engine reports, and what the person does in our own pages.
+namespace kinglet.core
+
+priv fn at(m: Vec<str>, i: u64) -> str { if i < m.len() { m[i].clone() } else { "" } }
+
+// ---- from the engine ----
+
+pub fn event(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+    let kind = at(m, 0)
+    if kind == "hello" { hello(mut a, m); return }
+    if kind == "ui" { from_page(mut a, at(m, 1), at(m, 2)); return }
+    if kind == "net_data" { net_data(mut a, at(m, 1), at(m, 2)); return }
+    if kind == "net_done" { net_done(mut a, at(m, 1), kinglet_int(at(m, 2)), kinglet_int(at(m, 3))); return }
+    if kind == "window" { a.layout(); return }
+    if kind == "bounds" {
+        a.window_w = kinglet_int(at(m, 1))
+        let max = at(m, 3) == "1"
+        if max != a.maximized { a.maximized = max; a.changed = true }
+        return
+    }
+    if kind == "key" { key(mut a, at(m, 1)); return }
+    if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(kinglet.addr.from_input(at(m, 1), kinglet.memory.engine(a)), true, false, 0) }; return }
+    if kind == "dl_begin" || kind == "dl" { kinglet.files.event(mut a, m); return }
+    if kind == "closing" { goodbye(mut a); return }
+
+    let id = kinglet.app.id_of(at(m, 1))
+    if kind == "perm" { permission(mut a, m); return }
+    if kind == "tab_adopted" {
+        // A pop-up the engine made itself, such as a Google sign-in window.
+        let opener = kinglet.app.id_of(at(m, 2))
+        if a.at(id).is_none() {
+            let seal = if a.at(opener) is .Some(o) { a.tabs[o].sealed } else { false }
+            a.tabs.push(kinglet.app.Tab { id, opener, seen: kinglet.app.now_ms(), sealed: seal, ready: true })
+        }
+        prepare(mut a, id)
+        a.show(id)
+        return
+    }
+    let .Some(i) = a.at(id) else { return }
+    match kind {
+        "tab_ready" => { a.tabs[i].ready = true; prepare(mut a, id); push(a) }
+        "tab_closed" => { if !a.tabs[i].asleep { a.close(id) } }
+        "url" => arrived(mut a, i, at(m, 2))
+        "title" => { a.tabs[i].title = at(m, 2); if !a.tabs[i].sealed { let u = a.tabs[i].url.clone(); kinglet.memory.retitle(mut a, u, at(m, 2)) }; a.changed = true }
+        "favicon" => { a.tabs[i].icon = at(m, 2); a.changed = true }
+        "loading" => {
+            a.tabs[i].loading = at(m, 2) == "1"
+            a.tabs[i].back = at(m, 3) == "1"
+            a.tabs[i].forward = at(m, 4) == "1"
+            if !a.tabs[i].loading { a.tabs[i].seen = kinglet.app.now_ms() }
+            a.changed = true
+        }
+        "load_error" => failed(mut a, id, at(m, 2), at(m, 4))
+        "cert" => failed(mut a, id, at(m, 2), at(m, 3))
+        "blocked" => blocked(mut a, i, at(m, 2), at(m, 3), at(m, 4) == "1")
+        "capture" => { a.tabs[i].live = at(m, 2) == "1" || at(m, 3) == "1"; a.changed = true }
+        "open" => { if kinglet.addr.host_of(at(m, 2)) != "" { let seal = a.tabs[i].sealed; let _ = a.open(at(m, 2), at(m, 3) != "1", seal, id) } }
+        "open_sealed" => { let _ = a.open(at(m, 2), true, true, id) }
+        "search" => { let u = kinglet.memory.engine(a).replace("%s", encoded(at(m, 2))); let _ = a.open(u, true, false, id) }
+        "ask" => { a.panel = true; a.layout(); let o = kinglet.json.Obj.of("quote"); o.text("text", at(m, 2)); a.ai.heard = o.end(); kinglet.app.to_page("panel", a.ai.heard) }
+        "popup_blocked" => { let o = kinglet.json.Obj.of("popup_blocked"); o.text("url", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
+        "external" => { let o = kinglet.json.Obj.of("external"); o.text("url", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
+        "find" => { let o = kinglet.json.Obj.of("found"); o.num("at", kinglet_int(at(m, 2))); o.num("of", kinglet_int(at(m, 3))); kinglet.app.to_page("bar", o.end()) }
+        "status" => { let o = kinglet.json.Obj.of("status"); o.text("text", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
+        "crashed" => { a.tabs[i].loading = false; a.go(id, "kinglet://error/?code=crash&url=${encoded(a.tabs[i].url)}") }
+        "cdp_result" => { let _ = kinglet.helper.page_answered(mut a, kinglet.app.id_of(at(m, 2)), at(m, 3) == "1", at(m, 4)) }
+        "cdp_event" => if at(m, 2) == "Runtime.bindingCalled" { noticed(mut a, i, at(m, 3)) }
+        _ => {}
+    }
+}
+
+priv fn kinglet_int(s: str) -> i64 { std.num.parse_i64(s) ?? 0 }
+priv fn encoded(s: str) -> str { let q = ""; std.url.encode_component(mut q, s); q }
+
+priv fn hello(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+    a.data = at(m, 1)
+    a.downloads = at(m, 2)
+    a.ui = at(m, 3)
+    a.first_url = at(m, 4)
+    a.platform = at(m, 5)
+    a.load()
+    a.tell_filter()
+    kinglet.lists.load(mut a)
+    a.ai.key = std.text.from_utf8_lossy(a.unseal("openai.key"))
+    if !a.ai.key.is_empty() { kinglet.helper.check_key(mut a) }
+    a.started = true
+    let mode = a.settings.get("start.open")
+    let rows = kinglet.json.items(a.read("session.json"))
+    if mode == "restore" {
+        // Only the tab you were on loads. The rest wait asleep and cost nothing until opened.
+        let show: u64 = 0
+        for r in rows {
+            let t = kinglet.json.flat(r)
+            let id = a.next_id
+            a.next_id += 1
+            a.tabs.push(kinglet.app.Tab { id, url: kinglet.json.get(t, "url"), title: kinglet.json.get(t, "title"), icon: kinglet.json.get(t, "icon"), pinned: kinglet.json.yes(t, "pinned"), asleep: true, seen: kinglet.app.now_ms() })
+            if kinglet.json.yes(t, "active") || show == 0 { show = id }
+        }
+        if show > 0 && a.first_url.is_empty() { a.show(show) }
+    }
+    if !a.first_url.is_empty() { let u = kinglet.addr.from_input(a.first_url, kinglet.memory.engine(a)); let _ = a.open(u, true, false, 0) }
+    else if a.tabs.len() == 0 { let _ = a.open(if mode == "home" { a.settings.get("start.home") } else { "kinglet://newtab/" }, true, false, 0) }
+    a.layout()
+}
+
+/// Everything a new tab needs before its page starts: Kinglet's own script, in its own world.
+priv fn prepare(mut a: kinglet.app.App, id: u64) needs { kinglet.app.Live } {
+    let _ = a.cdp(id, "Page.enable", "{}")
+    let _ = a.cdp(id, "Runtime.addBinding", "{\"name\":\"kinglet\",\"executionContextName\":\"kinglet\"}")
+    let o = kinglet.json.Obj.new()
+    o.text("source", a.sentinel)
+    o.text("worldName", "kinglet")
+    o.flag("runImmediately", true)
+    let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", o.end())
+    if a.settings.on("guard.clipboard") {
+        let c = kinglet.json.Obj.new()
+        c.text("source", (std.sys.Fs.read_text("${a.ui}/page/clip.js") ?? "").replace("__EVENT__", a.event_name))
+        c.flag("runImmediately", true)
+        let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", c.end())
+    }
+}
+
+priv fn arrived(mut a: kinglet.app.App, i: u64, url: str) needs { kinglet.app.Live } {
+    let id = a.tabs[i].id
+    let same = a.tabs[i].url == url
+    let was = kinglet.addr.host_of(a.tabs[i].url)
+    let host = kinglet.addr.host_of(url)
+    a.tabs[i].url = url.clone()
+    a.changed = true
+    a.save_session = true
+    if same { return }
+    a.tabs[i].typed = false
+    if host != was { a.tabs[i].blocked = 0; a.tabs[i].icon = "" }
+    a.tabs[i].risk = if a.settings.on("guard.sites") { kinglet.threat.judge_url(url) } else { kinglet.threat.Risk {} }
+    if !a.tabs[i].sealed { kinglet.memory.visited(mut a, url, a.tabs[i].title.clone()) }
+    let r = a.tabs[i].risk.clone()
+    if r.score >= kinglet.threat.CAUTION && host != was && !a.accepted.contains(host) {
+        a.alert("warning", "site", "Be careful on this site", std.text.join(r.reasons, " "), host)
+    }
+    let z = a.tabs[i].zoom
+    if z != 0 { kinglet.bridge.send(["zoom", kinglet.app.n(id), zoom_level(z)]) }
+}
+
+priv fn zoom_level(z: i64) -> str { "${z.to_f64() * 0.5}" }
+
+priv fn failed(mut a: kinglet.app.App, id: u64, code: str, url: str) needs { kinglet.app.Live } {
+    if url.starts_with("kinglet://") { return }
+    if a.at(id) is .Some(i) { a.tabs[i].loading = false }
+    a.go(id, "kinglet://error/?code=$code&url=${encoded(url)}")
+}
+
+priv fn blocked(mut a: kinglet.app.App, i: u64, url: str, why: str, nav: bool) needs { kinglet.app.Live } {
+    let id = a.tabs[i].id
+    let host = kinglet.addr.host_of(url)
+    a.tabs[i].blocked += 1
+    a.blocked_total += 1
+    let n = a.blocked_kinds.get_cloned(why) ?? 0
+    a.blocked_kinds.insert(why.clone(), n + 1)
+    if nav {
+        a.tabs[i].loading = false
+        let r = kinglet.threat.judge_url(url)
+        let detail = if why == "lookalike" { std.text.join(r.reasons, " ") } else { "$host is on a list of sites known to spread malware." }
+        let title = if why == "lookalike" { "I stopped a look-alike site" } else { "I stopped a dangerous site" }
+        a.alert("danger", "site", title, detail, host)
+        a.go(id, "kinglet://blocked/?why=$why&url=${encoded(url)}")
+    } else if why == "miner" || why == "threat" {
+        a.alert("danger", why, if why == "miner" { "I blocked a crypto miner" } else { "I blocked a known malware address" }, "The page tried to load $host.", kinglet.addr.host_of(a.tabs[i].url))
+    }
+    a.changed = true
+}
+
+/// Something Kinglet's script saw in a page.
+priv fn noticed(mut a: kinglet.app.App, i: u64, params: str) needs { kinglet.app.Live } {
+    let p = kinglet.json.flat(params)
+    let m = kinglet.json.flat(kinglet.json.get(p, "payload"))
+    let id = a.tabs[i].id
+    let host = kinglet.addr.host_of(a.tabs[i].url)
+    match kinglet.json.get(m, "t") {
+        "hello" => a.tabs[i].world = kinglet.json.get(p, "executionContextId")
+        "typed" => a.tabs[i].typed = true
+        "media" => { a.tabs[i].playing = kinglet.json.yes(m, "on"); a.changed = true }
+        "clip" => {
+            let r = kinglet.threat.judge_clipboard(kinglet.json.get(m, "text"))
+            a.alert("danger", "clipboard", "This page tried to plant a command", "Do not paste anything it tells you to. ${std.text.join(r.reasons, " ")}", host)
+        }
+        "password" => password(mut a, id, host, kinglet.json.get(m, "value"))
+        _ => {}
+    }
+}
+
+priv fn password(mut a: kinglet.app.App, id: u64, host: str, value: str) needs { kinglet.app.Live } {
+    if !a.settings.on("guard.password") || a.print_key.len() != 32 || host.is_empty() || kinglet.addr.is_local(host) { return }
+    let site = if kinglet.addr.is_google(host) { "google.com" } else { kinglet.addr.site_of(host) }
+    let print = kinglet.guard.password_print(a.print_key, value)
+    let home = a.prints.get_cloned(print) ?? ""
+    let plain = if a.at(id) is .Some(i) { a.tabs[i].url.starts_with("http://") } else { false }
+    if plain { a.alert("danger", "password", "This page is not encrypted", "Anyone on the network could read the password you just typed on $host.", host) }
+    if home.is_empty() {
+        a.prints.insert(print, site)
+        a.save_guard()
+        return
+    }
+    if " $home ".contains(" $site ") { return }
+    if home.starts_with("google.com") {
+        a.alert("danger", "password", "That is your Google password", "You typed it on $host, which is not Google. If you did not mean to, change it now.", host)
+    } else {
+        a.alert("warning", "password", "You use this password somewhere else", "It is also your password on ${home.split(" ")[0]}. If one site leaks it, both are open.", host)
+    }
+    a.prints.insert(print, "$home $site")
+    a.save_guard()
+}
+
+priv fn permission(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+    let bits = std.num.parse_u64(at(m, 5)) ?? 0
+    let media = at(m, 4) == "media"
+    let what: Vec<str> = []
+    let names: Vec<(u64, str)> = if media { [(1, "use your microphone"), (2, "use your camera"), (4, "record this computer's sound"), (8, "record your screen")] }
+        else { [(16, "use your camera"), (32, "move your camera"), (128, "read your clipboard"), (512, "see your fonts"), (2048, "know your location"), (16384, "use MIDI devices"), (32768, "use your microphone"), (131072, "send you notifications"), (4, "keep data here while embedded in another site")] }
+    for x in names { if bits & x.0 != 0 { what.push(x.1.clone()) } }
+    a.asks.push(kinglet.app.Ask { id: kinglet.app.id_of(at(m, 1)), tab: kinglet.app.id_of(at(m, 2)), site: kinglet.addr.host_of(at(m, 3)), what: if what.len() > 0 { std.text.join(what, " and ") } else { "use a protected feature" } })
+    show_ask(mut a)
+}
+
+priv fn show_ask(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.asks.len() == 0 { return }
+    let q = a.asks[0].clone()
+    if q.tab != a.active { a.show(q.tab) }
+    let o = kinglet.json.Obj.of("pop")
+    o.text("kind", "permission")
+    o.num("id", q.id.to_i64())
+    o.text("site", q.site)
+    o.text("what", q.what)
+    open_pop(mut a, "permission", 88, 44, 340, true)
+    kinglet.app.to_page("pop", o.end())
+}
+
+// ---- shortcuts ----
+
+priv fn key(mut a: kinglet.app.App, combo: str) needs { kinglet.app.Live } {
+    let id = a.active
+    match combo {
+        "C+T" => { let _ = a.open("kinglet://newtab/", true, false, 0) }
+        "CS+N" => { let _ = a.open("kinglet://newtab/", true, true, 0) }
+        "C+W" => a.close(id)
+        "CS+T" => reopen(mut a)
+        "C+L" | "F6" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"focus_address\"}") }
+        "C+E" | "CS+A" => toggle_panel(mut a)
+        "C+K" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"tab_search\"}") }
+        "C+R" | "F5" => kinglet.bridge.send(["reload", kinglet.app.n(id), "0"])
+        "CS+R" => kinglet.bridge.send(["reload", kinglet.app.n(id), "1"])
+        "C+F" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"find\"}") }
+        "C+D" => toggle_mark(mut a)
+        "C+H" => { let _ = a.open("kinglet://history/", true, false, 0) }
+        "C+J" => { let _ = a.open("kinglet://downloads/", true, false, 0) }
+        "C+Comma" => { let _ = a.open("kinglet://settings/", true, false, 0) }
+        "CS+O" => { let _ = a.open("kinglet://bookmarks/", true, false, 0) }
+        "CS+B" => { let on = a.settings.on("look.bookmarks"); let _ = a.settings.set("look.bookmarks", if on { "false" } else { "true" }); settings_changed(mut a, "look.bookmarks") }
+        "C+P" => kinglet.bridge.send(["print", kinglet.app.n(id)])
+        "F12" | "CS+I" => kinglet.bridge.send(["devtools", kinglet.app.n(id)])
+        "F11" => kinglet.bridge.send(["win", "full"])
+        "A+Left" => kinglet.bridge.send(["back", kinglet.app.n(id)])
+        "A+Right" => kinglet.bridge.send(["forward", kinglet.app.n(id)])
+        "C+Plus" | "CS+Plus" => zoom(mut a, 1)
+        "C+Minus" => zoom(mut a, -1)
+        "C+0" => zoom(mut a, 0)
+        "C+Tab" => step_tab(mut a, 1)
+        "CS+Tab" => step_tab(mut a, -1)
+        "C+Q" => kinglet.bridge.send(["win", "close"])
+        "Esc" => a.close_pop()
+        _ => {
+            if combo.starts_with("C+") && combo.len() == 3 {
+                let k = std.num.parse_u64(combo[2..3]) ?? 0
+                if k == 9 && a.tabs.len() > 0 { let last = a.tabs[a.tabs.len() - 1].id; a.show(last) }
+                else if k > 0 && k <= a.tabs.len() { let t = a.tabs[k - 1].id; a.show(t) }
+            }
+        }
+    }
+}
+
+priv fn step_tab(mut a: kinglet.app.App, by: i64) needs { kinglet.app.Live } {
+    let .Some(i) = a.at(a.active) else { return }
+    let n = a.tabs.len().to_i64()
+    let id = a.tabs[((i.to_i64() + by + n) % n).to_u64()].id
+    a.show(id)
+}
+
+priv fn zoom(mut a: kinglet.app.App, by: i64) needs { kinglet.app.Live } {
+    let .Some(i) = a.at(a.active) else { return }
+    a.tabs[i].zoom = if by == 0 { 0 } else { std.num.clamp(a.tabs[i].zoom + by, -8, 14) }
+    kinglet.bridge.send(["zoom", kinglet.app.n(a.active), zoom_level(a.tabs[i].zoom)])
+    a.changed = true
+}
+
+priv fn reopen(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    let url = try { a.closed.pop()? } catch { NotFound => { return } }
+    let _ = a.open(url, true, false, 0)
+}
+
+priv fn toggle_panel(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if !a.settings.on("ai.on") { return }
+    a.panel = !a.panel
+    a.layout()
+    if a.panel { kinglet.bridge.send(["focus_ui", "panel"]) }
+    a.changed = true
+}
+
+priv fn toggle_mark(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    let url = a.current()
+    if kinglet.memory.is_marked(a, url) { kinglet.memory.unmark(mut a, url) } else { kinglet.memory.bookmark(mut a, a.active) }
+}
+
+// ---- pop-overs: the one floating surface that suggestions, menus and questions share ----
+
+priv fn open_pop(mut a: kinglet.app.App, kind: str, x: i64, y: i64, w: i64, focus: bool) needs { kinglet.app.Live } {
+    a.pop = kind.clone()
+    a.pop_x = std.num.max(std.num.min(x, a.window_w - w - 8), 8)
+    a.pop_y = y
+    a.pop_w = w
+    // Starts small; the page says how tall it is once it has drawn.
+    kinglet.bridge.send(["pop", "${a.pop_x}", "${a.pop_y}", "${a.pop_w}", "60", if focus { "1" } else { "0" }])
+}
+
+pub fn settings_changed(mut a: kinglet.app.App, key: str) needs { kinglet.app.Live } {
+    a.save_settings()
+    if key.starts_with("shield.") || key.starts_with("guard.") { a.tell_filter() }
+    if key == "shield.lists" { a.lists_at = 0 }
+    if key.starts_with("look.") || key.starts_with("ai.") { a.layout() }
+    if key == "voice.on" && !a.settings.on("voice.on") { kinglet.bridge.send(["hush"]) }
+    a.changed = true
+    let o = kinglet.json.Obj.of("settings")
+    o.raw("all", a.settings.describe())
+    a.to_all(o.end())
+}
+
+// ---- from our own pages ----
+
+priv fn from_page(mut a: kinglet.app.App, who: str, body: str) needs { kinglet.app.Live } {
+    let m = kinglet.json.flat(body)
+    let g = kinglet.json.get(m, "url")
+    let id = if m.contains("id") { kinglet.json.int(m, "id").to_u64() } else { a.active }
+    let tab = if who.starts_with("tab:") { kinglet.app.id_of(who[4..who.len()]) } else { a.active }
+    match kinglet.json.get(m, "t") {
+        "ready" => { greet(mut a, who); if who == "panel" { kinglet.helper.ai_state(a); if !a.ai.heard.is_empty() { kinglet.app.to_page("panel", a.ai.heard); a.ai.heard = "" } }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
+        "open" => { let u = kinglet.addr.from_input(g, kinglet.memory.engine(a)); let _ = a.open(u, !kinglet.json.yes(m, "background"), kinglet.json.yes(m, "sealed"), 0) }
+        "go" => { a.close_pop(); let u = kinglet.addr.from_input(kinglet.json.get(m, "text"), kinglet.memory.engine(a)); a.go(tab, u); kinglet.bridge.send(["focus", kinglet.app.n(tab)]) }
+        "tab_new" => { let _ = a.open("kinglet://newtab/", true, kinglet.json.yes(m, "sealed"), 0) }
+        "tab_show" => a.show(id)
+        "tab_close" => a.close(id)
+        "tab_others" => { for t in a.tabs.clone() { if t.id != id && !t.pinned { a.close(t.id) } } }
+        "tab_move" => {
+            let .Some(i) = a.at(id) else { return }
+            let to = std.num.min(kinglet.json.int(m, "to").to_u64(), a.tabs.len() - 1)
+            let t = try { a.tabs.remove(i)? } catch { NotFound => { return } }
+            a.tabs.insert(to, move t) catch { NotFound => {} }
+            a.changed = true
+            a.save_session = true
+        }
+        "tab_pin" => if a.at(id) is .Some(i) { a.tabs[i].pinned = !a.tabs[i].pinned; a.tabs.sort_by { x, y => (if x.pinned { 0u64 } else { 1u64 }).cmp(if y.pinned { 0u64 } else { 1u64 }) }; a.changed = true; a.save_session = true }
+        "tab_mute" => if a.at(id) is .Some(i) { a.tabs[i].muted = !a.tabs[i].muted; kinglet.bridge.send(["mute", kinglet.app.n(id), if a.tabs[i].muted { "1" } else { "0" }]); a.changed = true }
+        "tab_copy" => if a.at(id) is .Some(i) { let u = a.tabs[i].url.clone(); let s = a.tabs[i].sealed; let _ = a.open(u, true, s, id) }
+        "tab_reopen" => reopen(mut a)
+        "back" | "forward" | "stop" => kinglet.bridge.send([kinglet.json.get(m, "t"), kinglet.app.n(a.active)])
+        "reload" => kinglet.bridge.send(["reload", kinglet.app.n(id), "0"])
+        "home" => a.go(a.active, a.settings.get("start.home"))
+        "key" => key(mut a, kinglet.json.get(m, "key"))
+        "win" => kinglet.bridge.send(["win", kinglet.json.get(m, "op")])
+        "mark" => toggle_mark(mut a)
+        "unmark" => kinglet.memory.unmark(mut a, g)
+        "zoom" => zoom(mut a, kinglet.json.int(m, "by"))
+        "find" => kinglet.bridge.send(["find", kinglet.app.n(a.active), kinglet.json.get(m, "text"), if kinglet.json.yes(m, "back") { "0" } else { "1" }, if kinglet.json.yes(m, "next") { "1" } else { "0" }])
+        "panel" => toggle_panel(mut a)
+        "panel_width" => { a.panel_w = std.num.clamp(kinglet.json.int(m, "w"), 320, 640); a.layout() }
+
+        "suggest" => {
+            a.typed = kinglet.json.get(m, "text")
+            if a.typed.trim().is_empty() { a.close_pop(); return }
+            if a.pop != "suggest" { open_pop(mut a, "suggest", kinglet.json.int(m, "x"), kinglet.json.int(m, "y"), kinglet.json.int(m, "w"), false) }
+            send_suggestions(a, [])
+            let sealed = if a.at(a.active) is .Some(i) { a.tabs[i].sealed } else { false }
+            if a.settings.on("search.suggest") && !sealed && !a.typed.contains("://") && a.typed.len() < 200 && kinglet.guard.redact(a.typed).count == 0 {
+                let _ = a.fetch("suggest:${a.typed}", "GET", "https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded(a.typed)}", "", "")
+            }
+        }
+        "suggest_key" => kinglet.app.to_page("pop", body)
+        "suggest_pick" => kinglet.app.to_page("bar", body)
+        "pop" => {
+            let kind = kinglet.json.get(m, "kind")
+            if a.pop == kind { a.close_pop(); return }
+            // Clicking the same button again means "close", and the click itself already did that.
+            if a.pop_last == kind && kinglet.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
+            open_pop(mut a, kind, kinglet.json.int(m, "x"), kinglet.json.int(m, "y"), kinglet.json.int(m, "w"), true)
+            pop_content(mut a, kind, id)
+        }
+        "pop_size" => if !a.pop.is_empty() { kinglet.bridge.send(["pop", "${a.pop_x}", "${a.pop_y}", "${a.pop_w}", kinglet.json.get(m, "h"), "0"]) }
+        "pop_close" => a.close_pop()
+        "pop_close_if" => if a.pop == kinglet.json.get(m, "kind") { a.close_pop() }
+        "pop_blur" => if !a.pop.is_empty() && a.pop != "suggest" && a.pop != "alert" && a.pop != "permission" {
+            a.pop_last = a.pop.clone()
+            a.pop_last_at = kinglet.app.now_ms()
+            a.close_pop()
+        }
+        "note" => a.alert("info", "app", kinglet.json.get(m, "title"), kinglet.json.get(m, "detail"), "")
+        "permission" => {
+            kinglet.bridge.send(["perm", kinglet.app.n(id), if kinglet.json.yes(m, "ok") { "1" } else { "0" }])
+            a.asks.retain { q => q.id != id }
+            a.close_pop()
+            show_ask(mut a)
+        }
+
+        "set" => { let k = kinglet.json.get(m, "key"); if a.settings.set(k, kinglet.json.get(m, "value")) { settings_changed(mut a, k) } }
+        "settings" => { let o = kinglet.json.Obj.of("settings"); o.raw("all", a.settings.describe()); kinglet.app.to_page(who, o.end()); kinglet.helper.ai_state(a) }
+        "history" => {
+            let rows = if kinglet.json.get(m, "words").trim().is_empty() { kinglet.memory.latest(a, 400) } else { kinglet.memory.search(a, kinglet.json.get(m, "words"), 200) }
+            let o = kinglet.json.Obj.of("history")
+            o.raw("rows", std.json.encode(rows))
+            kinglet.app.to_page(who, o.end())
+        }
+        "history_forget" => { a.visits.retain { v => v.url != g }; a.index_visits(); a.save_visits = true }
+        "history_clear" => { a.visits = []; a.index_visits(); a.save_visits = true; a.closed = [] }
+        "clear_data" => kinglet.bridge.send(["clear_data"])
+        "bookmarks" => { let o = kinglet.json.Obj.of("bookmarks"); o.raw("rows", std.json.encode(a.marks)); kinglet.app.to_page(who, o.end()) }
+        "import" => { let n = kinglet.memory.import_marks(mut a, kinglet.json.get(m, "html")); let o = kinglet.json.Obj.of("imported"); o.num("count", n.to_i64()); kinglet.app.to_page(who, o.end()) }
+        "downloads" => kinglet.files.tell(a, who)
+        "download" => kinglet.files.act(mut a, kinglet.json.get(m, "op"), id)
+
+        "shield" => shield(a, who)
+        "trust" => {
+            let s = kinglet.json.get(m, "site")
+            let on = kinglet.json.yes(m, "on")
+            a.trusted.retain { x => x != s }
+            if on { a.trusted.push(s.clone()) }
+            kinglet.bridge.send(["filter", "trust", s.clone(), if on { "1" } else { "0" }])
+            a.save_guard()
+            kinglet.bridge.send(["reload", kinglet.app.n(a.active), "0"])
+            a.changed = true
+        }
+        "accept" => {
+            let host = kinglet.addr.host_of(g)
+            a.accepted.push(host.clone())
+            kinglet.bridge.send(["filter", "accept", host.clone()])
+            a.save_guard()
+            a.go(tab, g)
+        }
+        "plain" => {
+            let host = kinglet.addr.host_of(g)
+            kinglet.bridge.send(["filter", "plain", host.clone()])
+            a.go(tab, "http${g[5..g.len()]}")
+        }
+        "judge" => { let o = kinglet.json.Obj.of("judged"); o.raw("risk", std.json.encode(kinglet.threat.judge_url(g))); o.text("host", kinglet.addr.host_of(g)); kinglet.app.to_page(who, o.end()) }
+        "leave" => { if a.at(tab) is .Some(i) { if a.tabs[i].back { kinglet.bridge.send(["back", kinglet.app.n(tab)]) } else { a.go(tab, "kinglet://newtab/") } } }
+        "alerts_clear" => { a.alerts = []; a.save_guard(); shield(a, who) }
+        "say_test" => kinglet.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
+        "hush" => kinglet.bridge.send(["hush"])
+
+        "extensions" => kinglet.plugins.tell(a, who)
+        "chrome_page" => { let p = kinglet.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { kinglet.bridge.send(["chrome_page", "chrome://$p/"]) } }
+        "extension_open" => { let _ = a.open("chrome-extension://${kinglet.json.get(m, "ext")}/${kinglet.json.get(m, "page")}", true, false, 0) }
+
+        "ai_key" => kinglet.helper.set_key(mut a, kinglet.json.get(m, "key"))
+        "ai_ask" => kinglet.helper.ask(mut a, kinglet.json.get(m, "text"))
+        "ai_stop" => kinglet.helper.stop(mut a)
+        "ai_new" => kinglet.helper.forget(mut a)
+        "ai_answer" => kinglet.helper.answered(mut a, kinglet.json.yes(m, "yes"), kinglet.json.yes(m, "always"))
+        "ai_listen" => listen(mut a, kinglet.json.get(m, "audio"), kinglet.json.get(m, "type"))
+        _ => {}
+    }
+}
+
+/// The first message to a page: how to look, and the state it draws.
+priv fn greet(mut a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
+    kinglet.app.to_page(who, state(a))
+    if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
+        if a.pop == "suggest" { send_suggestions(a, []) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
+    }
+}
+
+priv fn send_suggestions(a: kinglet.app.App, web: Vec<str>) needs { kinglet.app.Live } {
+    let rows = kinglet.memory.suggest(a, a.typed)
+    for w in web {
+        if rows.len() < 9 && w != a.typed.trim() {
+            let o = kinglet.json.Obj.new()
+            o.text("kind", "search")
+            o.text("title", w)
+            o.text("url", kinglet.memory.engine(a).replace("%s", encoded(w)))
+            rows.push(o.end())
+        }
+    }
+    let o = kinglet.json.Obj.of("pop")
+    o.text("kind", "suggest")
+    o.raw("rows", kinglet.json.list(rows))
+    kinglet.app.to_page("pop", o.end())
+}
+
+priv fn pop_content(mut a: kinglet.app.App, kind: str, id: u64) needs { kinglet.app.Live } {
+    let o = kinglet.json.Obj.of("pop")
+    o.text("kind", kind)
+    o.num("id", id.to_i64())
+    if kind == "downloads" { o.raw("files", kinglet.files.list(a, 6)) }
+    if kind == "site" {
+        if a.at(a.active) is .Some(i) {
+            let host = kinglet.addr.host_of(a.tabs[i].url)
+            o.text("host", host)
+            o.text("site", kinglet.addr.site_of(host))
+            o.flag("trusted", a.trusted.contains(kinglet.addr.site_of(host)))
+            o.flag("google", kinglet.addr.is_google(host))
+            o.flag("secure", a.tabs[i].url.starts_with("https://"))
+            o.raw("risk", std.json.encode(a.tabs[i].risk))
+            o.num("blocked", a.tabs[i].blocked.to_i64())
+        }
+    }
+    if kind == "extensions" { o.raw("list", kinglet.plugins.list(a)) }
+    if kind == "menu" || kind == "tabs" || kind == "tab" || kind == "site" { kinglet.app.to_page("pop", state(a)) }
+    kinglet.app.to_page("pop", o.end())
+}
+
+pub fn shield(a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
+    let o = kinglet.json.Obj.of("shield")
+    o.num("total", a.blocked_total)
+    let k = kinglet.json.Obj.new()
+    a.blocked_kinds.for_each { kind, v => k.num(kind, v) }
+    o.raw("kinds", k.end())
+    o.raw("alerts", std.json.encode(a.alerts))
+    o.raw("trusted", std.json.encode(a.trusted))
+    o.num("prints", a.prints.len().to_i64())
+    kinglet.app.to_page(who, o.end())
+}
+
+/// What the bar and the new tab page draw.
+pub fn state(a: kinglet.app.App) -> str {
+    let tabs: Vec<str> = []
+    for t in a.tabs {
+        let o = kinglet.json.Obj.new()
+        o.num("id", t.id.to_i64())
+        o.text("title", t.title)
+        o.text("url", t.url)
+        o.text("icon", t.icon)
+        for (k, v) in [("loading", t.loading), ("sealed", t.sealed), ("pinned", t.pinned), ("muted", t.muted), ("playing", t.playing), ("live", t.live), ("asleep", t.asleep)] { if v { o.flag(k, true) } }
+        tabs.push(o.end())
+    }
+    let o = kinglet.json.Obj.of("state")
+    o.raw("tabs", kinglet.json.list(tabs))
+    o.num("active", a.active.to_i64())
+    if a.at(a.active) is .Some(i) {
+        o.flag("back", a.tabs[i].back)
+        o.flag("forward", a.tabs[i].forward)
+        o.num("risk", a.tabs[i].risk.score.to_i64())
+        o.num("blocked", a.tabs[i].blocked.to_i64())
+        o.num("zoom", a.tabs[i].zoom)
+        o.flag("marked", kinglet.memory.is_marked(a, a.tabs[i].url))
+        o.text("host", kinglet.addr.host_of(a.tabs[i].url))
+    }
+    let look = kinglet.json.Obj.new()
+    for k in ["look.theme", "look.accent", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
+    o.raw("look", look.end())
+    o.raw("marks", std.json.encode(a.marks))
+    o.flag("panel", a.panel)
+    o.flag("maximized", a.maximized)
+    o.num("total", a.blocked_total)
+    let live: u64 = 0
+    for f in a.files { if f.state == "active" { live += 1 } }
+    o.num("downloading", live.to_i64())
+    o.end()
+}
+
+priv fn push(a: kinglet.app.App) needs { kinglet.app.Live } { a.to_all(state(a)) }
+
+// ---- answers from the web ----
+
+priv fn net_data(mut a: kinglet.app.App, id: str, chunk: str) needs { kinglet.app.Live } {
+    if id == a.ai.net { kinglet.helper.heard(mut a, chunk); return }
+    let _ = a.net_data.modify(id) { mut d => d.push(chunk) }
+}
+
+priv fn net_done(mut a: kinglet.app.App, id: str, status: i64, error: i64) needs { kinglet.app.Live } {
+    let why = a.nets.get_cloned(id) ?? ""
+    let text = a.net_data.get_cloned(id) ?? ""
+    let _ = a.nets.remove(id)
+    let _ = a.net_data.remove(id)
+    if why == "ai" { if id == a.ai.net { kinglet.helper.finished(mut a, status, error) }; return }
+    if why == "models" {
+        if status == 401 { a.ai.models = []; kinglet.app.to_page("panel", "{\"t\":\"ai_error\",\"text\":\"OpenAI did not accept this key.\"}"); return }
+        if status != 200 { return }
+        let names: Vec<str> = []
+        for r in kinglet.json.items(kinglet.json.get(kinglet.json.flat(text), "data")) {
+            let n = kinglet.json.get(kinglet.json.flat(r), "id")
+            if n.starts_with("gpt-") && !n.contains("audio") && !n.contains("realtime") && !n.contains("image") && !n.contains("transcribe") && !n.contains("tts") && !n.contains("live") { names.push(n) }
+        }
+        names.sort_by { x, y => y.cmp(x) }
+        a.ai.models = names
+        // A key that cannot use the chosen model gets one it can.
+        if names_lack(a) { let first = a.ai.models[0].clone(); let _ = a.settings.set("ai.model", first); a.save_settings() }
+        kinglet.helper.ai_state(a)
+        return
+    }
+    if why.starts_with("suggest:") {
+        if a.pop != "suggest" || why[8..why.len()].clone() != a.typed || status != 200 { return }
+        let parts = kinglet.json.items(text)
+        if parts.len() < 2 { return }
+        send_suggestions(a, std.json.decode<Vec<str>>(parts[1]) ?? [])
+        return
+    }
+    if why.starts_with("list:") { if status == 200 { kinglet.lists.arrived(mut a, why[5..why.len()].clone(), text) }; return }
+    if why == "listen" {
+        let o = kinglet.json.Obj.of("ai_heard")
+        o.text("text", if status == 200 { kinglet.json.get(kinglet.json.flat(text), "text") } else { "" })
+        o.flag("ok", status == 200)
+        kinglet.app.to_page("panel", o.end())
+    }
+}
+
+priv fn names_lack(a: kinglet.app.App) -> bool { a.ai.models.len() > 0 && !a.ai.models.contains(a.settings.get("ai.model")) }
+
+/// Turns recorded speech into text with OpenAI's transcription model.
+priv fn listen(mut a: kinglet.app.App, audio: str, kind: str) needs { kinglet.app.Live } {
+    if a.ai.key.is_empty() { return }
+    // The bridge carries text, so the recording travels base64 and the host decodes the last field.
+    kinglet.bridge.send(["net_form", kinglet.app.n(a.next_net), "https://api.openai.com/v1/audio/transcriptions", "Authorization: Bearer ${a.ai.key}\n", "model=gpt-transcribe", kind.clone(), audio.clone()])
+    a.nets.insert(kinglet.app.n(a.next_net), "listen")
+    a.net_data.insert(kinglet.app.n(a.next_net), "")
+    a.next_net += 1
+}
+
+// ---- time ----
+
+/// Runs after every batch of events. Saves at most every few seconds, and only what changed.
+pub fn settle(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if !a.started { return }
+    kinglet.helper.tick(mut a)
+    if a.changed { a.changed = false; push(a) }
+    if !a.toast.is_empty() && (a.pop.is_empty() || a.pop == "alert" || a.pop == "suggest") {
+        open_pop(mut a, "alert", a.window_w - 392, 94, 380, false)
+        kinglet.app.to_page("pop", a.toast)
+        a.toast = ""
+    }
+    let now = kinglet.app.now_ms()
+    if now - std.num.min(now, a.saved_at) > 4000 {
+        a.saved_at = now
+        if a.save_session { a.save_session = false; a.save_tabs() }
+        if a.save_visits { a.save_visits = false; a.write("history.json", std.json.encode(a.visits)) }
+        a.rest()
+        kinglet.lists.refresh(mut a)
+    }
+}
+
+priv fn goodbye(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    a.save_tabs()
+    if a.settings.on("private.clear") { a.visits = []; kinglet.bridge.send(["clear_data"]) }
+    a.write("history.json", std.json.encode(a.visits))
+    a.save_guard()
+    a.save_files()
+    a.started = false
+}

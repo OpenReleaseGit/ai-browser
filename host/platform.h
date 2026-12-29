@@ -1,0 +1,18 @@
+// The few things that differ per operating system.
+#pragma once
+#include <filesystem>
+#include <string>
+#include "bridge.h"
+class CefMainArgs;
+extern const char kPlatform[];
+std::string ExeDir();
+std::string DataDir();
+std::string DownloadsDir();
+std::filesystem::path FsPath(const std::string& utf8);
+void* CoreSymbol(const char* name);
+bool NoSandboxWanted(bool asked);
+void Speak(const std::string& text, int rate, int volume);  // rate -10..10, volume 0..100
+void Hush();
+void CopyText(const std::string& text);
+void OpenInFiles(const std::string& path);
+int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

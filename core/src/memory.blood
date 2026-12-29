@@ -1,0 +1,137 @@
+/// History, bookmarks and the suggestions made from them.
+namespace kinglet.memory
+
+pub fn engine(a: kinglet.app.App) -> str {
+    match a.settings.get("search.engine") {
+        "bing" => "https://www.bing.com/search?q=%s"
+        "duckduckgo" => "https://duckduckgo.com/?q=%s"
+        "custom" => { let c = a.settings.get("search.custom"); if c.contains("%s") { c } else { "https://www.google.com/search?q=%s" } }
+        _ => "https://www.google.com/search?q=%s"
+    }
+}
+
+pub fn visited(mut a: kinglet.app.App, url: str, title: str) needs { std.sys.Clock } {
+    if !a.settings.on("private.history") || !url.starts_with("http") { return }
+    let now = kinglet.app.wall_s()
+    if a.visit_at.get_cloned(url) is .Some(i) {
+        a.visits[i].times += 1
+        a.visits[i].at = now
+    } else {
+        a.visit_at.insert(url.clone(), a.visits.len())
+        a.visits.push(kinglet.app.Visit { url: url.clone(), title: title.clone(), at: now })
+    }
+    if a.visits.len() > 20000 {
+        a.visits.sort_by { x, y => x.at.cmp(y.at) }
+        a.visits.drop_front(4000)
+        a.index_visits()
+    }
+    a.save_visits = true
+}
+
+pub fn retitle(mut a: kinglet.app.App, url: str, title: str) {
+    if a.visit_at.get_cloned(url) is .Some(i) { a.visits[i].title = title.clone(); a.save_visits = true }
+}
+
+/// The best matches for every word, the often and recently used first.
+pub fn search(a: kinglet.app.App, words: str, most: u64) -> Vec<kinglet.app.Visit> {
+    let want = std.text.ascii_lower_str(words.trim()).split(" ")
+    let found: Vec<(i64, u64)> = []
+    for i in 0..a.visits.len() {
+        let v = std.text.ascii_lower_str("${a.visits[i].title} ${a.visits[i].url}")
+        let all = true
+        for w in want { if !v.contains(w) { all = false; break } }
+        if !all { continue }
+        let score = a.visits[i].at + std.num.min(a.visits[i].times, 50).to_i64() * 86400
+        found.push((score, i))
+    }
+    found.sort_by { x, y => y.0.cmp(x.0) }
+    let out: Vec<kinglet.app.Visit> = []
+    for f in found { if out.len() < most { out.push(a.visits[f.1].clone()) } }
+    out
+}
+
+pub fn latest(a: kinglet.app.App, most: u64) -> Vec<kinglet.app.Visit> {
+    let out = a.visits.clone()
+    out.sort_by { x, y => y.at.cmp(x.at) }
+    out.truncate(std.num.min(most, out.len()))
+    out
+}
+
+priv fn row(kind: str, title: str, url: str, icon: str) -> str {
+    let o = kinglet.json.Obj.new()
+    o.text("kind", kind)
+    o.text("title", title)
+    o.text("url", url)
+    o.text("icon", icon)
+    o.end()
+}
+
+/// What the address bar offers for `text`: open tabs, bookmarks and history, from this computer.
+pub fn suggest(a: kinglet.app.App, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let t = std.text.ascii_lower_str(text.trim())
+    if t.is_empty() { return out }
+    let url = kinglet.addr.from_input(text, engine(a))
+    let is_search = url == kinglet.addr.from_input("? $text", engine(a)).replace("%3F%20", "")
+    out.push(row(if is_search { "search" } else { "go" }, text.trim(), url, ""))
+    let seen: Set<str> = Set.new()
+    for tab in a.tabs {
+        if tab.id != a.active && !tab.sealed && out.len() < 3 && (std.text.ascii_lower_str(tab.title).contains(t) || tab.url.contains(t)) {
+            let o = kinglet.json.Obj.new()
+            o.text("kind", "tab")
+            o.num("id", tab.id.to_i64())
+            o.text("title", tab.title)
+            o.text("url", tab.url)
+            o.text("icon", tab.icon)
+            out.push(o.end())
+            let _ = seen.insert(tab.url.clone())
+        }
+    }
+    for m in a.marks {
+        if out.len() < 5 && (std.text.ascii_lower_str(m.title).contains(t) || m.url.contains(t)) && seen.insert(m.url.clone()) { out.push(row("mark", m.title, m.url, m.icon)) }
+    }
+    for v in search(a, text, 6) { if out.len() < 7 && seen.insert(v.url.clone()) { out.push(row("history", v.title, v.url, "")) } }
+    out
+}
+
+pub fn is_marked(a: kinglet.app.App, url: str) -> bool { a.marks.find_index({ m => m.url == url }).is_some() }
+
+/// Adds the page in a tab to the bookmarks.
+pub fn bookmark(mut a: kinglet.app.App, tab: u64) needs { std.sys.Fs, kinglet.bridge.Host } {
+    let .Some(i) = a.at(tab) else { return }
+    let t = a.tabs[i].clone()
+    if t.url.is_empty() || is_marked(a, t.url) { return }
+    a.marks.push(kinglet.app.Mark { url: t.url.clone(), title: if t.title.is_empty() { t.url.clone() } else { t.title.clone() }, icon: t.icon.clone() })
+    a.save_marks()
+    a.changed = true
+    a.layout()
+}
+
+pub fn unmark(mut a: kinglet.app.App, url: str) needs { std.sys.Fs, kinglet.bridge.Host } {
+    a.marks.retain { m => m.url != url }
+    a.save_marks()
+    a.changed = true
+    a.layout()
+}
+
+/// Bookmarks from the HTML file every browser can export.
+pub fn import_marks(mut a: kinglet.app.App, html: str) -> u64 needs { std.sys.Fs, kinglet.bridge.Host } {
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < html.len() {
+        let h = html.find_from("HREF=\"", at) ?? html.len()
+        if h == html.len() { break }
+        let end = html.find_from("\"", h + 6) ?? html.len()
+        let open = html.find_from(">", end) ?? html.len()
+        let close = html.find_from("</A>", open) ?? html.len()
+        if close == html.len() { break }
+        let url = html[h + 6..end].clone().replace("&amp;", "&")
+        let title = html[open + 1..close].clone().replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
+        if url.starts_with("http") && !is_marked(a, url) { a.marks.push(kinglet.app.Mark { url, title }); count += 1 }
+        at = close
+    }
+    a.save_marks()
+    a.changed = true
+    a.layout()
+    count
+}

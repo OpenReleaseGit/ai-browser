@@ -1,0 +1,129 @@
+/// Hosts and sites. A "site" is the part of a host someone registers: `mail.google.com` is on
+/// `google.com`, `www.bbc.co.uk` is on `bbc.co.uk`.
+namespace kinglet.addr
+
+/// The host in `url`, lowercased, without a port. Empty for addresses that have none.
+pub fn host_of(url: str) -> str {
+    let u = try { std.url.parse(url)? } catch { _ => { return "" } }
+    undotted(u.host)
+}
+
+priv fn undotted(s: str) -> str {
+    if s.len() > 1 && s.ends_with(".") { s[0..s.len() - 1].clone() } else { s.clone() }
+}
+
+pub fn is_ip(host: str) -> bool {
+    if host.starts_with("[") { return true }
+    if host.is_empty() { return false }
+    let b: [u8] = host
+    for c in b { if !((c >= '0' && c <= '9') || c == '.') { return false } }
+    true
+}
+
+/// Loopback, private ranges and names without a dot: the person's own machines.
+pub fn is_local(host: str) -> bool {
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") { return true }
+    if host.starts_with("[") { return host == "[::1]" || host.starts_with("[fe80") || host.starts_with("[fd") }
+    if is_ip(host) {
+        return host.starts_with("127.") || host.starts_with("10.") || host.starts_with("192.168.") ||
+            host.starts_with("169.254.") || private_172(host)
+    }
+    !host.contains(".")
+}
+
+priv fn private_172(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4 || parts[0] != "172" { return false }
+    let n = std.num.parse_u64(parts[1]) ?? 0
+    n >= 16 && n <= 31
+}
+
+const SECOND_LEVEL: str = " co com net org gov edu ac ne or go gob nom mil sch ltd plc "
+/// Shared hosts where each subdomain belongs to someone else.
+const SHARED: str = " github.io gitlab.io pages.dev workers.dev web.app firebaseapp.com netlify.app vercel.app herokuapp.com blogspot.com glitch.me onrender.com r2.dev azurewebsites.net cloudfront.net s3.amazonaws.com "
+
+pub fn site_of(host: str) -> str {
+    if is_ip(host) { return host.clone() }
+    let p = host.split(".")
+    let n = p.len()
+    if n <= 2 { return host.clone() }
+    let last_two = "${p[n - 2]}.${p[n - 1]}"
+    let deep = SHARED.contains(" $last_two ") || (p[n - 1].len() == 2 && SECOND_LEVEL.contains(" ${p[n - 2]} "))
+    if deep { "${p[n - 3]}.$last_two" } else { last_two }
+}
+
+/// Whether `host` is `domain` or below it.
+pub fn under(host: str, domain: str) -> bool {
+    host == domain || (host.len() > domain.len() + 1 && host.ends_with(domain) &&
+        host.byte(host.len() - domain.len() - 1) == '.')
+}
+
+const GOOGLE: str = " google.com youtube.com gmail.com googleusercontent.com gstatic.com googleapis.com withgoogle.com google.dev chrome.com android.com youtube-nocookie.com ggpht.com ytimg.com googlevideo.com web.dev goo.gl g.co youtu.be blogger.com chromium.org appspot.com run.app "
+
+/// Google's own sites, `google.<country>` included. `appspot.com` and `run.app` host anyone's
+/// apps, so they do not count.
+pub fn is_google(host: str) -> bool {
+    let site = site_of(host)
+    if site == "appspot.com" || site == "run.app" { return false }
+    if GOOGLE.contains(" $site ") { return true }
+    let p = site.split(".")
+    if p[0] != "google" { return false }
+    // google.de, google.co.uk, google.com.br: two-letter endings only.
+    (p.len() == 2 && p[1].len() == 2) ||
+        (p.len() == 3 && p[2].len() == 2 && (p[1] == "co" || p[1] == "com"))
+}
+
+/// What someone typed in the address bar, as a URL: an address if it looks like one, else a search.
+pub fn from_input(text: str, engine: str) -> str {
+    let t = text.trim()
+    if t.is_empty() { return "" }
+    for s in ["http://", "https://", "kinglet://", "file://", "about:blank", "chrome://", "view-source:", "chrome-extension://"] {
+        if std.text.ascii_lower_str(t).starts_with(s) { return t }
+    }
+    let end = t.find("/") ?? t.len()
+    let name = t[0..end].clone()
+    let host = name[0..name.find(":") ?? name.len()].clone()
+    let spaced = t.contains(" ")
+    if !spaced && (host == "localhost" || (is_ip(host) && host.split(".").len() == 4)) { return "http://$t" }
+    let p = host.split(".")
+    let tail = p[p.len() - 1].clone()
+    if !spaced && p.len() > 1 && !p.contains("") && !host.contains("@") && tail.len() >= 2 && letters(tail) { return "https://$t" }
+    let q = ""
+    std.url.encode_component(mut q, t)
+    engine.replace("%s", q)
+}
+
+priv fn letters(s: str) -> bool {
+    let b: [u8] = s
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c >= 128) { return false } }
+    true
+}
+
+test "sites" {
+    assert site_of("mail.google.com") == "google.com"
+    assert site_of("www.bbc.co.uk") == "bbc.co.uk"
+    assert site_of("me.github.io") == "me.github.io"
+    assert site_of("10.0.0.1") == "10.0.0.1"
+    assert under("a.b.com", "b.com") && !under("ab.com", "b.com")
+}
+
+test "hosts" {
+    assert host_of("https://User@Example.COM:8443/x?y") == "example.com"
+    assert host_of("not a url") == ""
+    assert is_local("192.168.1.4") && is_local("nas") && is_local("172.20.0.1") && !is_local("172.40.0.1") && !is_local("8.8.8.8")
+}
+
+test "google's own sites, and names that only look like them" {
+    assert is_google("docs.google.com") && is_google("www.google.co.uk") && is_google("google.de") && is_google("youtube.com")
+    assert !is_google("google.evil.com") && !is_google("google.com.evil.top") && !is_google("google.support") && !is_google("evil.appspot.com")
+}
+
+test "typed text becomes an address or a search" {
+    let g = "https://www.google.com/search?q=%s"
+    assert from_input("example.com/a", g) == "https://example.com/a"
+    assert from_input("localhost:3000", g) == "http://localhost:3000"
+    assert from_input("what is 2.5", g) == "https://www.google.com/search?q=what%20is%202.5"
+    assert from_input("3.14", g) == "https://www.google.com/search?q=3.14"
+    assert from_input("kinglet", g) == "https://www.google.com/search?q=kinglet"
+    assert from_input("  ", g) == ""
+}

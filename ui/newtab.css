@@ -1,0 +1,23 @@
+body { display: grid; grid-template-rows: 1fr auto; overflow: hidden; }
+main { width: min(620px, 88vw); margin: 0 auto; padding-top: 17vh; }
+#top { display: flex; align-items: flex-end; gap: 14px; margin: 0 0 26px 4px; min-height: 68px; }
+#top time { font: 300 60px/1 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; }
+#top p { color: var(--soft); font-size: 14px; padding-bottom: 5px; }
+#top .bird { margin-left: auto; margin-bottom: -27px; position: relative; z-index: 1; margin-right: 26px; }
+#search { height: 54px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; display: flex; align-items: center; padding: 0 18px; gap: 12px; color: var(--faint); box-shadow: 0 1px 2px #0f1a140a, 0 8px 24px #0f1a140d; }
+#search:focus-within { border-color: var(--accent); }
+#q { flex: 1; height: 100%; border: 0; background: none; font-size: 16px; outline: none; color: var(--ink); }
+#q::placeholder { color: var(--faint); }
+#apps { display: grid; grid-template-columns: repeat(8, 1fr); margin-top: 26px; }
+#apps button { padding: 10px 0 8px; border-radius: 12px; display: grid; justify-items: center; gap: 8px; font-size: 12px; color: var(--soft); }
+#apps button:hover { background: var(--hover); color: var(--ink); }
+#apps svg { width: 23px; height: 23px; stroke-width: 1.500; }
+#mine { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
+#mine:empty { display: none; }
+#mine button { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 9px; min-width: 0; text-align: left; }
+#mine button:hover { background: var(--hover); }
+footer { padding: 16px 22px; color: var(--soft); display: flex; gap: 8px; align-items: center; font-size: 12px; }
+footer button { display: flex; align-items: center; gap: 8px; padding: 5px 9px; border-radius: 8px; color: inherit; }
+footer button:hover { background: var(--hover); color: var(--ink); }
+footer svg.i { width: 15px; height: 15px; color: var(--good); }
+@media (max-width: 560px) { #apps { grid-template-columns: repeat(4, 1fr); } }

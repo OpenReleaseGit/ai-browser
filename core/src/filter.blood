@@ -1,0 +1,205 @@
+/// Decides what happens to each network request, in the filter thread, before it leaves.
+namespace kinglet.filter
+
+@derive(Eq, Show)
+pub enum Verdict {
+    Allow
+    /// Allow, and tell the site not to sell or share the person's data (Global Privacy Control).
+    AllowSignal
+    /// `why` is `ad`, `tracker`, `miner`, `threat` or `user`.
+    Block { why: str }
+    Instead { url: str }
+}
+
+pub struct Rules {
+    pub on: bool = true
+    pub ads: bool = true
+    pub trackers: bool = true
+    pub threats: bool = true
+    pub https: bool = true
+    pub strip: bool = true
+    pub signal: bool = true
+    /// Domain to category letter: a ad, t tracker, m miner, x threat.
+    pub names: Map<str, str>
+    /// The person's own rules. These win over everything else.
+    pub own: Map<str, bool>
+    pub exceptions: Map<str, bool>
+    /// Sites where the person turned blocking off.
+    pub trusted: Map<str, bool>
+    /// Hosts that failed over HTTPS or that the person chose to open without it.
+    pub plain_ok: Map<str, bool>
+}
+
+const ADS: str = "doubleclick.net googlesyndication.com googleadservices.com adnxs.com adsrvr.org amazon-adsystem.com criteo.com criteo.net taboola.com outbrain.com pubmatic.com rubiconproject.com openx.net casalemedia.com indexww.com smartadserver.com adform.net advertising.com media.net bidswitch.net 3lift.com sharethrough.com teads.tv yieldmo.com gumgum.com sovrn.com lijit.com contextweb.com spotxchange.com spotx.tv tremorhub.com adcolony.com applovin.com unityads.unity3d.com inmobi.com mopub.com popads.net popcash.net propellerads.com adsterra.com exoclick.com juicyads.com trafficjunky.net mgid.com revcontent.com zedo.com undertone.com adroll.com serving-sys.com flashtalking.com adsafeprotected.com moatads.com doubleverify.com emxdgt.com 33across.com kargo.com triplelift.com ads-twitter.com ads.linkedin.com an.yandex.ru adfox.ru adtechus.com stackadapt.com simpli.fi buysellads.com carbonads.net carbonads.com ethicalads.io"
+const TRACKERS: str = "google-analytics.com googletagmanager.com googletagservices.com scorecardresearch.com quantserve.com quantcount.com hotjar.com hotjar.io fullstory.com mouseflow.com crazyegg.com clarity.ms bat.bing.com connect.facebook.net facebook.net pixel.facebook.com analytics.tiktok.com analytics.twitter.com t.co static.ads-twitter.com px.ads.linkedin.com snap.licdn.com sc-static.net tr.snapchat.com ct.pinterest.com mixpanel.com amplitude.com segment.io segment.com cdn.segment.com heapanalytics.com heap.io chartbeat.com chartbeat.net parsely.com newrelic.com nr-data.net bugsnag.com bluekai.com krxd.net exelator.com demdex.net omtrdc.net everesttech.net 2o7.net adobedtm.com tapad.com rlcdn.com agkn.com crwdcntrl.net mathtag.com eyeota.net id5-sync.com liadm.com pippio.com branch.io app.link appsflyer.com adjust.com kochava.com singular.net optimizely.com vwo.com visualwebsiteoptimizer.com kissmetrics.com statcounter.com histats.com mc.yandex.ru sentry-cdn.com luckyorange.com inspectlet.com smartlook.com logrocket.com logrocket.io cxense.com permutive.com onesignal.com pushwoosh.com klaviyo.com braze.com matomo.cloud snowplowanalytics.com fingerprint.com fpjs.io"
+const MINERS: str = "coinhive.com coin-hive.com cryptoloot.pro crypto-loot.com jsecoin.com webminepool.com minero.cc coinimp.com monerominer.rocks minr.pw webmr.com"
+const TAGS: str = " utm_source utm_medium utm_campaign utm_term utm_content utm_id utm_name utm_cid fbclid gclid gclsrc dclid gbraid wbraid msclkid twclid ttclid li_fat_id igshid igsh mc_cid mc_eid yclid _openstat vero_id vero_conv oly_enc_id oly_anon_id wickedid rb_clickid s_cid mkt_tok "
+
+pub fn Rules.new() -> Rules {
+    let r = Rules {
+        names: Map.new(), own: Map.new(), exceptions: Map.new(),
+        trusted: Map.new(), plain_ok: Map.new(),
+    }
+    r.add_words(ADS, "a")
+    r.add_words(TRACKERS, "t")
+    r.add_words(MINERS, "m")
+    r
+}
+
+priv fn Rules.add_words(mut r: Rules, words: str, kind: str) {
+    for w in words.split(" ") { r.names.insert(w.clone(), kind.clone()) }
+}
+
+/// Replaces the person's own list of blocked sites.
+pub fn Rules.set_own(mut r: Rules, text: str) {
+    r.own = Map.new()
+    for raw in text.lines() {
+        let w = raw.trim().replace("||", "").replace("^", "")
+        let name = if w.contains("://") { kinglet.addr.host_of(w) } else { w }
+        if is_name(name) { r.own.insert(name, true) }
+    }
+}
+
+/// Reads a filter list: hosts files (`0.0.0.0 ads.example`), plain domains, and the domain rules
+/// of EasyList (`||ads.example^`, `@@||fine.example^`). Rules this blocker cannot honor exactly,
+/// such as page-specific or cosmetic ones, are skipped rather than guessed. Returns how many it took.
+pub fn Rules.add_list(mut r: Rules, text: str, kind: str) -> u64 {
+    let n: u64 = 0
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("!") || line.starts_with("#") || line.starts_with("[") { continue }
+        let allow = line.starts_with("@@")
+        let body = if allow { line[2..line.len()].clone() } else { line.clone() }
+        let name = ""
+        if body.starts_with("||") {
+            let rest = body[2..body.len()].clone()
+            let end = rest.find("^") ?? 0
+            let opts = if end + 1 < rest.len() { rest[end + 1..rest.len()].clone() } else { "" }
+            if end > 0 && (opts.is_empty() || opts == "$$third-party" || opts == "$$3p" || opts == "$$all" || opts == "$$popup") {
+                name = rest[0..end].clone()
+            }
+        } else if body.starts_with("0.0.0.0 ") || body.starts_with("127.0.0.1 ") {
+            let at = body.find(" ") ?? 0
+            let rest = body[at + 1..body.len()].trim()
+            name = rest[0..rest.find(" ") ?? rest.len()].clone()
+        } else if !allow { name = body.clone() }
+        if !is_name(name) || name == "localhost" { continue }
+        if allow { r.exceptions.insert(name.clone(), true) } else { r.names.insert(name.clone(), kind.clone()) }
+        n += 1
+    }
+    n
+}
+
+priv fn is_name(s: str) -> bool {
+    if s.len() < 4 || !s.contains(".") { return false }
+    let b: [u8] = s
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') { return false } }
+    true
+}
+
+/// The category of `host` or of the closest listed name above it.
+priv fn Rules.kind_of(r: Rules, host: str) -> str {
+    let at: u64 = 0
+    while at < host.len() {
+        let name = host[at..host.len()].clone()
+        if r.own.contains(name) { return "u" }
+        if r.exceptions.contains(name) { return "" }
+        if r.names.get_view(name) is .Some(k) { return k.to_owned() }
+        at = (host.find_from(".", at) ?? host.len()) + 1
+    }
+    ""
+}
+
+pub fn Rules.size(r: Rules) -> u64 { r.names.len() }
+
+/// `top` is the page the request belongs to and `nav` is true when it is the page itself.
+pub fn Rules.decide(r: Rules, url: str, top: str, nav: bool) -> Verdict {
+    let host = kinglet.addr.host_of(url)
+    if host.is_empty() { return .Allow }
+    let kind = r.kind_of(host)
+    if r.threats && (kind == "x" || kind == "m") && !(nav && r.trusted.contains(kinglet.addr.site_of(host))) {
+        return .Block { why: if kind == "m" { "miner" } else { "threat" } }
+    }
+    if nav {
+        if r.https && url.starts_with("http://") && !kinglet.addr.is_local(host) && !kinglet.addr.is_ip(host) && !r.plain_ok.contains(host) {
+            return .Instead { url: "https://${url[7..url.len()]}" }
+        }
+        if r.strip {
+            let clean = strip_tags(url)
+            if clean != url { return .Instead { url: clean } }
+        }
+        return if r.signal { .AllowSignal } else { .Allow }
+    }
+    let page = kinglet.addr.host_of(top)
+    let site = kinglet.addr.site_of(page)
+    // Google's own apps are never touched, so Gmail, Docs, Meet and the rest behave as in Chrome.
+    let off = !r.on || r.trusted.contains(site) || kinglet.addr.is_google(page) || kinglet.addr.site_of(host) == site
+    if !off && kind != "" {
+        if kind == "a" && r.ads { return .Block { why: "ad" } }
+        if kind == "t" && r.trackers { return .Block { why: "tracker" } }
+        if kind == "u" { return .Block { why: "user" } }
+    }
+    if r.signal { .AllowSignal } else { .Allow }
+}
+
+/// `url` without the campaign tags that follow people from site to site.
+pub fn strip_tags(url: str) -> str {
+    let q = url.find("?") ?? url.len()
+    if q == url.len() { return url.clone() }
+    let hash = url.find_from("#", q) ?? url.len()
+    let kept: Vec<str> = []
+    let dropped = false
+    let query = url[q + 1..hash].clone()
+    for p in query.split("&") {
+        let key = p[0..p.find("=") ?? p.len()].clone()
+        if TAGS.contains(" $key ") { dropped = true } else { kept.push(p.clone()) }
+    }
+    if !dropped { return url.clone() }
+    let out = url[0..q].clone()
+    if kept.len() > 0 { out.push("?"); out.push(std.text.join(kept, "&")) }
+    out.push(url[hash..url.len()])
+    out
+}
+
+test "ads and trackers from other sites are blocked, the site's own are not" {
+    let r = Rules.new()
+    let page = "https://news.example/story"
+    assert r.decide("https://securepubads.g.doubleclick.net/tag.js", page, false) == .Block { why: "ad" }
+    assert r.decide("https://www.google-analytics.com/g/collect", page, false) == .Block { why: "tracker" }
+    assert r.decide("https://news.example/ads.js", page, false) == .AllowSignal
+    assert r.decide("https://cdn.example.org/app.js", page, false) == .AllowSignal
+    assert r.decide("https://notdoubleclick.net/x", page, false) == .AllowSignal
+    assert r.decide("https://coinhive.com/lib.js", page, false) == .Block { why: "miner" }
+}
+
+test "google apps and trusted sites are never filtered" {
+    let r = Rules.new()
+    assert r.decide("https://www.googletagmanager.com/gtm.js", "https://docs.google.com/document", false) == .AllowSignal
+    r.trusted.insert("news.example", true)
+    assert r.decide("https://ad.doubleclick.net/x", "https://m.news.example/", false) == .AllowSignal
+}
+
+test "pages move to https, except where that cannot work" {
+    let r = Rules.new()
+    assert r.decide("http://example.com/a", "", true) == .Instead { url: "https://example.com/a" }
+    assert r.decide("http://localhost:3000/", "", true) == .AllowSignal
+    assert r.decide("http://192.168.1.1/", "", true) == .AllowSignal
+    r.plain_ok.insert("old.example", true)
+    assert r.decide("http://old.example/", "", true) == .AllowSignal
+}
+
+test "campaign tags are removed and everything else stays" {
+    assert strip_tags("https://a.com/p?utm_source=x&id=7&fbclid=abc#top") == "https://a.com/p?id=7#top"
+    assert strip_tags("https://a.com/?gclid=1") == "https://a.com/"
+    assert strip_tags("https://a.com/?q=utm_source") == "https://a.com/?q=utm_source"
+}
+
+test "filter lists" {
+    let r = Rules.new()
+    let before = r.size()
+    let n = r.add_list("! note\n||bad.example^\n||cdn.example^$$script,domain=x.com\n0.0.0.0 worse.example\nplain.example\n@@||good.bad.example^\nsite.com##.banner\n||wide.example^$$third-party\n", "u")
+    assert n == 5
+    assert r.size() == before + 4
+    assert r.decide("https://x.bad.example/", "https://a.com", false) == .Block { why: "user" }
+    assert r.decide("https://good.bad.example/", "https://a.com", false) == .AllowSignal
+}

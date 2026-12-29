@@ -1,0 +1,80 @@
+/* Shared by every Kinglet surface. The neutrals carry a trace of the bird's green. */
+:root {
+  --strip: #e3e8e5; --tool: #f8faf9; --page: #f8faf9; --card: #fff; --hover: #1b211e0f; --press: #1b211e1a;
+  --ink: #1a201d; --soft: #5b6660; --faint: #8b958f; --line: #dde3df;
+  --accent: #d9480f; --accent-soft: #fdeee5; --on-accent: #fff;
+  --good: #2b7a4b; --warn: #a15c00; --bad: #c22727; --bad-soft: #fdecec; --warn-soft: #fdf3e0; --good-soft: #e6f4eb;
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, "Noto Sans", sans-serif;
+  color-scheme: light;
+}
+:root[data-theme=dark] {
+  --strip: #121614; --tool: #1d2320; --page: #171c19; --card: #1f2622; --hover: #ffffff12; --press: #ffffff1f;
+  --ink: #e8eeea; --soft: #a3aea8; --faint: #76817b; --line: #2d3531;
+  --accent: #ff8a4c; --accent-soft: #3a2418; --on-accent: #1a0d05;
+  --good: #6fcf97; --warn: #f0b35a; --bad: #ff8080; --bad-soft: #3b1f1f; --warn-soft: #382a14; --good-soft: #193324;
+  color-scheme: dark;
+}
+[data-accent=blue] { --accent: #1a66d6; --accent-soft: #e8f0fc; }
+[data-accent=green] { --accent: #1f7a4d; --accent-soft: #e4f3ea; }
+[data-accent=violet] { --accent: #6b45c9; --accent-soft: #efe9fb; }
+[data-accent=slate] { --accent: #41505c; --accent-soft: #e8ecef; }
+[data-theme=dark][data-accent=blue] { --accent: #7fb0ff; --accent-soft: #1a2a42; --on-accent: #06142b; }
+[data-theme=dark][data-accent=green] { --accent: #74d3a0; --accent-soft: #18332a; --on-accent: #04200f; }
+[data-theme=dark][data-accent=violet] { --accent: #b9a0ff; --accent-soft: #2b2444; --on-accent: #140a2e; }
+[data-theme=dark][data-accent=slate] { --accent: #b4c2cd; --accent-soft: #28313a; --on-accent: #10161b; }
+
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { font: 13px/1.45 var(--font); color: var(--ink); background: var(--page); -webkit-font-smoothing: antialiased; cursor: default; }
+[hidden] { display: none !important; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { border: 0; background: none; cursor: default; }
+:focus { outline: none; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+.icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; position: relative; }
+.icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.icon:active:not(:disabled) { background: var(--press); }
+.icon:disabled { opacity: .35; }
+.btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-weight: 550; white-space: nowrap; }
+.btn:hover { background: linear-gradient(var(--hover), var(--hover)), var(--card); }
+.btn.main { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.main:hover { filter: brightness(1.07); }
+.btn.bad { color: var(--bad); }
+.fav { width: 16px; height: 16px; border-radius: 4px; flex: none; object-fit: contain; }
+.fav.letter { background: var(--press); color: var(--soft); font-size: 10px; font-weight: 700; display: grid; place-items: center; text-transform: uppercase; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.grow { flex: 1; min-width: 0; }
+.soft { color: var(--soft); } .faint { color: var(--faint); }
+::-webkit-scrollbar { width: 12px; }
+::-webkit-scrollbar-thumb { background: var(--press); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
+
+/* The assistant. Still by default: every animation belongs to something it is doing. */
+.bird { display: block; overflow: visible; }
+.bird * { transform-box: view-box; }
+.bird .all { transform-origin: 32px 60px; }
+.bird .head { transform-origin: 30px 40px; transition: transform .35s cubic-bezier(.3,1.4,.5,1); }
+.bird .f { transition: transform .3s cubic-bezier(.3,1.6,.5,1); transform-origin: 31px 17px; }
+.bird .lid { transform: scaleY(0); transform-origin: 40px 23px; transition: transform .09s; }
+.bird .low { transform-origin: 49px 27px; }
+.bird .wing { transform-origin: 20px 38px; }
+.bird.blink .lid { transform: scaleY(1); }
+.bird.listen .head { transform: rotate(-12deg); }
+.bird.listen .f1 { transform: rotate(-16deg); } .bird.listen .f3 { transform: rotate(14deg); }
+.bird.ask .head { transform: rotate(13deg); }
+.bird.ask .f1 { transform: rotate(-26deg) scaleY(1.25); } .bird.ask .f2 { transform: scaleY(1.3); } .bird.ask .f3 { transform: rotate(24deg) scaleY(1.25); }
+.moves .bird.think .f1 { animation: flare 1.1s ease-in-out infinite; }
+.moves .bird.think .f2 { animation: flare2 1.1s .12s ease-in-out infinite; }
+.moves .bird.think .f3 { animation: flare3 1.1s .24s ease-in-out infinite; }
+.moves .bird.act .all { animation: hop .62s cubic-bezier(.4,0,.6,1) infinite; }
+.moves .bird.act .wing { animation: flap .31s ease-in-out infinite alternate; }
+.moves .bird.speak .low { animation: beak .24s ease-in-out infinite alternate; }
+.moves .bird.hello .all { animation: hop .5s cubic-bezier(.4,0,.6,1) 2; }
+.moves .bird.hello .wing { animation: flap .16s ease-in-out 6 alternate; }
+@keyframes flare { 50% { transform: rotate(-24deg) scaleY(1.3); } }
+@keyframes flare2 { 50% { transform: scaleY(1.45); } }
+@keyframes flare3 { 50% { transform: rotate(22deg) scaleY(1.3); } }
+@keyframes hop { 0%, 100% { transform: scaleY(.95); } 45% { transform: translateY(-7px); } }
+@keyframes flap { to { transform: rotate(-26deg); } }
+@keyframes beak { to { transform: rotate(16deg); } }

@@ -1,0 +1,74 @@
+#include <X11/Xlib.h>
+#include <dlfcn.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <thread>
+#include "include/cef_app.h"
+#include "platform.h"
+extern char** environ;
+int KingletRun(const CefMainArgs& args, void* sandbox);
+const char kPlatform[] = "linux";
+static std::string Env(const char* k, const std::string& d = "") { auto v = getenv(k); return v ? v : d; }
+std::string ExeDir() {
+  char b[4096];
+  ssize_t n = readlink("/proc/self/exe", b, sizeof b);
+  std::string s(b, n > 0 ? n : 0);
+  return s.substr(0, s.rfind('/'));
+}
+std::string DataDir() { return Env("XDG_CONFIG_HOME", Env("HOME") + "/.config") + "/kinglet"; }
+std::string DownloadsDir() { return Env("HOME") + "/Downloads"; }
+std::filesystem::path FsPath(const std::string& s) { return s; }
+void* CoreSymbol(const char* name) {
+  static void* lib = dlopen((ExeDir() + "/libkinglet_core.so").c_str(), RTLD_NOW);
+  if (!lib) { fprintf(stderr, "%s\n", dlerror()); return nullptr; }
+  return dlsym(lib, name);
+}
+bool NoSandboxWanted(bool asked) { return asked; }
+static std::mutex mu;
+static pid_t talking = 0;
+void Hush() {
+  std::lock_guard<std::mutex> l(mu);
+  if (talking > 0) kill(talking, SIGTERM);
+}
+static pid_t Start(std::initializer_list<std::string> a) {
+  std::vector<char*> v;
+  for (auto& s : a) v.push_back(const_cast<char*>(s.c_str()));
+  v.push_back(nullptr);
+  pid_t p = 0;
+  return posix_spawnp(&p, v[0], nullptr, nullptr, v.data(), environ) == 0 ? p : 0;
+}
+void Speak(const std::string& text, int rate, int volume) {
+  Hush();
+  std::thread([=] {
+    pid_t p = Start({"espeak-ng", "-s", std::to_string(170 + rate * 12), "-a", std::to_string(volume), "--", text});
+    if (!p) return;
+    { std::lock_guard<std::mutex> l(mu); talking = p; }
+    waitpid(p, nullptr, 0);
+    std::lock_guard<std::mutex> l(mu);
+    if (talking == p) talking = 0;
+  }).detach();
+}
+void CopyText(const std::string& text) {
+  if (FILE* f = popen("xclip -selection clipboard 2>/dev/null", "w")) { fwrite(text.data(), 1, text.size(), f); pclose(f); }
+}
+void OpenInFiles(const std::string& path) {
+  auto dir = std::filesystem::path(path).parent_path().string();
+  std::thread([dir] { if (pid_t p = Start({"xdg-open", dir})) waitpid(p, nullptr, 0); }).detach();
+}
+// No key store is guaranteed on Linux: the core keeps the file readable by its owner only.
+int64_t Protect(int32_t, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
+  if (n > cap) return -1;
+  memcpy(out, in, n);
+  return static_cast<int64_t>(n);
+}
+int main(int argc, char** argv) {
+  XSetErrorHandler([](Display*, XErrorEvent*) { return 0; });
+  XSetIOErrorHandler([](Display*) { return 0; });
+  return KingletRun(CefMainArgs(argc, argv), nullptr);
+}

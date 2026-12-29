@@ -1,0 +1,448 @@
+/// The browser's state, and the plumbing the other files share: tabs, files on disk, alerts.
+namespace kinglet.app
+
+/// What the core needs from the machine. `kinglet.bridge.Host` is the engine, the rest is the OS.
+pub layer Live = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.Random.Live, kinglet.bridge.Host }
+
+pub struct Tab {
+    pub id: u64
+    pub url: str = ""
+    pub title: str = ""
+    pub icon: str = ""
+    pub loading: bool = false
+    pub back: bool = false
+    pub forward: bool = false
+    pub sealed: bool = false
+    pub pinned: bool = false
+    pub muted: bool = false
+    pub playing: bool = false
+    /// Uses the camera or microphone.
+    pub live: bool = false
+    /// Something was typed into the page, so it must not be thrown away.
+    pub typed: bool = false
+    pub asleep: bool = false
+    pub frozen: bool = false
+    pub ready: bool = false
+    pub seen: u64 = 0
+    pub blocked: u64 = 0
+    pub zoom: i64 = 0
+    pub risk: kinglet.threat.Risk = kinglet.threat.Risk {}
+    /// The execution context of Kinglet's own script in the page.
+    pub world: str = ""
+    pub opener: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Mark { pub url: str, pub title: str, pub icon: str = "" }
+
+@derive(std.Json)
+pub struct Visit { pub url: str, pub title: str, pub at: i64, pub times: u64 = 1 }
+
+@derive(std.Json)
+pub struct Alert { pub at: i64, pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str }
+
+@derive(std.Json)
+pub struct File {
+    pub id: u64
+    pub name: str
+    pub url: str
+    pub path: str = ""
+    /// `active`, `paused`, `done`, `failed`, `canceled` or `held`.
+    pub state: str = "active"
+    pub got: i64 = 0
+    pub size: i64 = -1
+    pub speed: i64 = 0
+    pub at: i64 = 0
+    pub score: u64 = 0
+    pub why: Vec<str> = []
+}
+
+pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
+
+pub struct App {
+    pub data: str = ""
+    pub ui: str = ""
+    pub downloads: str = ""
+    pub platform: str = ""
+    pub settings: kinglet.settings.Store
+    pub tabs: Vec<Tab> = []
+    pub active: u64 = 0
+    pub next_id: u64 = 1
+    /// Recently closed addresses, newest last.
+    pub closed: Vec<str> = []
+    pub marks: Vec<Mark> = []
+    pub visits: Vec<Visit> = []
+    pub visit_at: Map<str, u64>
+    pub files: Vec<File> = []
+    pub alerts: Vec<Alert> = []
+    pub asks: Vec<Ask> = []
+    pub trusted: Vec<str> = []
+    pub accepted: Vec<str> = []
+    pub prints: Map<str, str>
+    pub print_key: Vec<u8> = []
+    pub blocked_total: i64 = 0
+    pub blocked_kinds: Map<str, i64>
+    pub sentinel: str = ""
+    pub event_name: str = ""
+    pub panel: bool = false
+    pub panel_w: i64 = 380
+    pub pop: str = ""
+    pub pop_x: i64 = 0
+    pub pop_y: i64 = 0
+    pub pop_w: i64 = 0
+    /// The pop-over that just closed because the person clicked elsewhere, and when.
+    pub pop_last: str = ""
+    pub pop_last_at: u64 = 0
+    /// A warning waiting to be shown over the page.
+    pub toast: str = ""
+    pub window_w: i64 = 1360
+    pub maximized: bool = false
+    pub first_url: str = ""
+    pub started: bool = false
+    pub changed: bool = true
+    pub save_session: bool = false
+    pub save_visits: bool = false
+    pub saved_at: u64 = 0
+    pub lists_at: i64 = 0
+    pub next_net: u64 = 1
+    /// What each running web request is for, and what has arrived.
+    pub nets: Map<str, str>
+    pub net_data: Map<str, str>
+    pub typed: str = ""
+    pub next_cdp: u64 = 1
+    pub ai: kinglet.agent.Agent
+}
+
+pub fn App.new() -> App {
+    App {
+        settings: kinglet.settings.Store.load("{}"), visit_at: Map.new(), prints: Map.new(),
+        blocked_kinds: Map.new(), nets: Map.new(), net_data: Map.new(), ai: kinglet.agent.Agent.new(),
+    }
+}
+
+pub fn n(x: u64) -> str { "$x" }
+pub fn id_of(s: str) -> u64 { std.num.parse_u64(s) ?? 0 }
+pub fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+pub fn wall_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_000 }
+
+// ---- pages of our own ----
+
+pub fn to_page(where: str, json: str) needs { kinglet.bridge.Host } { kinglet.bridge.send(["ui", where.clone(), json.clone()]) }
+
+/// Sends `json` to the bar, the panel and every open Kinglet page.
+pub fn App.to_all(a: App, json: str) needs { kinglet.bridge.Host } {
+    to_page("bar", json)
+    if a.panel { to_page("panel", json) }
+    for t in a.tabs { if t.ready && t.url.starts_with("kinglet://") { to_page("tab:${t.id}", json) } }
+}
+
+// ---- tabs ----
+
+pub fn App.at(a: App, id: u64) -> Option<u64> { a.tabs.find_index { t => t.id == id } }
+
+pub fn App.current(a: App) -> str {
+    if a.at(a.active) is .Some(i) { a.tabs[i].url.clone() } else { "" }
+}
+
+pub fn App.open(mut a: App, url: str, show: bool, sealed: bool, opener: u64) -> u64 needs { kinglet.bridge.Host, std.sys.Clock } {
+    let id = a.next_id
+    a.next_id += 1
+    let where = a.tabs.len()
+    if opener > 0 && a.at(opener) is .Some(i) {
+        where = i + 1
+        while where < a.tabs.len() && a.tabs[where].opener == opener { where += 1 }
+    }
+    let t = Tab { id, url: url.clone(), title: "", sealed, opener, seen: now_ms() }
+    a.tabs.insert(where, move t) catch { NotFound => {} }
+    kinglet.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }])
+    if show { a.show(id) }
+    a.changed = true
+    a.save_session = true
+    id
+}
+
+pub fn App.show(mut a: App, id: u64) needs { kinglet.bridge.Host, std.sys.Clock } {
+    let .Some(i) = a.at(id) else { return }
+    let was = a.active
+    if a.at(was) is .Some(j) { a.tabs[j].seen = now_ms() }
+    if a.tabs[i].asleep {
+        a.tabs[i].asleep = false
+        a.tabs[i].loading = true
+        kinglet.bridge.send(["tab_new", n(id), a.tabs[i].url.clone(), "0"])
+    }
+    a.thaw(id)
+    a.active = id
+    a.tabs[i].seen = now_ms()
+    kinglet.bridge.send(["tab_show", n(id), if a.tabs[i].url == "kinglet://newtab/" { "0" } else { "1" }])
+    if was != id { a.close_pop() }
+    a.changed = true
+    a.save_session = true
+}
+
+pub fn App.thaw(mut a: App, id: u64) needs { kinglet.bridge.Host } {
+    let .Some(i) = a.at(id) else { return }
+    if !a.tabs[i].frozen { return }
+    a.tabs[i].frozen = false
+    let _ = a.cdp(id, "Page.setWebLifecycleState", "{\"state\":\"active\"}")
+}
+
+pub fn App.close(mut a: App, id: u64) needs { kinglet.bridge.Host, std.sys.Clock } {
+    let .Some(i) = a.at(id) else { return }
+    let t = try { a.tabs.remove(i)? } catch { NotFound => { return } }
+    if !t.sealed && !t.url.starts_with("kinglet://") && !t.url.is_empty() {
+        a.closed.push(t.url.clone())
+        if a.closed.len() > 50 { a.closed.drop_front(1) }
+    }
+    if !t.asleep { kinglet.bridge.send(["tab_close", n(id)]) }
+    if a.active == id {
+        a.active = 0
+        if a.tabs.len() == 0 { let _ = a.open("kinglet://newtab/", true, false, 0) }
+        else {
+            let next = if t.opener > 0 && a.at(t.opener).is_some() { t.opener } else { a.tabs[std.num.min(i, a.tabs.len() - 1)].id }
+            a.show(next)
+        }
+    }
+    a.changed = true
+    a.save_session = true
+}
+
+/// Loads `url` in a tab. Kinglet pages and addresses the person typed both come through here.
+pub fn App.go(mut a: App, id: u64, url: str) needs { kinglet.bridge.Host, std.sys.Clock } {
+    if url.is_empty() { return }
+    let low = std.text.ascii_lower_str(url)
+    // Scripts and inline pages in the address bar are how people get talked into hacking themselves.
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return
+    }
+    if low.starts_with("chrome://") { kinglet.bridge.send(["chrome_page", url.clone()]); return }
+    let .Some(i) = a.at(id) else { let _ = a.open(url, true, false, 0); return }
+    if a.tabs[i].asleep { a.tabs[i].url = url.clone(); a.show(id); return }
+    a.tabs[i].loading = true
+    kinglet.bridge.send(["nav", n(id), url.clone()])
+    a.changed = true
+}
+
+/// Puts quiet tabs to rest: first their scripts stop, later their memory goes back.
+pub fn App.rest(mut a: App) needs { kinglet.bridge.Host, std.sys.Clock } {
+    let now = now_ms()
+    let sleep_ms = a.settings.num("speed.sleep").to_u64() * 60000
+    let awake = a.settings.get("speed.awake").lines()
+    let freeze = a.settings.on("speed.freeze")
+    for i in 0..a.tabs.len() {
+        let id = a.tabs[i].id
+        if id == a.active || a.tabs[i].asleep || !a.tabs[i].ready || a.tabs[i].loading || a.tabs[i].playing || a.tabs[i].live { continue }
+        if a.tabs[i].url.starts_with("kinglet://") { continue }
+        let host = kinglet.addr.host_of(a.tabs[i].url)
+        let keep = false
+        for w in awake { if !w.trim().is_empty() && kinglet.addr.under(host, w.trim()) { keep = true } }
+        if keep { continue }
+        let idle = now - std.num.min(now, a.tabs[i].seen)
+        if sleep_ms > 0 && idle >= sleep_ms && !a.tabs[i].typed && !a.tabs[i].sealed {
+            a.tabs[i].asleep = true
+            a.tabs[i].frozen = false
+            a.tabs[i].ready = false
+            a.tabs[i].world = ""
+            kinglet.bridge.send(["tab_close", n(id)])
+            a.changed = true
+        } else if freeze && idle >= 60000 && !a.tabs[i].frozen {
+            a.tabs[i].frozen = true
+            let _ = a.cdp(id, "Page.setWebLifecycleState", "{\"state\":\"frozen\"}")
+        }
+    }
+}
+
+// ---- the page bus ----
+
+pub fn App.cdp(mut a: App, tab: u64, method: str, params: str) -> u64 needs { kinglet.bridge.Host } {
+    let id = a.next_cdp
+    a.next_cdp += 1
+    kinglet.bridge.send(["cdp", n(tab), n(id), method.clone(), params.clone()])
+    id
+}
+
+/// Runs an expression in Kinglet's own corner of the page, which the page's scripts cannot see.
+pub fn App.ask_page(mut a: App, tab: u64, code: str) -> u64 needs { kinglet.bridge.Host } {
+    let .Some(i) = a.at(tab) else { return 0 }
+    if a.tabs[i].world.is_empty() { return 0 }
+    let o = kinglet.json.Obj.new()
+    o.text("expression", code)
+    o.raw("contextId", a.tabs[i].world)
+    o.flag("returnByValue", true)
+    o.flag("awaitPromise", true)
+    a.cdp(tab, "Runtime.evaluate", o.end())
+}
+
+// ---- the web, through Chromium ----
+
+pub fn App.fetch(mut a: App, why: str, method: str, url: str, headers: str, body: str) -> str needs { kinglet.bridge.Host } {
+    let id = n(a.next_net)
+    a.next_net += 1
+    a.nets.insert(id.clone(), why.clone())
+    a.net_data.insert(id.clone(), "")
+    kinglet.bridge.send(["net", id.clone(), method.clone(), url.clone(), headers.clone(), body.clone()])
+    id
+}
+
+// ---- files on disk ----
+
+/// Writes through a temporary file, so a crash never leaves half a file behind.
+pub fn App.write(a: App, name: str, text: str) needs { std.sys.Fs } {
+    let path = "${a.data}/$name"
+    try {
+        std.sys.write_text("$path.new", text)?
+        std.sys.Fs.rename("$path.new", path)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn App.read(a: App, name: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text("${a.data}/$name") ?? ""
+}
+
+pub fn App.save_settings(a: App) needs { std.sys.Fs } { a.write("settings.json", a.settings.encode()) }
+
+pub fn App.save_guard(a: App) needs { std.sys.Fs } {
+    let o = kinglet.json.Obj.new()
+    o.raw("trusted", std.json.encode(a.trusted))
+    o.raw("accepted", std.json.encode(a.accepted))
+    o.num("blocked", a.blocked_total)
+    let p = kinglet.json.Obj.new()
+    a.prints.for_each { k, v => p.text(k, v) }
+    o.raw("prints", p.end())
+    let k = kinglet.json.Obj.new()
+    a.blocked_kinds.for_each { kind, v => k.num(kind, v) }
+    o.raw("kinds", k.end())
+    o.raw("alerts", std.json.encode(a.alerts))
+    a.write("guard.json", o.end())
+}
+
+pub fn App.save_files(a: App) needs { std.sys.Fs } { a.write("downloads.json", std.json.encode(a.files)) }
+pub fn App.save_marks(a: App) needs { std.sys.Fs } { a.write("bookmarks.json", std.json.encode(a.marks)) }
+
+pub fn App.save_tabs(a: App) needs { std.sys.Fs } {
+    let rows: Vec<str> = []
+    for t in a.tabs {
+        // Sealed tabs leave no trace.
+        if t.sealed || t.url.is_empty() { continue }
+        let o = kinglet.json.Obj.new()
+        o.text("url", t.url)
+        o.text("title", t.title)
+        o.text("icon", t.icon)
+        o.flag("pinned", t.pinned)
+        o.flag("active", t.id == a.active)
+        rows.push(o.end())
+    }
+    a.write("session.json", kinglet.json.list(rows))
+}
+
+pub fn App.load(mut a: App) needs { std.sys.Fs, std.sys.Random, kinglet.bridge.Host } {
+    let _ = try std.sys.Fs.make_dir_all(a.data)
+    a.settings = kinglet.settings.Store.load(a.read("settings.json"))
+    a.marks = std.json.decode<Vec<Mark>>(a.read("bookmarks.json")) ?? []
+    a.files = std.json.decode<Vec<File>>(a.read("downloads.json")) ?? []
+    for f in mut a.files { if f.state == "active" || f.state == "paused" { f.state = "failed" } }
+    a.visits = std.json.decode<Vec<Visit>>(a.read("history.json")) ?? []
+    a.index_visits()
+    let g = kinglet.json.flat(a.read("guard.json"))
+    a.trusted = std.json.decode<Vec<str>>(kinglet.json.get(g, "trusted")) ?? []
+    a.accepted = std.json.decode<Vec<str>>(kinglet.json.get(g, "accepted")) ?? []
+    a.alerts = std.json.decode<Vec<Alert>>(kinglet.json.get(g, "alerts")) ?? []
+    a.prints = kinglet.json.flat(kinglet.json.get(g, "prints"))
+    a.blocked_total = kinglet.json.int(g, "blocked")
+    let kinds = kinglet.json.flat(kinglet.json.get(g, "kinds"))
+    for k in kinds.keys() { a.blocked_kinds.insert(k.clone(), kinglet.json.int(kinds, k)) }
+    a.print_key = a.unseal("print.key")
+    if a.print_key.len() != 32 {
+        a.print_key = fresh_key()
+        a.seal("print.key", a.print_key)
+        a.prints = Map.new()
+    }
+    let name = fresh_key()
+    a.event_name = std.enc.hex_str(name)
+    a.sentinel = (std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name)
+}
+
+pub fn App.index_visits(mut a: App) {
+    a.visit_at = Map.new()
+    for i in 0..a.visits.len() { a.visit_at.insert(a.visits[i].url.clone(), i) }
+}
+
+priv fn fresh_key() -> Vec<u8> needs { std.sys.Random } { std.sys.Random.bytes(32) ?? [] }
+
+/// Secrets on disk go through the operating system's own protection (DPAPI on Windows).
+pub fn App.seal(a: App, name: str, secret: [u8]) needs { std.sys.Fs, kinglet.bridge.Host } {
+    let out = Vec.zeroed_u8(secret.len() + 4096)
+    let got = kinglet.bridge.Host.protect(1, secret, mut out)
+    if got < 0 { return }
+    out.truncate(got.to_u64())
+    let path = "${a.data}/$name"
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, out)?
+    } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn App.unseal(a: App, name: str) -> Vec<u8> needs { std.sys.Fs, kinglet.bridge.Host } {
+    let raw: Vec<u8> = std.sys.Fs.read("${a.data}/$name") ?? []
+    if raw.len() == 0 { return [] }
+    let out = Vec.zeroed_u8(raw.len() + 4096)
+    let got = kinglet.bridge.Host.protect(0, raw, mut out)
+    if got < 0 { return [] }
+    out.truncate(got.to_u64())
+    out
+}
+
+// ---- the threat monitor's voice ----
+
+/// `level` is `danger`, `warning` or `note`. Shows it, speaks it and writes it down.
+pub fn App.alert(mut a: App, level: str, kind: str, title: str, detail: str, site: str) needs { kinglet.bridge.Host, std.sys.Clock, std.sys.Fs } {
+    let now = wall_s()
+    // The same warning again within ten seconds adds nothing.
+    for p in a.alerts { if p.title == title && p.site == site && now - p.at < 10 { return } }
+    let it = Alert { at: now, level: level.clone(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), site: site.clone() }
+    let o = kinglet.json.Obj.of("alert")
+    o.raw("alert", std.json.encode(it))
+    let json = o.end()
+    a.alerts.push(move it)
+    if a.alerts.len() > 500 { a.alerts.drop_front(100) }
+    a.to_all(json.clone())
+    let want = a.settings.get("voice.level")
+    let loud = level == "danger" || (level == "warning" && want != "danger") || want == "all"
+    if loud {
+        a.say("$title. $detail")
+        a.toast = json.replace("{\"t\":\"alert\"", "{\"t\":\"pop\",\"kind\":\"alert\"")
+    }
+    a.save_guard()
+}
+
+pub fn App.say(a: App, text: str) needs { kinglet.bridge.Host } {
+    if a.settings.on("voice.on") {
+        kinglet.bridge.send(["speak", text.clone(), a.settings.get("voice.rate"), a.settings.get("voice.volume")])
+    }
+}
+
+// ---- the filter thread's copy of the rules ----
+
+pub fn App.tell_filter(a: App) needs { kinglet.bridge.Host } {
+    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites")] {
+        kinglet.bridge.send(["filter", "set", k.clone(), if a.settings.on(name) { "1" } else { "0" }])
+    }
+    for s in a.trusted { kinglet.bridge.send(["filter", "trust", s.clone(), "1"]) }
+    for s in a.accepted { kinglet.bridge.send(["filter", "accept", s.clone()]) }
+    kinglet.bridge.send(["filter", "list", "u", a.settings.get("shield.rules")])
+}
+
+// ---- layout ----
+
+pub fn App.layout(a: App) needs { kinglet.bridge.Host } {
+    let bar: i64 = if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 118 } else { 88 }
+    kinglet.bridge.send(["layout", "$bar", "${if a.panel && a.settings.on("ai.on") { a.panel_w } else { 0i64 }}", ""])
+}
+
+pub fn App.close_pop(mut a: App) needs { kinglet.bridge.Host } {
+    if a.pop.is_empty() { return }
+    a.pop = ""
+    kinglet.bridge.send(["pop", "0", "0", "0", "0", "0"])
+    to_page("bar", "{\"t\":\"pop_closed\"}")
+    to_page("pop", "{\"t\":\"pop_closed\"}")
+}

@@ -1,0 +1,484 @@
+/// Runs the assistant: sends the conversation, carries out the tools it asks for one at a time,
+/// and stops for the person's yes where the rules in `agent.blood` say so.
+namespace kinglet.helper
+
+priv fn told(m: Map<str, str>, k: str) -> str { kinglet.json.get(m, k) }
+
+pub fn ai_state(a: kinglet.app.App) needs { kinglet.bridge.Host } {
+    let o = kinglet.json.Obj.of("ai")
+    o.flag("busy", a.ai.busy)
+    o.flag("key", !a.ai.key.is_empty())
+    o.flag("tainted", a.ai.tainted)
+    o.text("model", a.settings.get("ai.model"))
+    o.raw("models", std.json.encode(a.ai.models))
+    o.num("hidden", a.ai.hidden.to_i64())
+    a.to_all(o.end())
+}
+
+priv fn note(a: kinglet.app.App, kind: str, text: str) needs { kinglet.bridge.Host } {
+    let o = kinglet.json.Obj.of("ai_$kind")
+    o.text("text", text)
+    kinglet.app.to_page("panel", o.end())
+    if kind == "error" { kinglet.app.to_page("bar", "{\"t\":\"ai_error\"}") }
+}
+
+const KEYS: str = "https://api.openai.com/v1"
+
+pub fn set_key(mut a: kinglet.app.App, key: str) needs { kinglet.bridge.Host, std.sys.Fs } {
+    a.ai.key = key.trim()
+    a.seal("openai.key", a.ai.key)
+    ai_state(a)
+    if !a.ai.key.is_empty() { check_key(mut a) }
+}
+
+pub fn check_key(mut a: kinglet.app.App) needs { kinglet.bridge.Host } {
+    let _ = a.fetch("models", "GET", "$KEYS/models", "Authorization: Bearer ${a.ai.key}\n", "")
+}
+
+pub fn ask(mut a: kinglet.app.App, text: str) needs { kinglet.app.Live } {
+    if a.ai.busy || text.trim().is_empty() || !a.settings.on("ai.on") { return }
+    if a.ai.key.is_empty() { ai_state(a); return }
+    a.ai.tainted = false
+    a.ai.allowed_all = false
+    a.ai.steps = 0
+    let words = clean(mut a, text)
+    // Say which page is open, not what is on it. The assistant reads the page only if it needs to.
+    if a.at(a.active) is .Some(i) {
+        let t = a.tabs[i].clone()
+        if !t.sealed { words.push("\n\n[Open tab ${t.id}: ${clean(mut a, t.title)} ${short(t.url)}]") }
+    }
+    a.ai.person_says(words)
+    send(mut a)
+}
+
+priv fn short(url: str) -> str { url[0..url.floor_char_boundary(std.num.min(url.len(), 300))].clone() }
+
+/// Everything on its way to OpenAI passes here.
+priv fn clean(mut a: kinglet.app.App, text: str) -> str {
+    if !a.settings.on("ai.redact") { return text.clone() }
+    let r = kinglet.guard.redact(text)
+    a.ai.hidden += r.count
+    r.text.clone()
+}
+
+priv fn send(mut a: kinglet.app.App) needs { kinglet.bridge.Host } {
+    a.ai.busy = true
+    a.ai.text = ""
+    a.ai.buffer = ""
+    a.ai.calls = []
+    a.ai.step = kinglet.agent.Step.none()
+    a.ai.trim()
+    let body = a.ai.request(a.settings)
+    a.ai.net = a.fetch("ai", "POST", "$KEYS/responses", "Authorization: Bearer ${a.ai.key}\nContent-Type: application/json\nAccept: text/event-stream\n", body)
+    ai_state(a)
+}
+
+pub fn stop(mut a: kinglet.app.App) needs { kinglet.bridge.Host } {
+    if !a.ai.net.is_empty() { kinglet.bridge.send(["net_cancel", a.ai.net.clone()]) }
+    // Every call needs an answer, or the next request would be refused.
+    if !a.ai.step.call.is_empty() {
+        let call = a.ai.step.call.clone()
+        a.ai.answer(call, "The person stopped this.")
+    }
+    a.ai.net = ""
+    a.ai.step = kinglet.agent.Step.none()
+    a.ai.busy = false
+    a.ai.calls = []
+    note(a, "stopped", "")
+    ai_state(a)
+}
+
+pub fn forget(mut a: kinglet.app.App) needs { kinglet.bridge.Host } {
+    if a.ai.busy { stop(mut a) }
+    a.ai.items = []
+    a.ai.hidden = 0
+    a.ai.tainted = false
+    ai_state(a)
+}
+
+/// Streamed bytes from OpenAI.
+pub fn heard(mut a: kinglet.app.App, chunk: str) needs { kinglet.bridge.Host } {
+    for e in a.ai.hear(chunk) {
+        match e {
+            .Text(more) => { a.ai.text.push(more); note(a, "text", more) }
+            .Call(item) => a.ai.calls.push(item.clone())
+            .Failed(why) => a.ai.error = why.clone()
+            .Done => {}
+        }
+    }
+}
+
+pub fn finished(mut a: kinglet.app.App, status: i64, error: i64) needs { kinglet.app.Live } {
+    a.ai.net = ""
+    if !a.ai.busy { return }
+    if status != 200 || !a.ai.error.is_empty() {
+        let said = kinglet.json.get(kinglet.json.flat(kinglet.json.get(kinglet.json.flat(a.ai.buffer), "error")), "message")
+        let why = if !a.ai.error.is_empty() { a.ai.error.clone() }
+            else if status == 401 { "OpenAI did not accept the API key. Check it in the assistant's settings." }
+            else if status == 429 { "OpenAI says this key is out of credit or sending too fast. $said" }
+            else if status == 0 { "Could not reach OpenAI (network error $error)." }
+            else { "OpenAI answered with an error ($status). $said" }
+        a.ai.error = ""
+        a.ai.busy = false
+        note(a, "error", why)
+        ai_state(a)
+        return
+    }
+    if a.ai.calls.len() == 0 {
+        a.ai.busy = false
+        note(a, "done", "")
+        if a.settings.on("voice.assistant") { a.say(a.ai.text) }
+        ai_state(a)
+        return
+    }
+    next_call(mut a)
+}
+
+priv fn next_call(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.ai.calls.len() == 0 {
+        a.ai.steps += 1
+        if a.ai.steps >= a.settings.num("ai.steps") {
+            a.ai.busy = false
+            note(a, "error", "Stopped after ${a.ai.steps} steps. Say \"go on\" to continue, or raise the limit in settings.")
+            ai_state(a)
+            return
+        }
+        send(mut a)
+        return
+    }
+    let item = kinglet.json.flat(a.ai.calls[0])
+    a.ai.calls.drop_front(1)
+    let args = kinglet.json.flat(told(item, "arguments"))
+    let tab = kinglet.app.id_of(told(args, "tab"))
+    if tab == 0 { tab = a.active }
+    a.ai.step = kinglet.agent.Step { call: told(item, "call_id"), name: told(item, "name"), args, tab, point: Map.new() }
+    begin(mut a)
+}
+
+/// Ends the running tool with what it found.
+priv fn reply(mut a: kinglet.app.App, text: str) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    let call = s.call.clone()
+    let words = clean(mut a, text)
+    a.ai.answer(call, words)
+    a.ai.step = kinglet.agent.Step.none()
+    next_call(mut a)
+}
+
+/// Page words: fenced off as data, and checked for orders aimed at the assistant.
+priv fn reply_page(mut a: kinglet.app.App, source: str, text: str) needs { kinglet.app.Live } {
+    if kinglet.guard.find_injection(text) is .Some(phrase) {
+        if !a.ai.tainted {
+            a.ai.tainted = true
+            a.alert("warning", "injection", "This page tried to instruct the assistant", "It contains the words \"$phrase\". The assistant will ask you before every step.", source)
+        }
+    }
+    reply(mut a, kinglet.guard.fence(source, text))
+}
+
+priv fn doing(a: kinglet.app.App, text: str) needs { kinglet.bridge.Host } { note(a, "step", text) }
+
+priv fn begin(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    let tab = s.tab
+    let page_tool = "read_page page_elements see_page click type_text choose press_key scroll".split(" ").contains(s.name)
+    let where = ""
+    if page_tool || s.name == "go_to" || s.name == "add_bookmark" || s.name == "security_report" || s.name == "switch_tab" {
+        let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
+        where = kinglet.addr.host_of(a.tabs[i].url)
+        if a.tabs[i].sealed { reply(mut a, "Tab $tab is sealed. Sealed tabs are private from the assistant."); return }
+        if page_tool {
+            if a.tabs[i].asleep { a.show(tab) }
+            a.thaw(tab)
+            if a.tabs[i].world.is_empty() || a.tabs[i].loading {
+                if a.tabs[i].url.starts_with("kinglet://") { reply(mut a, "This is one of Kinglet's own pages. Use the other tools for settings, history and downloads."); return }
+                if s.tries < 24 { later(mut a, "start", 250); return }
+                if a.tabs[i].world.is_empty() { reply(mut a, "The page did not load."); return }
+            }
+        }
+    }
+    match s.name {
+        "list_tabs" => {
+            doing(a, "Looking at your tabs")
+            let rows: Vec<str> = []
+            for t in a.tabs {
+                if t.sealed { continue }
+                rows.push("${t.id} ${t.title} | ${short(t.url)}${if t.id == a.active { " (showing)" } else { "" }}${if t.asleep { " (asleep)" } else { "" }}${if t.playing { " (playing sound)" } else { "" }}")
+            }
+            reply(mut a, kinglet.guard.fence("tab titles", std.text.join(rows, "\n")))
+        }
+        "read_page" => { doing(a, "Reading $where"); let id = a.ask_page(tab, "K.read()"); wait_for(mut a, "read", id) }
+        "page_elements" => { doing(a, "Looking over $where"); let id = a.ask_page(tab, "K.items()"); wait_for(mut a, "items", id) }
+        "see_page" => {
+            doing(a, "Looking at $where")
+            if a.active != tab { a.show(tab) }
+            let id = a.cdp(tab, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":60}")
+            wait_for(mut a, "shot", id)
+        }
+        "click" | "type_text" | "choose" => {
+            // Work in the open, where the person can see it.
+            if a.active != tab { a.show(tab) }
+            let id = a.ask_page(tab, "K.point(${kinglet.json.int(s.args, "element")})")
+            wait_for(mut a, "point", id)
+        }
+        "press_key" => { if a.active != tab { a.show(tab) }; consent(mut a) }
+        "scroll" => {
+            doing(a, "Scrolling")
+            let id = a.ask_page(tab, "K.scroll(${if kinglet.json.yes(s.args, "down") { "1" } else { "-1" }})")
+            wait_for(mut a, "scrolled", id)
+        }
+        "security_report" => {
+            doing(a, "Checking $where")
+            let .Some(i) = a.at(tab) else { return }
+            let last: Vec<str> = []
+            for x in a.alerts { if x.site == where || last.len() < 5 { last.push("${x.level}: ${x.title}. ${x.detail}") } }
+            reply(mut a, "Site: $where\nEncrypted: ${a.tabs[i].url.starts_with("https://")}\nRisk score: ${a.tabs[i].risk.score} of 100\nReasons: ${std.text.join(a.tabs[i].risk.reasons, " ")}\nAds and trackers blocked on this page: ${a.tabs[i].blocked}\nRecent alerts:\n${std.text.join(last, "\n")}")
+        }
+        "list_settings" => { doing(a, "Reading your settings"); reply(mut a, a.settings.describe()) }
+        "list_bookmarks" => {
+            doing(a, "Reading your bookmarks")
+            let rows: Vec<str> = []
+            for m in a.marks { rows.push("${m.title} | ${short(m.url)}") }
+            reply(mut a, kinglet.guard.fence("bookmarks", std.text.join(rows, "\n")))
+        }
+        "search_history" => {
+            doing(a, "Searching your history")
+            if !a.settings.on("ai.history") { reply(mut a, "The person has not allowed this."); return }
+            let rows: Vec<str> = []
+            for v in kinglet.memory.search(a, told(s.args, "words"), 30) { rows.push("${std.time.format_rfc3339(std.time.Timestamp { ns: v.at * 1_000_000_000 })} ${v.title} | ${short(v.url)}") }
+            reply(mut a, kinglet.guard.fence("history", if rows.len() > 0 { std.text.join(rows, "\n") } else { "Nothing found." }))
+        }
+        "list_downloads" => {
+            doing(a, "Looking at your downloads")
+            let rows: Vec<str> = []
+            for f in a.files { rows.push("${f.id} ${f.name} | ${f.state} | ${f.size} bytes | risk ${f.score}") }
+            reply(mut a, kinglet.guard.fence("downloads", if rows.len() > 0 { std.text.join(rows, "\n") } else { "No downloads." }))
+        }
+        "read_download" => {
+            let id = kinglet.app.id_of(told(s.args, "id"))
+            for f in a.files.clone() {
+                if f.id == id && f.state == "done" && a.settings.on("ai.files") {
+                    doing(a, "Reading ${f.name}")
+                    let data: Vec<u8> = std.sys.Fs.read(f.path) ?? []
+                    if std.bytes.count_byte(data[0..std.num.min(data.len(), 4000)], 0) > 0 || f.name.ends_with(".pdf") { reply(mut a, "${f.name} is not a text file."); return }
+                    let text = std.text.from_utf8_lossy(data[0..std.num.min(data.len(), 60000)])
+                    reply_page(mut a, "the file ${f.name}", text)
+                    return
+                }
+            }
+            reply(mut a, "There is no finished download with that number.")
+        }
+        _ => consent(mut a)
+    }
+}
+
+priv fn wait_for(mut a: kinglet.app.App, stage: str, id: u64) needs { std.sys.Clock } {
+    let due = kinglet.app.now_ms() + 8000
+    a.ai.step.stage = stage.clone()
+    a.ai.step.wait_cdp = id
+    a.ai.step.due = due
+}
+
+priv fn later(mut a: kinglet.app.App, stage: str, ms: u64) needs { std.sys.Clock } {
+    let due = kinglet.app.now_ms() + ms
+    a.ai.step.stage = stage.clone()
+    a.ai.step.wait_cdp = 0
+    a.ai.step.due = due
+    a.ai.step.tries += 1
+}
+
+/// Goes ahead, or puts the question to the person first.
+priv fn consent(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    if a.settings.get("ai.freedom") == "read" { reply(mut a, "The person allows the assistant to read only."); return }
+    let why = kinglet.agent.needs_yes(s.name, s.point, a.settings.get("ai.freedom"), a.ai.tainted)
+    if why.is_none() && kinglet.agent.smells_like_leak(told(s.args, "address")) { why = .Some("The address carries an unusual amount of data.") }
+    let must = s.name == "change_setting" || kinglet.json.yes(s.point, "secret") || kinglet.json.yes(s.point, "pays")
+    if kinglet.json.yes(s.point, "secret") && s.name == "type_text" { reply(mut a, "This is a password or code field. Ask the person to fill it in."); return }
+    if why is .Some(w) {
+        if must || !a.ai.allowed_all {
+            a.ai.step.stage = "ask"
+            a.ai.step.due = 0
+            a.ai.step.wait_cdp = 0
+            let o = kinglet.json.Obj.of("ai_ask")
+            o.text("what", describe(a, s))
+            o.text("why", w)
+            o.flag("must", must)
+            kinglet.app.to_page("panel", o.end())
+            if !a.panel { a.panel = true; a.layout() }
+            return
+        }
+    }
+    act(mut a)
+}
+
+priv fn describe(a: kinglet.app.App, s: kinglet.agent.Step) -> str {
+    let name = kinglet.json.get(s.point, "name")
+    let site = if a.at(s.tab) is .Some(i) { kinglet.addr.host_of(a.tabs[i].url) } else { "" }
+    match s.name {
+        "click" => "Click \"$name\" on $site"
+        "type_text" => "Type \"${told(s.args, "text")}\" into \"$name\" on $site"
+        "choose" => "Choose \"${told(s.args, "option")}\" on $site"
+        "press_key" => "Press ${told(s.args, "key")} on $site"
+        "open_tab" => "Open ${short(told(s.args, "address"))}"
+        "go_to" => "Go to ${short(told(s.args, "address"))}"
+        "close_tabs" => "Close tabs ${told(s.args, "tabs")}"
+        "change_setting" => "Change the setting ${told(s.args, "key")} to \"${told(s.args, "value")}\""
+        "add_bookmark" => "Bookmark this page"
+        _ => s.name.clone()
+    }
+}
+
+pub fn answered(mut a: kinglet.app.App, yes: bool, always: bool) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    if s.stage != "ask" { return }
+    if !yes { reply(mut a, "The person said no to this."); return }
+    if always { a.ai.allowed_all = true }
+    act(mut a)
+}
+
+priv fn act(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    let tab = s.tab
+    doing(a, describe(a, s))
+    match s.name {
+        "click" => {
+            let _ = a.ask_page(tab, "K.mark(${kinglet.json.int(s.args, "element")})")
+            click_at(mut a, tab, told(s.point, "x"), told(s.point, "y"))
+            later(mut a, "settle", 900)
+        }
+        "type_text" => {
+            let _ = a.ask_page(tab, "K.mark(${kinglet.json.int(s.args, "element")})")
+            let _ = a.ask_page(tab, "K.focus(${kinglet.json.int(s.args, "element")})")
+            let o = kinglet.json.Obj.new()
+            o.text("text", told(s.args, "text"))
+            let _ = a.cdp(tab, "Input.insertText", o.end())
+            if kinglet.json.yes(s.args, "enter") { press(mut a, tab, "Enter") }
+            later(mut a, "settle", if kinglet.json.yes(s.args, "enter") { 1200 } else { 250 })
+        }
+        "choose" => {
+            let o = std.json.encode(told(s.args, "option"))
+            let id = a.ask_page(tab, "K.pick(${kinglet.json.int(s.args, "element")}, $o)")
+            wait_for(mut a, "picked", id)
+        }
+        "press_key" => { press(mut a, tab, told(s.args, "key")); later(mut a, "settle", 700) }
+        "open_tab" => {
+            let url = kinglet.addr.from_input(told(s.args, "address"), kinglet.memory.engine(a))
+            if !url.starts_with("http") { reply(mut a, "Only web addresses can be opened."); return }
+            let id = a.open(url, !kinglet.json.yes(s.args, "background"), false, a.active)
+            a.ai.step.tab = id
+            later(mut a, "settle", 1500)
+        }
+        "go_to" => {
+            let to = told(s.args, "address")
+            match to {
+                "back" | "forward" | "reload" => kinglet.bridge.send([to.clone(), kinglet.app.n(tab)])
+                _ => {
+                    let url = kinglet.addr.from_input(to, kinglet.memory.engine(a))
+                    if !url.starts_with("http") { reply(mut a, "Only web addresses can be opened."); return }
+                    a.go(tab, url)
+                }
+            }
+            later(mut a, "settle", 1500)
+        }
+        "switch_tab" => { a.show(tab); reply(mut a, "Done.") }
+        "close_tabs" => {
+            let ids = kinglet.json.items(told(s.args, "tabs"))
+            let closed: u64 = 0
+            for t in ids {
+                let id = kinglet.app.id_of(t)
+                if a.at(id) is .Some(i) { if !a.tabs[i].pinned && !a.tabs[i].sealed { a.close(id); closed += 1 } }
+            }
+            reply(mut a, "Closed $closed tabs. Pinned and sealed tabs are left alone.")
+        }
+        "change_setting" => {
+            let key = told(s.args, "key")
+            if key.starts_with("ai.") { reply(mut a, "The assistant cannot change its own settings. Tell the person where to find them."); return }
+            if a.settings.set(key, told(s.args, "value")) { a.save_settings(); kinglet.core.settings_changed(mut a, key); reply(mut a, "Changed.") }
+            else { reply(mut a, "That setting or value does not exist. Use list_settings.") }
+        }
+        "add_bookmark" => { kinglet.memory.bookmark(mut a, tab); reply(mut a, "Done.") }
+        _ => reply(mut a, "There is no tool called ${s.name}.")
+    }
+}
+
+priv fn click_at(mut a: kinglet.app.App, tab: u64, x: str, y: str) needs { kinglet.bridge.Host } {
+    for (kind, buttons) in [("mouseMoved", 0u64), ("mousePressed", 1u64), ("mouseReleased", 0u64)] {
+        let _ = a.cdp(tab, "Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":$x,\"y\":$y,\"button\":\"left\",\"buttons\":$buttons,\"clickCount\":1}")
+    }
+}
+
+priv fn press(mut a: kinglet.app.App, tab: u64, key: str) needs { kinglet.bridge.Host } {
+    let code: u64 = match key { "Enter" => 13, "Escape" => 27, "Tab" => 9, "ArrowDown" => 40, "ArrowUp" => 38, "PageDown" => 34, "PageUp" => 33, _ => 8 }
+    let text = if key == "Enter" { ",\"text\":\"\\r\"" } else { "" }
+    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":\"$key\",\"code\":\"$key\",\"windowsVirtualKeyCode\":$code$text}")
+    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"$key\",\"code\":\"$key\",\"windowsVirtualKeyCode\":$code}")
+}
+
+/// A page answered. Returns whether the answer was the assistant's.
+pub fn page_answered(mut a: kinglet.app.App, id: u64, ok: bool, text: str) -> bool needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return false }
+    let s = a.ai.step.clone()
+    if s.wait_cdp != id || id == 0 { return false }
+    if !ok { reply(mut a, "The page did not allow that."); return true }
+    let all = kinglet.json.flat(text)
+    if s.stage == "shot" {
+        let call = s.call.clone()
+        a.ai.answer_picture(call, told(all, "data"))
+        a.ai.step = kinglet.agent.Step.none()
+        next_call(mut a)
+        return true
+    }
+    let raw = told(kinglet.json.flat(told(all, "result")), "value")
+    let v = kinglet.json.flat(raw)
+    match s.stage {
+        "read" => {
+            let sel = told(v, "selection")
+            let picked = if sel.is_empty() { "" } else { "\nSelected by the person: $sel" }
+            reply_page(mut a, kinglet.addr.host_of(told(v, "url")), "${told(v, "title")}\n${told(v, "url")}\n\n${told(v, "text")}$picked")
+        }
+        "items" => reply_page(mut a, kinglet.addr.host_of(told(v, "url")), "${told(v, "title")}\n${told(v, "url")}\n${told(v, "items")}")
+        "scrolled" => reply(mut a, "Now at ${told(v, "at")} of ${told(v, "end")}.")
+        "picked" => reply(mut a, if raw == "true" { "Chosen." } else { "That option is not in the list." })
+        "point" => {
+            if !told(v, "error").is_empty() { reply(mut a, told(v, "error")); return true }
+            a.ai.step.point = v.clone()
+            a.ai.step.wait_cdp = 0
+            a.ai.step.due = 0
+            consent(mut a)
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Called when time passes: carries on with steps that were waiting for a page to settle.
+pub fn tick(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+    if a.ai.step.call.is_empty() { return }
+    let s = a.ai.step.clone()
+    if s.due == 0 || kinglet.app.now_ms() < s.due { return }
+    match s.stage {
+        "start" => begin(mut a)
+        "settle" => {
+            let .Some(i) = a.at(s.tab) else { reply(mut a, "Done. The tab closed."); return }
+            if a.tabs[i].loading && s.tries < 20 { later(mut a, "settle", 400); return }
+            let line = "Done. Tab ${s.tab} now shows: ${a.tabs[i].title} | ${short(a.tabs[i].url)}"
+            reply(mut a, kinglet.guard.fence("the browser", line))
+        }
+        _ => reply(mut a, "The page did not answer in time.")
+    }
+}
+
+/// How long the main loop may sleep before `tick` has work.
+pub fn wait_ms(a: kinglet.app.App) -> i64 needs { std.sys.Clock } {
+    if a.ai.step.call.is_empty() { return 15000 }
+    let s = a.ai.step.clone()
+    if s.due == 0 { return 15000 }
+    let now = kinglet.app.now_ms()
+    if s.due <= now { 1 } else { (s.due - now).to_i64() + 1 }
+}

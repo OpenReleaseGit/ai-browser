@@ -1,0 +1,62 @@
+/// Installed browser extensions, and what each one is able to see.
+namespace kinglet.plugins
+
+/// Reads the engine's extension folder: `Extensions/<id>/<version>/manifest.json`.
+pub fn list(a: kinglet.app.App) -> str needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let root = "${a.data}/engine/Default/Extensions"
+    for d in std.sys.Fs.list(root) ?? [] {
+        if d.name.len() != 32 { continue }
+        let newest = ""
+        for v in std.sys.Fs.list("$root/${d.name}") ?? [] { if v.name > newest { newest = v.name.clone() } }
+        if newest.is_empty() { continue }
+        let dir = "$root/${d.name}/$newest"
+        let m = kinglet.json.flat(std.sys.Fs.read_text("$dir/manifest.json") ?? "{}")
+        let o = kinglet.json.Obj.new()
+        o.text("id", d.name)
+        o.text("name", local_name(dir, m))
+        o.text("version", kinglet.json.get(m, "version"))
+        let action = kinglet.json.flat(kinglet.json.get(m, if m.contains("action") { "action" } else { "browser_action" }))
+        o.text("popup", kinglet.json.get(action, "default_popup"))
+        let r = judge(kinglet.json.get(m, "permissions"), "${kinglet.json.get(m, "host_permissions")} ${kinglet.json.get(m, "content_scripts")}")
+        o.text("power", r.0)
+        o.raw("can", std.json.encode(r.1))
+        out.push(o.end())
+    }
+    kinglet.json.list(out)
+}
+
+/// `__MSG_name__` stands for a line in the extension's own language files.
+priv fn local_name(dir: str, m: Map<str, str>) -> str needs { std.sys.Fs } {
+    let n = kinglet.json.get(m, "name")
+    if !n.starts_with("__MSG_") { return n }
+    let key = std.text.ascii_lower_str(n[6..n.len() - 2].clone())
+    let lang = kinglet.json.get(m, "default_locale")
+    let all = kinglet.json.flat(std.sys.Fs.read_text("$dir/_locales/$lang/messages.json") ?? "{}")
+    for k in all.keys() { if std.text.ascii_lower_str(k) == key { return kinglet.json.get(kinglet.json.flat(kinglet.json.get(all, k)), "message") } }
+    "Extension"
+}
+
+/// How much an extension could do if it turned bad, in plain words.
+pub fn judge(permissions: str, hosts: str) -> (str, Vec<str>) {
+    let can: Vec<str> = []
+    let high = false
+    if hosts.contains("<all_urls>") || hosts.contains("*://*/*") || hosts.contains("http://*/*") || hosts.contains("https://*/*") { can.push("Read and change every page you visit"); high = true }
+    for (p, words, serious) in [("debugger", "Take full control of tabs", true), ("nativeMessaging", "Talk to programs on this computer", true), ("proxy", "Reroute your internet traffic", true), ("cookies", "Read your sign-in cookies", true), ("webRequest", "Watch your network traffic", false), ("history", "Read your history", false), ("clipboardRead", "Read what you copy", false), ("downloads", "Manage your downloads", false), ("management", "Manage other extensions", false), ("tabs", "See the addresses of your tabs", false)] {
+        if permissions.contains("\"$p\"") { can.push(words.clone()); if serious { high = true } }
+    }
+    (if high { "high" } else if can.len() > 0 { "medium" } else { "low" }, can)
+}
+
+pub fn tell(a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
+    let o = kinglet.json.Obj.of("extensions")
+    o.raw("list", list(a))
+    kinglet.app.to_page(who, o.end())
+}
+
+test "extension power" {
+    assert judge("[\"storage\"]", "").0 == "low"
+    assert judge("[\"storage\",\"tabs\"]", "").0 == "medium"
+    let r = judge("[\"cookies\"]", "[\"<all_urls>\"]")
+    assert r.0 == "high" && r.1.len() == 2
+}

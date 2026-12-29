@@ -1,0 +1,913 @@
+// Kinglet host: a thin shell around Chromium (CEF). It owns the window and the engine objects and
+// turns them into messages. Every decision (what to block, what to open, what to say, what the
+// assistant may do) is made by the Blood core on the other side of bridge.h.
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "bridge.h"
+#include "include/base/cef_callback.h"
+#include "include/cef_app.h"
+#include "include/cef_browser.h"
+#include "include/cef_client.h"
+#include "include/cef_command_line.h"
+#include "include/cef_parser.h"
+#include "include/cef_urlrequest.h"
+#include "include/views/cef_box_layout.h"
+#include "include/views/cef_browser_view.h"
+#include "include/views/cef_fill_layout.h"
+#include "include/views/cef_overlay_controller.h"
+#include "include/views/cef_window.h"
+#include "include/wrapper/cef_closure_task.h"
+#include "include/wrapper/cef_helpers.h"
+#include "platform.h"
+
+namespace {
+
+using std::string;
+using Msg = std::vector<string>;
+constexpr char kScheme[] = "kinglet";
+
+// ---- message queues -------------------------------------------------------------------------
+
+string Pack(const Msg& m) {
+  string out;
+  auto u32 = [&](size_t n) {
+    uint32_t v = static_cast<uint32_t>(n);
+    for (int i = 0; i < 4; i++) out.push_back(static_cast<char>(v >> (8 * i)));
+  };
+  u32(m.size());
+  for (auto& s : m) { u32(s.size()); out += s; }
+  return out;
+}
+
+Msg Unpack(const uint8_t* p, size_t n) {
+  Msg m;
+  size_t at = 0;
+  auto u32 = [&]() -> uint32_t {
+    if (n - at < 4) { at = n; return 0; }
+    uint32_t v = p[at] | p[at + 1] << 8 | p[at + 2] << 16 | static_cast<uint32_t>(p[at + 3]) << 24;
+    at += 4;
+    return v;
+  };
+  uint32_t count = u32();
+  for (uint32_t i = 0; i < count && at < n; i++) {
+    uint32_t len = u32();
+    if (len > n - at) break;
+    m.emplace_back(reinterpret_cast<const char*>(p + at), len);
+    at += len;
+  }
+  return m;
+}
+
+class Queue {
+ public:
+  void Push(string s) {
+    { std::lock_guard<std::mutex> l(mu_); q_.push_back(std::move(s)); }
+    cv_.notify_one();
+  }
+  void Close() {
+    { std::lock_guard<std::mutex> l(mu_); closed_ = true; }
+    cv_.notify_all();
+  }
+  int64_t Pop(int64_t ms, const uint8_t** ptr, string& held) {
+    std::unique_lock<std::mutex> l(mu_);
+    cv_.wait_for(l, std::chrono::milliseconds(ms), [&] { return closed_ || !q_.empty(); });
+    if (q_.empty()) return closed_ ? -1 : 0;
+    held = std::move(q_.front());
+    q_.pop_front();
+    *ptr = reinterpret_cast<const uint8_t*>(held.data());
+    return static_cast<int64_t>(held.size());
+  }
+ private:
+  std::mutex mu_;
+  std::condition_variable cv_;
+  std::deque<string> q_;
+  bool closed_ = false;
+};
+
+Queue g_events, g_requests;
+void Emit(Msg m) { g_events.Push(Pack(m)); }
+string S(int64_t v) { return std::to_string(v); }
+int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
+bool Internal(const string& url) { return url.rfind("kinglet://", 0) == 0; }
+
+// Requests paused while the filter thread decides.
+struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav; };
+std::mutex g_held_mu;
+std::map<uint64_t, Held> g_held;
+uint64_t g_next_held = 1;
+
+// ---- app state (UI thread only unless noted) ------------------------------------------------
+
+class Client;
+struct Tab {
+  int id = 0;
+  bool sealed = false;
+  CefRefPtr<CefBrowserView> view;
+  CefRefPtr<CefBrowser> browser;
+  CefRefPtr<CefRegistration> cdp;
+};
+struct App {
+  string ui_dir;
+  CefRefPtr<CefWindow> window;
+  CefRefPtr<CefPanel> row, content;
+  CefRefPtr<CefBrowserView> bar, panel, pop;
+  CefRefPtr<CefOverlayController> overlay;
+  std::map<int, Tab> tabs;
+  int active = 0;
+  int bar_h = 84, panel_w = 0;
+  uint32_t bg = 0xFFF3F4F6;
+  int next_adopted = 1000001;
+  std::map<int, CefRefPtr<CefBeforeDownloadCallback>> dl_begin;
+  std::map<int, CefRefPtr<CefDownloadItemCallback>> dl_live;
+  std::set<int> dl_cancel;
+  std::map<int, CefRefPtr<CefPermissionPromptCallback>> perms;
+  std::map<int, std::pair<CefRefPtr<CefMediaAccessCallback>, uint32_t>> media;
+  int next_perm = 1;
+  std::map<int, CefRefPtr<CefURLRequest>> net;
+  bool closing = false;
+  int live = 0;
+} g;
+std::mutex g_top_mu;
+std::map<int, string> g_top;  // tab id -> top-level URL, read on the IO thread
+
+CefRefPtr<CefBrowser> TabBrowser(const string& id) {
+  auto it = g.tabs.find(static_cast<int>(N(id)));
+  return it == g.tabs.end() ? nullptr : it->second.browser;
+}
+
+// ---- internal pages -------------------------------------------------------------------------
+
+class PageHandler : public CefResourceHandler {
+ public:
+  PageHandler(int status, string mime, string body)
+      : status_(status), mime_(std::move(mime)), body_(std::move(body)) {}
+  bool Open(CefRefPtr<CefRequest>, bool& handle, CefRefPtr<CefCallback>) override {
+    handle = true;
+    return true;
+  }
+  void GetResponseHeaders(CefRefPtr<CefResponse> r, int64_t& len, CefString&) override {
+    r->SetStatus(status_);
+    r->SetMimeType(mime_);
+    r->SetCharset("utf-8");
+    r->SetHeaderByName("Cache-Control", "no-store", true);
+    // Internal pages run only their own files and can talk to nobody but the core.
+    r->SetHeaderByName("Content-Security-Policy",
+                       "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                       "img-src 'self' data: https:; font-src 'self'; connect-src 'self'; "
+                       "media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; "
+                       "form-action 'none'", true);
+    len = static_cast<int64_t>(body_.size());
+  }
+  bool Read(void* out, int n, int& got, CefRefPtr<CefResourceReadCallback>) override {
+    size_t k = std::min(static_cast<size_t>(n), body_.size() - at_);
+    std::memcpy(out, body_.data() + at_, k);
+    at_ += k;
+    got = static_cast<int>(k);
+    return k > 0;
+  }
+  void Cancel() override {}
+ private:
+  int status_;
+  string mime_, body_;
+  size_t at_ = 0;
+  IMPLEMENT_REFCOUNTING(PageHandler);
+};
+
+class SchemeFactory : public CefSchemeHandlerFactory {
+ public:
+  CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
+                                       const CefString&, CefRefPtr<CefRequest> request) override {
+    CefURLParts parts;
+    CefParseURL(request->GetURL(), parts);
+    string host = CefString(&parts.host).ToString(), path = CefString(&parts.path).ToString();
+    // Only a top-level Kinglet page may load Kinglet pages or call the core. A website that tries
+    // (fetch, iframe, image) gets nothing.
+    string from = frame ? frame->GetURL().ToString() : "";
+    bool nav = request->GetResourceType() == RT_MAIN_FRAME;
+    if (!browser || !frame || !frame->IsMain() || (!nav && !Internal(from)))
+      return new PageHandler(403, "text/plain", "");
+    if (path == "/_core") {
+      if (request->GetMethod().ToString() != "POST" || !Internal(from))
+        return new PageHandler(403, "text/plain", "");
+      string body;
+      if (auto post = request->GetPostData()) {
+        CefPostData::ElementVector els;
+        post->GetElements(els);
+        for (auto& e : els) {
+          size_t n = e->GetBytesCount(), old = body.size();
+          body.resize(old + n);
+          e->GetBytes(n, &body[old]);
+        }
+      }
+      CefPostTask(TID_UI, base::BindOnce(&SchemeFactory::Deliver, browser, body));
+      return new PageHandler(204, "text/plain", "");
+    }
+    string file = path.size() > 1 ? path.substr(1) : host + ".html";
+    if (file.find("..") != string::npos || file.find('\\') != string::npos)
+      return new PageHandler(404, "text/plain", "");
+    std::ifstream in(FsPath(g.ui_dir + "/" + file), std::ios::binary);
+    if (!in) return new PageHandler(404, "text/plain", "Not found");
+    std::stringstream ss;
+    ss << in.rdbuf();
+    auto dot = file.rfind('.');
+    string mime = CefGetMimeType(file.substr(dot == string::npos ? 0 : dot + 1)).ToString();
+    return new PageHandler(200, mime.empty() ? "application/octet-stream" : mime, ss.str());
+  }
+  static void Deliver(CefRefPtr<CefBrowser> b, string body);
+ private:
+  IMPLEMENT_REFCOUNTING(SchemeFactory);
+};
+
+// ---- devtools bus: how the core reads and drives pages ---------------------------------------
+
+class Cdp : public CefDevToolsMessageObserver {
+ public:
+  explicit Cdp(int tab) : tab_(tab) {}
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool ok, const void* r, size_t n) override {
+    if (id < 1000000000) Emit({"cdp_result", S(tab_), S(id), ok ? "1" : "0", string(static_cast<const char*>(r), n)});
+  }
+  void OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefString& method, const void* p, size_t n) override {
+    string m = method.ToString();
+    if (m == "Runtime.bindingCalled" || m == "Page.javascriptDialogOpening")
+      Emit({"cdp_event", S(tab_), m, string(static_cast<const char*>(p), n)});
+  }
+ private:
+  int tab_;
+  IMPLEMENT_REFCOUNTING(Cdp);
+};
+
+// ---- one client for every browser: UI surfaces have negative ids, tabs positive ones ---------
+
+enum Surface { kBar = -1, kPanel = -2, kPop = -3 };
+const char* SurfaceName(int id) { return id == kBar ? "bar" : id == kPanel ? "panel" : "pop"; }
+
+class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHandler,
+               public CefLoadHandler, public CefRequestHandler, public CefResourceRequestHandler,
+               public CefDownloadHandler, public CefPermissionHandler, public CefKeyboardHandler,
+               public CefContextMenuHandler, public CefFindHandler, public CefDragHandler,
+               public CefFocusHandler {
+ public:
+  explicit Client(int id) : id_(id) {}
+  int id() const { return id_; }
+  bool tab() const { return id_ > 0; }
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return this; }
+  CefRefPtr<CefPermissionHandler> GetPermissionHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
+  CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
+  CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
+
+  // life span
+  void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
+    g.live++;
+    if (!tab()) return;
+    auto& t = g.tabs[id_];
+    t.id = id_;
+    t.browser = b;
+    t.cdp = b->GetHost()->AddDevToolsMessageObserver(new Cdp(id_));
+    Emit({"tab_ready", S(id_), t.sealed ? "1" : "0"});
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
+    if (tab()) {
+      g.tabs.erase(id_);
+      { std::lock_guard<std::mutex> l(g_top_mu); g_top.erase(id_); }
+      if (g.active == id_) g.active = 0;
+      Emit({"tab_closed", S(id_)});
+    }
+    if (--g.live <= 0) CefQuitMessageLoop();
+  }
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url,
+                     const CefString&, WindowOpenDisposition d, bool gesture, const CefPopupFeatures&,
+                     CefWindowInfo&, CefRefPtr<CefClient>& client, CefBrowserSettings&,
+                     CefRefPtr<CefDictionaryValue>&, bool*) override {
+    if (!tab()) { Emit({"open", "0", url.ToString(), "0"}); return true; }
+    if (!gesture) { Emit({"popup_blocked", S(id_), url.ToString()}); return true; }
+    if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Emit({"open", S(id_), url.ToString(), "1"}); return true; }
+    // Real popups keep their opener, which Google and other sign-in windows rely on. They become
+    // tabs in OnPopupBrowserViewCreated.
+    client = new Client(g.next_adopted++);
+    return false;
+  }
+
+  // display
+  void OnAddressChange(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, const CefString& u) override {
+    if (!tab() || !f->IsMain()) return;
+    { std::lock_guard<std::mutex> l(g_top_mu); g_top[id_] = u.ToString(); }
+    Emit({"url", S(id_), u.ToString()});
+  }
+  void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& t) override {
+    if (tab()) Emit({"title", S(id_), t.ToString()});
+  }
+  void OnFaviconURLChange(CefRefPtr<CefBrowser>, const std::vector<CefString>& u) override {
+    if (tab() && !u.empty()) Emit({"favicon", S(id_), u[0].ToString()});
+  }
+  void OnFullscreenModeChange(CefRefPtr<CefBrowser>, bool on) override;
+  void OnStatusMessage(CefRefPtr<CefBrowser>, const CefString& v) override {
+    if (tab()) Emit({"status", S(id_), v.ToString()});
+  }
+  bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString& m,
+                        const CefString& src, int line) override {
+    if (!tab()) fprintf(stderr, "[%s] %s (%s:%d)\n", SurfaceName(id_), m.ToString().c_str(), src.ToString().c_str(), line);
+    return !tab();
+  }
+  void OnMediaAccessChange(CefRefPtr<CefBrowser>, bool video, bool audio) override {
+    if (tab()) Emit({"capture", S(id_), video ? "1" : "0", audio ? "1" : "0"});
+  }
+
+  // load
+  void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool l, bool back, bool fwd) override {
+    if (tab()) Emit({"loading", S(id_), l ? "1" : "0", back ? "1" : "0", fwd ? "1" : "0"});
+  }
+  void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, ErrorCode c, const CefString& t,
+                   const CefString& u) override {
+    if (tab() && f->IsMain() && c != ERR_ABORTED) Emit({"load_error", S(id_), S(c), t.ToString(), u.ToString()});
+  }
+
+  // requests
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r, bool,
+                      bool redirect) override {
+    // A website may not send a tab to a Kinglet page.
+    string from = f->GetURL().ToString();
+    return Internal(r->GetURL().ToString()) &&
+           (redirect || !f->IsMain() ||
+            (!r->GetReferrerURL().empty() && !Internal(r->GetReferrerURL().ToString())));
+  }
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& u,
+                        WindowOpenDisposition, bool) override {
+    Emit({"open", S(id_), u.ToString(), "1"});
+    return true;
+  }
+  bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t e, const CefString& u,
+                          CefRefPtr<CefSSLInfo>, CefRefPtr<CefCallback>) override {
+    Emit({"cert", S(id_), S(e), u.ToString()});
+    return false;
+  }
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus s, int, const CefString&) override {
+    Emit({"crashed", tab() ? S(id_) : SurfaceName(id_), S(s)});
+  }
+  CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+      CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool, const CefString&,
+      bool&) override {
+    return tab() ? this : nullptr;
+  }
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r,
+                                   CefRefPtr<CefCallback> cb) override {
+    string url = r->GetURL().ToString();
+    if (url.rfind("http", 0) != 0) return RV_CONTINUE;
+    string top;
+    { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
+    bool nav = r->GetResourceType() == RT_MAIN_FRAME;
+    uint64_t id;
+    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav}; }
+    g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType())}));
+    return RV_CONTINUE_ASYNC;
+  }
+  void OnProtocolExecution(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, bool& allow) override {
+    allow = false;
+    Emit({"external", S(id_), r->GetURL().ToString()});
+  }
+
+  // downloads
+  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> d, const CefString& name,
+                        CefRefPtr<CefBeforeDownloadCallback> cb) override {
+    int id = static_cast<int>(d->GetId());
+    g.dl_begin[id] = cb;
+    Emit({"dl_begin", S(id), S(id_), d->GetURL().ToString(), name.ToString(), d->GetMimeType().ToString(), S(d->GetTotalBytes())});
+    return true;
+  }
+  void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> d,
+                         CefRefPtr<CefDownloadItemCallback> cb) override {
+    int id = static_cast<int>(d->GetId());
+    if (g.dl_cancel.count(id)) { cb->Cancel(); }
+    g.dl_live[id] = cb;
+    const char* st = d->IsComplete() ? "done" : d->IsCanceled() ? "canceled" : d->IsInterrupted() ? "failed" : "active";
+    if (*st != 'a') g.dl_live.erase(id);
+    Emit({"dl", S(id), st, S(d->GetReceivedBytes()), S(d->GetTotalBytes()), S(d->GetCurrentSpeed()), d->GetFullPath().ToString()});
+  }
+
+  // permissions
+  bool OnRequestMediaAccessPermission(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& origin,
+                                      uint32_t kinds, CefRefPtr<CefMediaAccessCallback> cb) override {
+    if (!tab()) { cb->Continue(kinds & CEF_MEDIA_PERMISSION_DEVICE_AUDIO_CAPTURE); return true; }
+    int id = g.next_perm++;
+    g.media[id] = {cb, kinds};
+    Emit({"perm", S(id), S(id_), origin.ToString(), "media", S(kinds)});
+    return true;
+  }
+  bool OnShowPermissionPrompt(CefRefPtr<CefBrowser>, uint64_t, const CefString& origin, uint32_t kinds,
+                              CefRefPtr<CefPermissionPromptCallback> cb) override {
+    int id = g.next_perm++;
+    g.perms[id] = cb;
+    Emit({"perm", S(id), S(id_), origin.ToString(), "site", S(kinds)});
+    return true;
+  }
+
+  // keyboard: the core owns the shortcut table
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e, CefEventHandle, bool*) override {
+    if (e.type != KEYEVENT_RAWKEYDOWN) return false;
+    bool ctrl = e.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_COMMAND_DOWN);
+    bool shift = e.modifiers & EVENTFLAG_SHIFT_DOWN, alt = e.modifiers & EVENTFLAG_ALT_DOWN;
+    static const std::set<string> known = {
+        "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
+        "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+B",
+        "CS+I", "CS+A", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
+        "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
+    int k = e.windows_key_code;
+    string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
+        : k == 9 ? "Tab" : k == 27 ? "Esc" : k == 37 ? "Left" : k == 39 ? "Right" : k == 187 ? "Plus"
+        : k == 189 ? "Minus" : k == 188 ? "Comma" : k >= 112 && k <= 123 ? "F" + S(k - 111) : "";
+    if (key.empty()) return false;
+    string mods = string(ctrl ? "C" : "") + (shift ? "S" : "") + (alt ? "A" : "");
+    string combo = mods.empty() ? key : mods + "+" + key;
+    if (!known.count(combo)) return false;
+    Emit({"key", combo, tab() ? S(id_) : SurfaceName(id_)});
+    return combo != "Esc";
+  }
+
+  // context menu: page menus are Chromium's own list plus two Kinglet items
+  void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> p,
+                           CefRefPtr<CefMenuModel> m) override {
+    if (!tab()) { if (!p->IsEditable()) m->Clear(); return; }
+    int at = 0;
+    if (!p->GetUnfilteredLinkUrl().empty()) {
+      m->InsertItemAt(at++, MENU_ID_USER_FIRST, "Open link in new tab");
+      m->InsertItemAt(at++, MENU_ID_USER_FIRST + 1, "Open link in sealed tab");
+      m->InsertItemAt(at++, MENU_ID_USER_FIRST + 2, "Copy link");
+      m->InsertSeparatorAt(at++);
+    }
+    if (p->GetMediaType() == CM_MEDIATYPE_IMAGE) m->InsertItemAt(at++, MENU_ID_USER_FIRST + 6, "Save image");
+    if (!p->GetSelectionText().empty()) {
+      m->InsertItemAt(at++, MENU_ID_USER_FIRST + 3, "Ask the assistant about this");
+      m->InsertItemAt(at++, MENU_ID_USER_FIRST + 4, "Search for selection");
+      m->InsertSeparatorAt(at++);
+    }
+    m->AddItem(MENU_ID_USER_FIRST + 5, "Inspect");
+  }
+  bool OnContextMenuCommand(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, CefRefPtr<CefContextMenuParams> p,
+                            int c, EventFlags) override {
+    string link = p->GetUnfilteredLinkUrl().ToString();
+    switch (c - MENU_ID_USER_FIRST) {
+      case 0: Emit({"open", S(id_), link, "1"}); return true;
+      case 1: Emit({"open_sealed", S(id_), link}); return true;
+      case 2: CopyText(link); return true;
+      case 3: Emit({"ask", S(id_), p->GetSelectionText().ToString()}); return true;
+      case 4: Emit({"search", S(id_), p->GetSelectionText().ToString()}); return true;
+      case 5: { CefWindowInfo wi; CefBrowserSettings s; b->GetHost()->ShowDevTools(wi, nullptr, s, CefPoint(p->GetXCoord(), p->GetYCoord())); return true; }
+      case 6: b->GetHost()->StartDownload(p->GetSourceUrl()); return true;
+    }
+    return false;
+  }
+  void OnFindResult(CefRefPtr<CefBrowser>, int, int count, const CefRect&, int at, bool last) override {
+    if (last) Emit({"find", S(id_), S(at), S(count)});
+  }
+  void OnDraggableRegionsChanged(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                                 const std::vector<CefDraggableRegion>& r) override {
+    if (id_ == kBar && g.window) g.window->SetDraggableRegions(r);
+  }
+
+ private:
+  const int id_;
+  IMPLEMENT_REFCOUNTING(Client);
+};
+
+void SchemeFactory::Deliver(CefRefPtr<CefBrowser> b, string body) {
+  auto* c = static_cast<Client*>(b->GetHost()->GetClient().get());
+  if (c) Emit({"ui", c->tab() ? "tab:" + S(c->id()) : SurfaceName(c->id()), body});
+}
+
+// ---- views -----------------------------------------------------------------------------------
+
+class ViewDelegate : public CefBrowserViewDelegate {
+ public:
+  explicit ViewDelegate(int id) : id_(id) {}
+  CefSize GetPreferredSize(CefRefPtr<CefView>) override {
+    if (id_ == kBar) return CefSize(800, g.bar_h);
+    if (id_ == kPanel) return CefSize(g.panel_w, 400);
+    return CefSize(800, 600);
+  }
+  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
+  CefRefPtr<CefBrowserViewDelegate> GetDelegateForPopupBrowserView(
+      CefRefPtr<CefBrowserView>, const CefBrowserSettings&, CefRefPtr<CefClient> client, bool devtools) override {
+    if (devtools) return this;
+    auto* c = static_cast<Client*>(client.get());
+    return new ViewDelegate(c ? c->id() : 0);
+  }
+  bool OnPopupBrowserViewCreated(CefRefPtr<CefBrowserView>, CefRefPtr<CefBrowserView> popup, bool devtools) override {
+    if (devtools) return false;
+    int id = popup->GetBrowser() ? static_cast<Client*>(popup->GetBrowser()->GetHost()->GetClient().get())->id() : 0;
+    if (id <= 0) return false;
+    g.tabs[id].view = popup;
+    popup->SetVisible(false);
+    g.content->AddChildView(popup);
+    Emit({"tab_adopted", S(id), S(id_)});
+    return true;
+  }
+ private:
+  const int id_;
+  IMPLEMENT_REFCOUNTING(ViewDelegate);
+};
+
+class RowDelegate : public CefPanelDelegate {
+ public:
+  CefSize GetPreferredSize(CefRefPtr<CefView>) override { return CefSize(800, 600); }
+ private:
+  IMPLEMENT_REFCOUNTING(RowDelegate);
+};
+
+CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefRequestContext> ctx = nullptr) {
+  CefBrowserSettings s;
+  s.background_color = id == kPop ? 0 : g.bg;
+  return CefBrowserView::CreateBrowserView(new Client(id), url, s, nullptr, ctx, new ViewDelegate(id));
+}
+
+class WindowDelegate : public CefWindowDelegate {
+ public:
+  void OnWindowCreated(CefRefPtr<CefWindow> w) override {
+    g.window = w;
+    w->SetTitle("Kinglet");
+    w->SetBackgroundColor(g.bg);
+    CefBoxLayoutSettings v;
+    v.horizontal = false;
+    v.cross_axis_alignment = CEF_AXIS_ALIGNMENT_STRETCH;
+    auto layout = w->SetToBoxLayout(v);
+    g.bar = MakeView(kBar, "kinglet://bar/");
+    g.bar->SetBackgroundColor(g.bg);
+    w->AddChildView(g.bar);
+    g.row = CefPanel::CreatePanel(new RowDelegate);
+    CefBoxLayoutSettings h;
+    h.horizontal = true;
+    h.cross_axis_alignment = CEF_AXIS_ALIGNMENT_STRETCH;
+    auto row = g.row->SetToBoxLayout(h);
+    g.content = CefPanel::CreatePanel(new RowDelegate);
+    g.content->SetToFillLayout();
+    g.content->SetBackgroundColor(g.bg);
+    g.row->AddChildView(g.content);
+    row->SetFlexForView(g.content, 1);
+    w->AddChildView(g.row);
+    layout->SetFlexForView(g.row, 1);
+    w->Show();
+    Emit({"window", "shown"});
+  }
+  void OnWindowDestroyed(CefRefPtr<CefWindow>) override {
+    g.window = nullptr; g.bar = g.panel = g.pop = nullptr; g.overlay = nullptr; g.row = g.content = nullptr;
+  }
+  void OnWindowBoundsChanged(CefRefPtr<CefWindow> w, const CefRect& r) override {
+    Emit({"bounds", S(r.width), S(r.height), w->IsMaximized() ? "1" : "0"});
+  }
+  bool CanClose(CefRefPtr<CefWindow>) override {
+    if (!g.closing) {
+      g.closing = true;
+      Emit({"closing"});
+      for (auto& [id, t] : std::map<int, Tab>(g.tabs))
+        if (t.browser) t.browser->GetHost()->CloseBrowser(true);
+      if (g.overlay) g.overlay->SetVisible(false);
+      for (auto& v : {g.bar, g.panel, g.pop})
+        if (v && v->GetBrowser()) v->GetBrowser()->GetHost()->CloseBrowser(true);
+    }
+    return true;
+  }
+  CefRect GetInitialBounds(CefRefPtr<CefWindow>) override { return CefRect(60, 40, 1360, 860); }
+  CefSize GetMinimumSize(CefRefPtr<CefView>) override { return CefSize(480, 360); }
+  bool IsFrameless(CefRefPtr<CefWindow>) override { return true; }
+  cef_runtime_style_t GetWindowRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
+ private:
+  IMPLEMENT_REFCOUNTING(WindowDelegate);
+};
+
+void Client::OnFullscreenModeChange(CefRefPtr<CefBrowser>, bool on) {
+  if (!tab() || !g.window) return;
+  g.bar->SetVisible(!on);
+  if (g.panel) g.panel->SetVisible(!on && g.panel_w > 0);
+  g.window->SetFullscreen(on);
+  Emit({"fullscreen", S(id_), on ? "1" : "0"});
+}
+
+// ---- the core's HTTPS client: Chromium's audited network stack --------------------------------
+
+class Net : public CefURLRequestClient {
+ public:
+  explicit Net(int id) : id_(id) {}
+  void OnRequestComplete(CefRefPtr<CefURLRequest> r) override {
+    auto resp = r->GetResponse();
+    Emit({"net_done", S(id_), S(resp ? resp->GetStatus() : 0), S(r->GetRequestError())});
+    g.net.erase(id_);
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override {
+    Emit({"net_data", S(id_), string(static_cast<const char*>(d), n)});
+  }
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&, const CefString&,
+                          CefRefPtr<CefAuthCallback>) override { return false; }
+ private:
+  int id_;
+  IMPLEMENT_REFCOUNTING(Net);
+};
+
+void Fetch(int id, const string& method, const string& url, const string& headers, const string& body) {
+  auto r = CefRequest::Create();
+  CefRequest::HeaderMap h;
+  std::istringstream in(headers);
+  for (string line; std::getline(in, line);) {
+    auto at = line.find(": ");
+    if (at != string::npos) h.insert({line.substr(0, at), line.substr(at + 2)});
+  }
+  CefRefPtr<CefPostData> post;
+  if (!body.empty()) {
+    post = CefPostData::Create();
+    auto e = CefPostDataElement::Create();
+    e->SetToBytes(body.size(), body.data());
+    post->AddElement(e);
+  }
+  r->Set(url, method, post, h);
+  r->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+  // A separate in-memory profile: the core's requests never carry the person's cookies.
+  static CefRefPtr<CefRequestContext> ctx = CefRequestContext::CreateContext(CefRequestContextSettings(), nullptr);
+  g.net[id] = CefURLRequest::Create(r, new Net(id), ctx);
+}
+
+// ---- commands from the core ------------------------------------------------------------------
+
+CefRefPtr<CefBrowserView> SurfaceView(const string& s) {
+  return s == "bar" ? g.bar : s == "panel" ? g.panel : s == "pop" ? g.pop : nullptr;
+}
+
+void Run(Msg m) {
+  if (m.empty() || g.closing) return;
+  const string& c = m[0];
+  auto arg = [&](size_t i) -> const string& { static const string none; return i < m.size() ? m[i] : none; };
+  auto b = TabBrowser(arg(1));
+
+  if (c == "ui") {
+    CefRefPtr<CefBrowser> to;
+    if (arg(1).rfind("tab:", 0) == 0) to = TabBrowser(arg(1).substr(4));
+    else if (auto v = SurfaceView(arg(1))) to = v->GetBrowser();
+    // Never run core messages inside a website.
+    if (to && Internal(to->GetMainFrame()->GetURL().ToString()))
+      to->GetMainFrame()->ExecuteJavaScript("window.__core&&window.__core(" + arg(2) + ")", "", 0);
+  } else if (c == "tab_new") {  // id, url, sealed
+    if (!g.content) return;
+    int id = static_cast<int>(N(arg(1)));
+    CefRefPtr<CefRequestContext> ctx;
+    if (arg(3) == "1") {
+      // A sealed tab gets its own in-memory profile that disappears with it.
+      CefRequestContextSettings rs;
+      ctx = CefRequestContext::CreateContext(rs, nullptr);
+      ctx->RegisterSchemeHandlerFactory(kScheme, "", new SchemeFactory);
+    }
+    { std::lock_guard<std::mutex> l(g_top_mu); g_top[id] = arg(2); }
+    auto& t = g.tabs[id];
+    t.id = id;
+    t.sealed = arg(3) == "1";
+    t.view = MakeView(id, arg(2), ctx);
+    t.view->SetVisible(false);
+    g.content->AddChildView(t.view);
+  } else if (c == "tab_show") {
+    int id = static_cast<int>(N(arg(1)));
+    auto it = g.tabs.find(id);
+    if (it == g.tabs.end() || !g.content) return;
+    for (auto& [k, t] : g.tabs) if (t.view && k != id && t.view->IsVisible()) t.view->SetVisible(false);
+    it->second.view->SetVisible(true);
+    g.active = id;
+    g.content->Layout();
+    if (arg(2) == "1") it->second.view->RequestFocus();
+  } else if (c == "tab_close") {
+    auto it = g.tabs.find(static_cast<int>(N(arg(1))));
+    if (it == g.tabs.end()) return;
+    auto view = it->second.view;
+    auto br = it->second.browser;
+    if (br) br->GetHost()->CloseBrowser(true);
+    if (g.content && view) { view->SetVisible(false); g.content->RemoveChildView(view); }
+    it->second.view = nullptr;
+  } else if (c == "nav") {
+    if (b) b->GetMainFrame()->LoadURL(arg(2));
+  } else if (c == "back") { if (b) b->GoBack();
+  } else if (c == "forward") { if (b) b->GoForward();
+  } else if (c == "reload") { if (b) { if (arg(2) == "1") b->ReloadIgnoreCache(); else b->Reload(); }
+  } else if (c == "stop") { if (b) b->StopLoad();
+  } else if (c == "mute") { if (b) b->GetHost()->SetAudioMuted(arg(2) == "1");
+  } else if (c == "zoom") { if (b) b->GetHost()->SetZoomLevel(std::strtod(arg(2).c_str(), nullptr));
+  } else if (c == "find") { if (b) { if (arg(2).empty()) b->GetHost()->StopFinding(true); else b->GetHost()->Find(arg(2), arg(3) != "0", false, arg(4) == "1"); }
+  } else if (c == "print") { if (b) b->GetHost()->Print();
+  } else if (c == "devtools") { if (b) { CefWindowInfo wi; CefBrowserSettings s; b->GetHost()->ShowDevTools(wi, nullptr, s, CefPoint()); }
+  } else if (c == "download") { if (b) b->GetHost()->StartDownload(arg(2));
+  } else if (c == "focus") { if (b) b->GetHost()->SetFocus(true);
+  } else if (c == "cdp") {  // tab, id, method, params json
+    if (!b) return;
+    CefRefPtr<CefDictionaryValue> d;
+    if (auto v = CefParseJSON(arg(4), JSON_PARSER_RFC)) d = v->GetDictionary();
+    b->GetHost()->ExecuteDevToolsMethod(static_cast<int>(N(arg(2))), arg(3), d);
+  } else if (c == "layout") {  // bar height, panel width, background argb
+    if (!g.window) return;
+    g.bar_h = static_cast<int>(N(arg(1)));
+    int pw = static_cast<int>(N(arg(2)));
+    if (!arg(3).empty()) {
+      g.bg = static_cast<uint32_t>(N(arg(3)));
+      g.window->SetBackgroundColor(g.bg);
+      g.content->SetBackgroundColor(g.bg);
+    }
+    if (pw > 0 && !g.panel) {
+      g.panel_w = pw;
+      g.panel = MakeView(kPanel, "kinglet://panel/");
+      g.row->AddChildView(g.panel);
+    }
+    g.panel_w = pw;
+    if (g.panel) { g.panel->SetVisible(pw > 0); g.panel->InvalidateLayout(); }
+    g.bar->InvalidateLayout();
+    g.window->Layout();
+  } else if (c == "pop") {  // x, y, w, h, focus; w = 0 hides
+    if (!g.window) return;
+    int w = static_cast<int>(N(arg(3)));
+    if (w <= 0) { if (g.overlay) g.overlay->SetVisible(false); return; }
+    if (!g.overlay) {
+      g.pop = MakeView(kPop, "kinglet://pop/");
+      g.overlay = g.window->AddOverlayView(g.pop, CEF_DOCKING_MODE_CUSTOM, true);
+    }
+    g.overlay->SetBounds(CefRect(static_cast<int>(N(arg(1))), static_cast<int>(N(arg(2))), w, static_cast<int>(N(arg(4)))));
+    g.overlay->SetVisible(true);
+    if (arg(5) == "1") g.pop->RequestFocus();
+  } else if (c == "focus_ui") {
+    if (auto v = SurfaceView(arg(1))) v->RequestFocus();
+  } else if (c == "win") {
+    if (!g.window) return;
+    if (arg(1) == "min") g.window->Minimize();
+    else if (arg(1) == "max") { if (g.window->IsMaximized()) g.window->Restore(); else g.window->Maximize(); }
+    else if (arg(1) == "full") g.window->SetFullscreen(!g.window->IsFullscreen());
+    else if (arg(1) == "title") g.window->SetTitle(arg(2));
+    else if (arg(1) == "close") g.window->Close();
+  } else if (c == "dl_accept") {
+    auto it = g.dl_begin.find(static_cast<int>(N(arg(1))));
+    if (it != g.dl_begin.end()) { it->second->Continue(arg(2), arg(3) == "1"); g.dl_begin.erase(it); }
+  } else if (c == "dl_cancel") {
+    int id = static_cast<int>(N(arg(1)));
+    g.dl_cancel.insert(id);
+    g.dl_begin.erase(id);
+    if (g.dl_live.count(id)) g.dl_live[id]->Cancel();
+  } else if (c == "dl_pause" || c == "dl_resume") {
+    int id = static_cast<int>(N(arg(1)));
+    if (g.dl_live.count(id)) { if (c == "dl_pause") g.dl_live[id]->Pause(); else g.dl_live[id]->Resume(); }
+  } else if (c == "perm") {
+    int id = static_cast<int>(N(arg(1)));
+    bool ok = arg(2) == "1";
+    if (g.perms.count(id)) { g.perms[id]->Continue(ok ? CEF_PERMISSION_RESULT_ACCEPT : CEF_PERMISSION_RESULT_DENY); g.perms.erase(id); }
+    if (g.media.count(id)) { auto& p = g.media[id]; if (ok) p.first->Continue(p.second); else p.first->Cancel(); g.media.erase(id); }
+  } else if (c == "net") {  // id, method, url, headers ("K: V\n" lines), body
+    Fetch(static_cast<int>(N(arg(1))), arg(2), arg(3), arg(4), arg(5));
+  } else if (c == "net_form") {  // id, url, headers, "name=value", media type, base64 recording
+    auto audio = CefBase64Decode(arg(6));
+    string raw(audio ? audio->GetSize() : 0, 0);
+    if (audio) audio->GetData(raw.data(), raw.size(), 0);
+    const string mark = "kinglet-form-7f3a9c51", eq = arg(4), type = arg(5).substr(0, arg(5).find(';'));
+    auto cut = eq.find('=');
+    string body = "--" + mark + "\r\nContent-Disposition: form-data; name=\"" + eq.substr(0, cut) + "\"\r\n\r\n" + eq.substr(cut + 1) +
+                  "\r\n--" + mark + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.webm\"\r\nContent-Type: " + type +
+                  "\r\n\r\n" + raw + "\r\n--" + mark + "--\r\n";
+    Fetch(static_cast<int>(N(arg(1))), "POST", arg(2), arg(3) + "Content-Type: multipart/form-data; boundary=" + mark + "\n", body);
+  } else if (c == "net_cancel") {
+    auto it = g.net.find(static_cast<int>(N(arg(1))));
+    if (it != g.net.end()) it->second->Cancel();
+  } else if (c == "filter") {  // passed on to the filter thread, in order with requests
+    g_requests.Push(Pack(Msg(m.begin() + 1, m.end())));
+  } else if (c == "speak") { Speak(arg(1), static_cast<int>(N(arg(2))), static_cast<int>(N(arg(3))));
+  } else if (c == "hush") { Hush();
+  } else if (c == "copy") { CopyText(arg(1));
+  } else if (c == "reveal") { OpenInFiles(arg(1));
+  } else if (c == "chrome_page") {  // chrome://extensions and friends need Chromium's own window
+    CefWindowInfo wi;
+    wi.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+    CefBrowserSettings s;
+    CefBrowserHost::CreateBrowser(wi, nullptr, arg(1), s, nullptr, nullptr);
+  } else if (c == "clear_data") {
+    CefCookieManager::GetGlobalManager(nullptr)->DeleteCookies("", "", nullptr);
+    CefRequestContext::GetGlobalContext()->ClearHttpCache(nullptr);
+  }
+}
+
+// ---- bridge functions called from core threads -----------------------------------------------
+
+int64_t NextEvent(int64_t ms, const uint8_t** p) { static thread_local string held; return g_events.Pop(ms, p, held); }
+int64_t NextRequest(int64_t ms, const uint8_t** p) { static thread_local string held; return g_requests.Pop(ms, p, held); }
+void Send(const uint8_t* p, size_t n) { CefPostTask(TID_UI, base::BindOnce(&Run, Unpack(p, n))); }
+void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
+  Held h;
+  {
+    std::lock_guard<std::mutex> l(g_held_mu);
+    auto it = g_held.find(id);
+    if (it == g_held.end()) return;
+    h = it->second;
+    g_held.erase(it);
+  }
+  string text(reinterpret_cast<const char*>(t), n);
+  // 0 allow, 1 allow with the privacy signal, 2 block, 3 load this address instead
+  if (code == 2) {
+    Emit({"blocked", S(h.tab), h.request->GetURL().ToString(), text, h.nav ? "1" : "0"});
+    h.callback->Cancel();
+    return;
+  }
+  if (code == 1) h.request->SetHeaderByName("Sec-GPC", "1", true);
+  if (code == 3) h.request->SetURL(text);
+  h.callback->Continue();
+}
+const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect};
+
+// ---- app -------------------------------------------------------------------------------------
+
+class KingletApp : public CefApp, public CefBrowserProcessHandler {
+ public:
+  CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
+  void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> r) override {
+    r->AddCustomScheme(kScheme, CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
+                                    CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
+  }
+  void OnBeforeCommandLineProcessing(const CefString& type, CefRefPtr<CefCommandLine> c) override {
+    if (!type.empty()) return;
+    // Internal pages share one renderer instead of four.
+    c->AppendSwitch("process-per-site");
+    // Quiet the background work a lean browser does not need.
+    for (auto s : {"disable-background-networking", "disable-component-update", "disable-domain-reliability",
+                   "disable-breakpad", "no-pings", "no-default-browser-check", "no-first-run"})
+      c->AppendSwitch(s);
+    c->AppendSwitchWithValue("autoplay-policy", "document-user-activation-required");
+    string off = c->GetSwitchValue("disable-features").ToString();
+    c->AppendSwitchWithValue("disable-features", (off.empty() ? "" : off + ",") +
+        "OptimizationHints,MediaRouter,InterestFeedContentSuggestions,Translate,GlobalMediaControls");
+    string on = c->GetSwitchValue("enable-features").ToString();
+    c->AppendSwitchWithValue("enable-features", (on.empty() ? "" : on + ",") +
+        "IntensiveWakeUpThrottling:grace_period_seconds/10,FreezingOnBatterySaver,PartitionedCookies");
+  }
+  void OnContextInitialized() override {
+    CefRegisterSchemeHandlerFactory(kScheme, "", new SchemeFactory);
+    CefWindow::CreateTopLevelWindow(new WindowDelegate);
+  }
+  bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> c, const CefString&) override {
+    CefCommandLine::ArgumentList a;
+    c->GetArguments(a);
+    Emit({"relaunch", a.empty() ? "" : a[0].ToString()});
+    if (g.window) g.window->BringToTop();
+    return true;
+  }
+ private:
+  IMPLEMENT_REFCOUNTING(KingletApp);
+};
+
+}  // namespace
+
+int KingletRun(const CefMainArgs& args, void* sandbox) {
+  CefRefPtr<KingletApp> app = new KingletApp;
+  int code = CefExecuteProcess(args, app, sandbox);
+  if (code >= 0) return code;
+
+  auto cl = CefCommandLine::CreateCommandLine();
+#if defined(_WIN32)
+  cl->InitFromString(::GetCommandLineW());
+#else
+  cl->InitFromArgv(args.argc, args.argv);
+#endif
+  string dir = ExeDir(), data = cl->HasSwitch("profile") ? cl->GetSwitchValue("profile").ToString() : DataDir();
+  g.ui_dir = cl->HasSwitch("ui") ? cl->GetSwitchValue("ui").ToString() : dir + "/ui";
+
+  CefSettings s;
+  s.no_sandbox = !sandbox && NoSandboxWanted(cl->HasSwitch("no-sandbox"));
+  CefString(&s.root_cache_path) = data + "/engine";
+  CefString(&s.cache_path) = data + "/engine/Default";
+  s.persist_session_cookies = true;
+  s.background_color = g.bg;
+  s.log_severity = LOGSEVERITY_ERROR;
+  // First in the queue, so that the core knows its folders before the window reports in.
+  CefCommandLine::ArgumentList a;
+  cl->GetArguments(a);
+  Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform});
+  if (!CefInitialize(args, s, app, sandbox)) return CefGetExitCode();
+
+  auto bind = reinterpret_cast<void (*)(uint64_t)>(CoreSymbol("kl_bind"));
+  auto core = reinterpret_cast<void (*)()>(CoreSymbol("kl_core"));
+  auto filter = reinterpret_cast<void (*)()>(CoreSymbol("kl_filter"));
+  if (!bind || !core || !filter) { fprintf(stderr, "kinglet: the core library is missing\n"); return 2; }
+  bind(reinterpret_cast<uint64_t>(&kApi));
+  std::thread ct([core] { core(); }), ft([filter] { filter(); });
+  CefRunMessageLoop();
+  g_events.Close();
+  g_requests.Close();
+  ct.join();
+  ft.join();
+  { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
+  g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear();
+  CefShutdown();
+  return 0;
+}

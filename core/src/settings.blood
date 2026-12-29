@@ -1,0 +1,152 @@
+/// Every setting, in one table. The settings page, the assistant and the core all read it, so a
+/// setting added here appears everywhere at once.
+namespace kinglet.settings
+
+/// `kind` is `toggle`, `choice`, `text`, `lines` or `number`. `options` holds `value=Label` pairs
+/// split by `|` for a choice, and `min|max|step|unit` for a number.
+pub struct Def { pub key: str, pub group: str, pub label: str, pub help: str, pub kind: str, pub start: str, pub options: str = "" }
+
+priv fn toggle(key: str, group: str, label: str, help: str, on: bool) -> Def {
+    Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: "toggle", start: if on { "true" } else { "false" } }
+}
+priv fn choice(key: str, group: str, label: str, help: str, start: str, options: str) -> Def {
+    Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: "choice", start: start.clone(), options: options.clone() }
+}
+priv fn number(key: str, group: str, label: str, help: str, start: str, options: str) -> Def {
+    Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: "number", start: start.clone(), options: options.clone() }
+}
+priv fn words(key: str, group: str, label: str, help: str, kind: str, start: str) -> Def {
+    Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: kind.clone(), start: start.clone() }
+}
+
+pub fn all() -> Vec<Def> {
+    [
+        choice("look.theme", "Appearance", "Theme", "", "system", "system=Match the computer|light=Light|dark=Dark"),
+        choice("look.accent", "Appearance", "Accent color", "", "flame", "flame=Flame|blue=Blue|green=Green|violet=Violet|slate=Slate"),
+        toggle("look.bookmarks", "Appearance", "Show the bookmarks bar", "", false),
+        toggle("look.home", "Appearance", "Show the home button", "", false),
+        toggle("look.motion", "Appearance", "Animations", "Turn off for a still interface.", true),
+        toggle("look.greeting", "Appearance", "Show the clock on the new tab page", "", true),
+
+        choice("start.open", "On startup", "Open with", "", "restore", "restore=The tabs from last time|new=A new tab|home=The home page"),
+        words("start.home", "On startup", "Home page", "", "text", "https://www.google.com/"),
+
+        choice("search.engine", "Search", "Search engine", "", "google", "google=Google|bing=Bing|duckduckgo=DuckDuckGo|custom=Custom"),
+        words("search.custom", "Search", "Custom search address", "Put %s where the words go. Used when the engine is Custom.", "text", ""),
+        toggle("search.suggest", "Search", "Suggestions while typing", "Sends what you type in the address bar to Google. Off: suggestions come only from this computer.", true),
+
+        toggle("speed.freeze", "Speed and memory", "Pause background tabs", "Tabs you are not looking at stop using the processor after a minute. Music, calls and the sites below keep running.", true),
+        number("speed.sleep", "Speed and memory", "Put tabs to sleep after", "A sleeping tab gives its memory back and reloads when you open it. 0 turns this off.", "30", "0|240|5|minutes"),
+        words("speed.awake", "Speed and memory", "Sites that always stay awake", "One site per line.", "lines", "mail.google.com\nmeet.google.com\nchat.google.com\ncalendar.google.com\nvoice.google.com\nmessages.google.com\nmusic.youtube.com"),
+
+        toggle("shield.on", "Shield", "Block ads and trackers", "Google's own apps are never filtered.", true),
+        toggle("shield.ads", "Shield", "Ads", "", true),
+        toggle("shield.trackers", "Shield", "Trackers", "", true),
+        toggle("shield.https", "Shield", "Always use secure connections", "", true),
+        toggle("shield.strip", "Shield", "Remove tracking tags from links", "", true),
+        toggle("shield.signal", "Shield", "Tell sites not to sell or share my data", "Sends the Global Privacy Control signal.", true),
+        toggle("shield.popups", "Shield", "Block pop-ups you did not click for", "", true),
+        words("shield.rules", "Shield", "My blocked sites", "One domain per line. EasyList domain rules work too.", "lines", ""),
+        words("shield.lists", "Shield", "Filter list addresses", "Downloaded once a day.", "lines", "https://easylist.to/easylist/easylist.txt\nhttps://easylist.to/easylist/easyprivacy.txt\nhttps://urlhaus.abuse.ch/downloads/hostfile/"),
+
+        toggle("guard.sites", "Threat monitor", "Stop look-alike sites", "Checks every address for misspelled and disguised names before it loads. Works offline.", true),
+        toggle("guard.clipboard", "Threat monitor", "Stop pages that plant commands", "Blocks a page from copying a harmful command for you to paste.", true),
+        toggle("guard.password", "Threat monitor", "Warn when a password is reused", "Warns when a password you use on one site is typed on another. Only a short scrambled print is kept, on this computer.", true),
+        toggle("guard.files", "Threat monitor", "Inspect downloads", "Checks what a file really is and holds back disguised programs.", true),
+        toggle("guard.malware", "Threat monitor", "Block known malware and mining sites", "", true),
+
+        toggle("voice.on", "Voice", "Speak warnings out loud", "", true),
+        choice("voice.level", "Voice", "Speak about", "", "warnings", "danger=Dangers only|warnings=Dangers and warnings|all=Everything the monitor notices"),
+        number("voice.rate", "Voice", "Speed", "", "0", "-5|8|1|"),
+        number("voice.volume", "Voice", "Volume", "", "90", "10|100|5|%"),
+        toggle("voice.assistant", "Voice", "Read the assistant's answers out loud", "", false),
+
+        toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
+        words("ai.model", "Assistant", "OpenAI model", "Any model your key can use with the Responses API.", "text", "gpt-6.2-sol"),
+        choice("ai.freedom", "Assistant", "What it may do by itself", "It always asks before paying, sending, deleting, or using passwords.", "risky", "all=Ask before every action|risky=Ask before risky actions|read=Only read, never act"),
+        toggle("ai.redact", "Assistant", "Hide secrets before sending", "Card numbers, keys and tokens are removed on this computer before anything goes to OpenAI.", true),
+        toggle("ai.history", "Assistant", "May search my history", "", true),
+        toggle("ai.files", "Assistant", "May read files I downloaded", "", true),
+        number("ai.steps", "Assistant", "Most steps per request", "", "25", "5|80|5|steps"),
+        words("ai.extra", "Assistant", "Always tell it", "Anything it should know or how it should answer.", "lines", ""),
+
+        words("files.folder", "Downloads", "Save files to", "Empty means the computer's Downloads folder.", "text", ""),
+        toggle("files.ask", "Downloads", "Ask where to save each file", "", false),
+
+        toggle("private.history", "Privacy", "Remember the pages I visit", "", true),
+        toggle("private.clear", "Privacy", "Clear cookies and history when I quit", "", false),
+    ]
+}
+
+pub struct Store { priv values: Map<str, str> }
+
+pub fn Store.load(text: str) -> Store { Store { values: kinglet.json.flat(text) } }
+
+pub fn Store.get(s: Store, key: str) -> str {
+    if s.values.get_view(key) is .Some(v) { return v.to_owned() }
+    for d in all() { if d.key == key { return d.start.clone() } }
+    ""
+}
+pub fn Store.on(s: Store, key: str) -> bool { s.get(key) == "true" }
+pub fn Store.num(s: Store, key: str) -> i64 { std.num.parse_i64(s.get(key)) ?? 0 }
+
+/// Stores a value after checking that the setting exists and takes it. Returns whether it did.
+pub fn Store.set(mut s: Store, key: str, value: str) -> bool {
+    for d in all() {
+        if d.key != key { continue }
+        let ok = match d.kind {
+            "toggle" => value == "true" || value == "false"
+            "choice" => "|${d.options}".contains("|$value=")
+            "number" => in_range(value, d.options)
+            _ => value.len() < 100000
+        }
+        if ok { s.values.insert(key.clone(), value.clone()) }
+        return ok
+    }
+    false
+}
+
+priv fn in_range(value: str, options: str) -> bool {
+    let p = options.split("|")
+    let n = try { std.num.parse_i64(value)? } catch { _ => { return false } }
+    n >= (std.num.parse_i64(p[0]) ?? 0) && n <= (std.num.parse_i64(p[1]) ?? 0)
+}
+
+pub fn Store.encode(s: Store) -> str {
+    let o = kinglet.json.Obj.new()
+    s.values.for_each { k, v => o.text(k, v) }
+    o.end()
+}
+
+/// The table with current values, for the settings page and the assistant.
+pub fn Store.describe(s: Store) -> str {
+    let rows: Vec<str> = []
+    for d in all() {
+        let o = kinglet.json.Obj.new()
+        o.text("key", d.key)
+        o.text("group", d.group)
+        o.text("label", d.label)
+        o.text("help", d.help)
+        o.text("kind", d.kind)
+        o.text("options", d.options)
+        o.text("value", s.get(d.key))
+        rows.push(o.end())
+    }
+    kinglet.json.list(rows)
+}
+
+test "settings keep only values that make sense" {
+    let s = Store.load("{}")
+    assert s.on("shield.on") && s.on("voice.on") && s.num("speed.sleep") == 30
+    assert s.set("shield.on", "false") && !s.on("shield.on")
+    assert !s.set("shield.on", "maybe") && !s.set("no.such", "1")
+    assert s.set("look.theme", "dark") && !s.set("look.theme", "neon")
+    assert s.set("voice.rate", "-5") && !s.set("voice.rate", "99") && !s.set("voice.rate", "x")
+    let t = Store.load(s.encode())
+    assert t.get("look.theme") == "dark" && t.num("voice.rate") == -5
+}
+
+test "every key is unique" {
+    let seen: Set<str> = Set.new()
+    for d in all() { assert seen.insert(d.key.clone()) }
+}

@@ -14,7 +14,7 @@ env:
   CEF: 152.0.6
 jobs:
   build:
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 60
     defaults:
       run:

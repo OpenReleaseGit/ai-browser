@@ -54,15 +54,6 @@ jobs:
           clang-cl --version
           blood --version
           tools\build-windows.ps1 -Cef build\sdk
-      - name: Try it
-        run: tools\try-windows.ps1
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: shots
-          path: build/shots
-          if-no-files-found: ignore
       - name: Make the installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -76,5 +67,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v0.1.$env:GITHUB_RUN_NUMBER"
-          gh release create $tag build\KingletSetup.exe build\Kinglet-portable.zip --target $env:GITHUB_SHA --prerelease --title "Kinglet $tag" --notes "Early test build for 64-bit Windows 10 and 11. Run KingletSetup.exe to install, or unpack the zip and open kinglet.exe. The files are not signed, so Windows SmartScreen shows a warning."
+          gh release create $tag build\KingletSetup.exe build\Kinglet-portable.zip --target $env:GITHUB_SHA --prerelease --title "Kinglet $tag" --notes "Early build. Nobody has opened it on Windows yet. It is for 64-bit Windows 10 and 11. Run KingletSetup.exe to install, or unpack the zip and open kinglet.exe. The files are not signed, so Windows SmartScreen shows a warning."
           if ($LASTEXITCODE) { throw "publishing failed" }

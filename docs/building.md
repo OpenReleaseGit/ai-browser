@@ -21,4 +21,10 @@ Speech uses `espeak-ng`. To test the core alone, run `blood test` in `core/`.
 
 ## Windows
 
-Not done yet. The plan is to build `host/host.cc` and `host/platform_win.cc` into `kinglet.dll`, build `core/` into `kinglet_core.dll`, and ship CEF's `bootstrap.exe` as `kinglet.exe`. It loads `kinglet.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on.
+GitHub builds it on every push: see `.github/workflows/windows.yml`. The result appears under Releases.
+
+To build it yourself, open a Visual Studio 2022 x64 developer prompt with clang-cl, cmake, ninja and Blood on `PATH`, unpack the 64-bit Windows CEF distribution, and run:
+
+    pwsh tools/build-windows.ps1 -Cef path\to\cef
+
+CEF's `bootstrap.exe` ships as `kinglet.exe`. It loads `kinglet.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.

@@ -43,8 +43,10 @@ jobs:
           Invoke-WebRequest "https://cef-builds.spotifycdn.com/$([uri]::EscapeDataString($f.name))" -OutFile cef.tar.bz2
           if ((Get-FileHash cef.tar.bz2 -Algorithm SHA1).Hash -ne $f.sha1) { throw "CEF does not match its checksum" }
           New-Item -ItemType Directory build\sdk | Out-Null
-          & "$env:SystemRoot\System32\tar.exe" -xf cef.tar.bz2 -C build\sdk --strip-components 1
-          if ($LASTEXITCODE) { throw "tar failed" }
+          7z x cef.tar.bz2 -y | Out-Null
+          7z x cef.tar -obuild\unpacked -y | Out-Null
+          if ($LASTEXITCODE) { throw "unpacking failed" }
+          Move-Item build\unpacked\*\* build\sdk
           Get-ChildItem build\sdk, build\sdk\Release | Format-Table Name, Length
       - name: Build
         run: |

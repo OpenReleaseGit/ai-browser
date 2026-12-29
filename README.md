@@ -2,7 +2,7 @@
 
 A light desktop browser with a ChatGPT assistant and a threat monitor that speaks up. Pages are drawn by Chromium. Everything the browser decides is written in [Blood](https://github.com/anomalyco/blood).
 
-**Status: early source, not ready for daily use.** Windows is the target, but it has never been compiled there. The Linux build opens, draws the bar and the new tab page, and shuts down cleanly. The 26 tests of the Blood core passed. Nothing else has been run yet: see [Not tested](#not-tested).
+**Status: early source, not ready for daily use.** Windows is the target. GitHub compiles it, but nobody has opened it there yet. The Linux build opens, draws the bar and the new tab page, and shuts down cleanly. The 26 tests of the Blood core passed. Nothing else has been run yet: see [Not tested](#not-tested).
 
 ## What is in the code
 
@@ -27,13 +27,13 @@ The threat monitor is on by default, and so is its voice:
 | `core/` | The browser's decisions, in Blood |
 | `host/` | A C++ layer over the Chromium Embedded Framework: windows, tabs, sound |
 | `ui/` | The interface, in plain HTML, CSS and JavaScript |
-| `tools/` | The Linux build script |
+| `tools/` | Build scripts for Linux and Windows, and the installer |
 
 See [docs/building.md](docs/building.md) to build it.
 
 ## Not tested
 
-- Any build on Windows. `host/platform_win.cc` has never been compiled, and there is no Windows build script yet
+- Opening and using it on Windows
 - Gmail, Docs, Meet and other Google sites
 - The assistant against the real OpenAI service
 - The assistant panel, menus, settings and other pages on screen

@@ -2,6 +2,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <vector>
 #include "bridge.h"
 class CefMainArgs;
 extern const char kPlatform[];
@@ -13,6 +14,9 @@ void* CoreSymbol(const char* name);
 bool NoSandboxWanted(bool asked);
 void Speak(const std::string& text, int rate, int volume);  // rate -10..10, volume 0..100
 void Hush();
+bool HoldFile(const std::string& path);    // takes a lock file until this process ends; false if another has it
+bool FileIsHeld(const std::string& path);  // whether some process has it now
+void LaunchSelf(const std::vector<std::string>& args);
 void MarkRunning();  // lets the installer see that a copy is open
 void RunInstaller(const std::string& path, bool reopen);
 void CopyText(const std::string& text);

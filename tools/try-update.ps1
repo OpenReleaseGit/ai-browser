@@ -40,7 +40,9 @@ try {
   Wait-For "settings carried over from Glasstide" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }
   Wait-For "old program folder gone" 20 { !(Test-Path $old) }
   Wait-For "update downloaded and its SHA-256 checked" 60 { Test-Path "$data\update\ready.json" }
-  $p.Refresh(); $p.CloseMainWindow() | Out-Null
+  # The download can be done before the window is up, and a request to close is lost without one.
+  Wait-For "window is up" 30 { $p.Refresh(); $p.MainWindowHandle -ne 0 }
+  Write-Host "asked it to close: $($p.CloseMainWindow())"
   Wait-For "browser closed" 20 { $p.HasExited }
   Wait-For "update installed on quit" 120 { (Get-Content "$app\ui\version.txt" -Raw -ErrorAction SilentlyContinue) -eq $Version }
   Wait-For "installer finished" 60 { !(Get-Process LumeSetup*, GlasstideSetup* -ErrorAction SilentlyContinue) }

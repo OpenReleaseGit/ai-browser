@@ -8,11 +8,14 @@ priv fn at(m: Vec<str>, i: u64) -> str { if i < m.len() { m[i].clone() } else { 
 pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
     let kind = at(m, 0)
     if kind == "hello" { hello(mut a, m); return }
+    if kind == "account" { a.root = at(m, 1); a.account = at(m, 2); glasstide.accounts.refresh(mut a); return }
+    if kind == "account_gone" { glasstide.accounts.removed(mut a, at(m, 1) == "1"); return }
+    if kind == "lead" { glasstide.update.lead(mut a); return }
     if kind == "ui" { from_page(mut a, at(m, 1), at(m, 2)); return }
     if kind == "net_data" { net_data(mut a, at(m, 1), at(m, 2)); return }
     if kind == "net_got" { glasstide.update.progress(mut a, glasstide_int(at(m, 2))); return }
     if kind == "net_done" { net_done(mut a, at(m, 1), glasstide_int(at(m, 2)), glasstide_int(at(m, 3))); return }
-    if kind == "window" { a.layout(); return }
+    if kind == "window" { a.layout(); glasstide.accounts.title(a); return }
     if kind == "bounds" {
         let w = glasstide_int(at(m, 1))
         let h = glasstide_int(at(m, 2))
@@ -312,6 +315,7 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "C+E" => toggle_panel(mut a)
         "C+K" => command(mut a, false, true)
         "CS+A" => all_tabs(mut a)
+        "CS+M" => if a.pop == "accounts" { a.close_pop() } else { open_pop(mut a, "accounts", a.window_w - 420, -1, 320, true); pop_content(mut a, "accounts", id) }
         "C+R" | "F5" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
         "C+F" => find(mut a)
@@ -598,6 +602,12 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "say_test" => glasstide.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
         "hush" => glasstide.bridge.send(["hush"])
 
+        "accounts" => { glasstide.accounts.refresh(mut a); a.changed = true; glasstide.accounts.tell(a, "") }
+        "account_open" => glasstide.accounts.open(mut a, glasstide.json.get(m, "account"))
+        "account_add" => glasstide.accounts.add(mut a, glasstide.json.get(m, "name"), glasstide.json.get(m, "color"))
+        "account_edit" => glasstide.accounts.edit(mut a, glasstide.json.get(m, "account"), glasstide.json.get(m, "name"), glasstide.json.get(m, "color"))
+        "account_remove" => glasstide.accounts.remove(a, glasstide.json.get(m, "account"))
+
         "extensions" => glasstide.plugins.tell(a, who)
         "chrome_page" => { let p = glasstide.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { glasstide.bridge.send(["chrome_page", "chrome://$p/"]) } }
         "extension_open" => { let _ = a.open("chrome-extension://${glasstide.json.get(m, "ext")}/${glasstide.json.get(m, "page")}", true, false, 0) }
@@ -665,6 +675,7 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
         }
     }
     if kind == "extensions" { o.raw("list", glasstide.plugins.list(a)) }
+    if kind == "accounts" { glasstide.accounts.refresh(mut a); a.changed = true; o.text("me", a.account); o.raw("rows", std.json.encode(a.accounts)) }
     if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "site" { glasstide.app.to_page("pop", state(a)) }
     if kind == "grid" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
     glasstide.app.to_page("pop", o.end())
@@ -710,6 +721,7 @@ pub fn state(a: glasstide.app.App) -> str {
     for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
     o.raw("look", look.end())
     o.raw("marks", std.json.encode(a.marks))
+    o.raw("account", glasstide.accounts.mine(a))
     o.flag("panel", a.panel)
     o.num("panel_w", a.panel_w)
     o.num("win_w", a.window_w)

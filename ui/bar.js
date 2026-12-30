@@ -22,8 +22,9 @@ const shieldN = h('span.n', { hidden: true }), dlN = h('span.n', { hidden: true 
 const shield = iconBtn('shield', 'Protection on this page', pop('site', 330)), dl = iconBtn('down', 'Downloads (Ctrl+J)', pop('downloads', 370), { hidden: true });
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
 ext.classList.add('extra'); shield.append(shieldN); dl.append(dlN);
+const who = h('button.icon', { id: 'who', onclick: pop('accounts', 320) });
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
-$('#right').append(grid, shield, dl, ext, bot);
+$('#right').append(grid, shield, dl, ext, who, bot);
 const max = h('button', { 'aria-label': 'Maximize', onclick: () => send('win', { op: 'max' }) }, icon('max'));
 $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('win', { op: 'min' }) }, icon('min')), max, h('button', { 'aria-label': 'Close', onclick: () => send('win', { op: 'close' }) }, icon('x')));
 
@@ -151,6 +152,8 @@ on('state', (m) => {
   if (reload._on !== !!t.loading) { reload._on = !!t.loading; reload.replaceChildren(icon(t.loading ? 'x' : 'reload')); reload.title = t.loading ? 'Stop' : 'Reload (Ctrl+R)'; }
   home.hidden = s.look['look.home'] !== 'true';
   bot.hidden = s.look['ai.on'] !== 'true';
+  const a = s.account || { name: 'Personal', color: 'ice' }, look = a.color + a.name;
+  if (who._look !== look) { who._look = look; who.replaceChildren(face(a, 24)); who.title = `Account: ${a.name} (Ctrl+Shift+M)`; who.setAttribute('aria-label', who.title); }
   bot.classList.toggle('on', s.panel);
   menu.classList.toggle('fresh', !!s.update); menu.title = s.update ? 'Menu (an update is ready)' : 'Menu';
   shieldN.hidden = !s.blocked; shieldN.textContent = s.blocked > 99 ? '99+' : s.blocked;

@@ -62,7 +62,7 @@ pub fn read_news(text: str, testing: bool) -> Result<Update, str> {
     .Ok(u)
 }
 
-priv fn folder(a: glasstide.app.App) -> str { "${a.data}/update" }
+priv fn folder(a: glasstide.app.App) -> str { "${a.root}/update" }
 priv fn file(a: glasstide.app.App) -> str { "${folder(a)}/GlasstideSetup.exe" }
 
 pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
@@ -71,8 +71,17 @@ pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
     let testing = feed.starts_with("http://localhost:") || feed.starts_with("http://127.0.0.1:")
     a.update.feed = if testing { feed.clone() } else { "$HOME/latest/download/latest.json" }
     a.update.installed = (a.platform == "windows" && (std.sys.Fs.exists("${a.ui.replace("/ui", "")}/unins000.exe") ?? false)) || (testing && a.platform != "windows")
+    glasstide.bridge.send(["lead"])
+}
+
+/// This window now looks after updates. The others leave them alone, so that a new version is
+/// downloaded once and installed once, however many accounts are open.
+pub fn lead(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.lead = true
+    a.update.state = "idle"
+    a.update.checked_at = 0
     // An installer that was downloaded last time but never used is checked again before it is trusted.
-    let left = glasstide.json.flat(a.read("update/ready.json"))
+    let left = glasstide.json.flat(std.sys.Fs.read_text("${folder(a)}/ready.json") ?? "")
     let v = glasstide.json.get(left, "version")
     if v.is_empty() { return }
     if newer(v, a.update.mine) && a.update.installed && sha_of(file(a)) == glasstide.json.get(left, "sha256") {
@@ -83,6 +92,7 @@ pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
 
 /// Called every few seconds.
 pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if !a.lead { glasstide.bridge.send(["lead"]); return }
     if a.update.mine == "dev" || !a.settings.on("update.auto") { return }
     if a.update.state == "checking" || a.update.state == "loading" { return }
     // After a failure, such as no network yet, it tries again in five minutes.
@@ -91,6 +101,7 @@ pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 }
 
 pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live } {
+    if !a.lead { say(mut a, "failed", "Another open Glasstide window is looking after updates. Check there."); return }
     a.update.asked = asked || a.update.asked
     if a.update.state == "checking" || a.update.state == "loading" { return }
     a.update.checked_at = glasstide.app.wall_s()
@@ -152,7 +163,7 @@ pub fn landed(mut a: glasstide.app.App, status: i64) needs { glasstide.app.Live 
     let o = glasstide.json.Obj.new()
     o.text("version", a.update.version)
     o.text("sha256", sha)
-    a.write("update/ready.json", o.end())
+    glasstide.app.put("${folder(a)}/ready.json", o.end())
     ready(mut a)
 }
 
@@ -165,6 +176,8 @@ priv fn ready(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 pub fn apply(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.update.state != "ready" { return }
     glasstide.bridge.send(["install", file(a), "1"])
+    // Files in use cannot be replaced, so the other accounts close too. All of them come back after.
+    glasstide.bridge.send(["quit_others"])
     glasstide.bridge.send(["win", "close"])
 }
 

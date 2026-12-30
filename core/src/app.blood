@@ -65,7 +65,14 @@ pub struct File {
 pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
 
 pub struct App {
+    /// This account's own folder. For the first account it is the same as `root`.
     pub data: str = ""
+    /// The folder all accounts share.
+    pub root: str = ""
+    pub account: str = "main"
+    pub accounts: Vec<glasstide.accounts.Account> = []
+    /// One window at a time looks after updates for all of them.
+    pub lead: bool = false
     pub ui: str = ""
     pub downloads: str = ""
     pub platform: str = ""
@@ -316,8 +323,9 @@ pub fn App.fetch(mut a: App, why: str, method: str, url: str, headers: str, body
 // ---- files on disk ----
 
 /// Writes through a temporary file, so a crash never leaves half a file behind.
-pub fn App.write(a: App, name: str, text: str) needs { std.sys.Fs } {
-    let path = "${a.data}/$name"
+pub fn App.write(a: App, name: str, text: str) needs { std.sys.Fs } { put("${a.data}/$name", text) }
+
+pub fn put(path: str, text: str) needs { std.sys.Fs } {
     try {
         std.sys.write_text("$path.new", text)?
         std.sys.Fs.rename("$path.new", path)?

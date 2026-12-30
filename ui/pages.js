@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
-let all = [], ai = {}, up = {}, timer = 0;
+let all = [], ai = {}, up = {}, people = null, timer = 0;
 const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -44,7 +44,29 @@ function updates() {
   return h('div.set', { id: 'update' }, h('div.grow', null, h('div', null, up.mine === 'dev' ? 'Glasstide, built by hand' : `Glasstide ${up.mine || ''}`), h('div.soft', { role: 'status' }, (UPDATE[up.state] || UPDATE.idle)() + when)), b, h('button.btn', { disabled: busy, onclick: () => send('update_check') }, 'Check now'));
 }
 on('update', (m) => { up = m; $('#update')?.replaceWith(updates()); });
+// ---- accounts ----
+function account(a) {
+  const mine = a.id === people.me, save = (more) => send('account_edit', { account: a.id, name: a.name, color: a.color, ...more });
+  const name = h('input', { value: a.name, maxLength: 40, spellcheck: false, 'aria-label': 'Account name', onchange: () => { if (name.value.trim()) save({ name: name.value }); else name.value = a.name; } });
+  let sure = 0;
+  const bin = h('button.btn.bad', { onclick: () => {
+    if (sure) { clearTimeout(sure); bin.disabled = true; send('account_remove', { account: a.id }); return; }
+    bin.textContent = 'Delete all of it?'; bin.title = 'Deletes its sign-ins, history, bookmarks and settings from this computer. Downloaded files stay.';
+    sure = setTimeout(() => { sure = 0; bin.textContent = 'Remove'; }, 5000);
+  } }, 'Remove');
+  return h('div.set.person', null, face(a, 34), h('div.grow', null, name), dots(a.color, (color) => save({ color })),
+    h('div.does', null, mine ? h('span.soft', null, 'This window') : h('button.btn', { onclick: () => send('account_open', { account: a.id }) }, 'Open'), !mine && a.id !== 'main' && bin));
+}
+function newcomer() {
+  const name = h('input', { placeholder: 'Name, such as Work', maxLength: 40, spellcheck: false, 'aria-label': 'New account name' });
+  const add = () => { if (!name.value.trim()) return name.focus(); send('account_add', { name: name.value, color: COLORS.find((c) => !people.rows.some((a) => a.color === c)) || 'violet' }); name.value = ''; name.blur(); };
+  name.onkeydown = (e) => { if (e.key === 'Enter') add(); };
+  return h('div.set', null, h('div.grow', null, h('div', null, 'Add an account'), h('div.soft', null, people.note || 'Each account has its own window, website and ChatGPT sign-ins, history, bookmarks and settings.')), name, h('button.btn.main', { onclick: add }, 'Add'));
+}
+const accounts = () => h('div', { id: 'accounts' }, ...(people ? [...people.rows.map(account), newcomer()] : []));
+on('accounts', (m) => { people = m; const old = $('#accounts'); if (old && !(old.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && !m.note)) old.replaceWith(accounts()); });
 const EXTRAS = {
+  Accounts: () => { send('accounts'); return [accounts()]; },
   Updates: () => { send('update'); return [updates()]; },
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
   Assistant: () => {
@@ -63,7 +85,7 @@ function settings() {
   const search = old || h('input.q', { placeholder: 'Search settings', 'aria-label': 'Search settings', oninput: (e) => { wants = e.target.value.trim().toLowerCase(); settings(); } });
   const body = h('div.card', null, ...(group === 'Assistant' && !wants ? [...EXTRAS.Assistant(), ...hits.map(setting)] : [...hits.map(setting), ...(!wants && EXTRAS[group] ? EXTRAS[group]() : [])]));
   if (old) { while (old.nextSibling) old.nextSibling.remove(); } else main.replaceChildren(search);
-  main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length ? body : none('No setting matches.'));
+  main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length || (!wants && EXTRAS[group]) ? body : none('No setting matches.'));
 }
 
 // ---- lists ----

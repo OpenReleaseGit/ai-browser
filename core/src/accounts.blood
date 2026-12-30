@@ -1,0 +1,150 @@
+/// Accounts: several people, or several sides of one person, in one browser. Each account is a folder
+/// of its own with its cookies, history, bookmarks, settings and ChatGPT sign-in, and runs in its own
+/// window and process, so nothing can leak from one to the other. The first account is the folder
+/// Glasstide always used; the others live in `accounts/<id>` below it.
+namespace glasstide.accounts
+
+@derive(std.Json)
+pub struct Account { pub id: str, pub name: str, pub color: str }
+
+pub const MAIN: str = "main"
+const COLORS: str = " ice ember green violet rose gold "
+const MOST: u64 = 20
+
+/// `main`, or an `a` and eight hex digits. Anything else could be a path to somewhere it should not be.
+pub fn is_id(id: str) -> bool {
+    if id == MAIN { return true }
+    if id.len() != 9 || !id.starts_with("a") { return false }
+    for i in 1..id.len() { if !"0123456789abcdef".contains(id[i..i + 1]) { return false } }
+    true
+}
+
+pub fn clean_name(name: str) -> str {
+    let n = name.replace("\n", " ").replace("\r", " ").replace("\t", " ").trim()
+    if n.len() > 40 { n = n[0..n.floor_char_boundary(40)].trim() }
+    n
+}
+
+priv fn color_or(color: str, other: str) -> str { if !color.is_empty() && !color.contains(" ") && COLORS.contains(" $color ") { color.clone() } else { other.clone() } }
+
+/// The folders say which accounts exist. The list only adds their names and colors, so a damaged or
+/// outdated list never hides an account or brings a removed one back.
+pub fn merge(folders: Vec<str>, listed: Vec<Account>) -> Vec<Account> {
+    let out: Vec<Account> = [Account { id: MAIN.clone(), name: "Personal", color: "ice" }]
+    for x in listed {
+        if x.id == MAIN {
+            let n = clean_name(x.name)
+            if !n.is_empty() { out[0].name = n }
+            out[0].color = color_or(x.color, "ice")
+        } else if is_id(x.id) && folders.contains(x.id) && out.find_index({ y => y.id == x.id }).is_none() {
+            let n = clean_name(x.name)
+            out.push(Account { id: x.id.clone(), name: if n.is_empty() { "Account" } else { n }, color: color_or(x.color, "violet") })
+        }
+    }
+    for f in folders {
+        if f != MAIN && is_id(f) && out.find_index({ y => y.id == f }).is_none() { out.push(Account { id: f.clone(), name: "Account", color: "violet" }) }
+    }
+    out
+}
+
+/// Reads the list again: another window may have changed it.
+pub fn refresh(mut a: glasstide.app.App) needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    for d in std.sys.Fs.list("${a.root}/accounts") ?? [] { folders.push(d.name.clone()) }
+    a.accounts = merge(folders, std.json.decode<Vec<Account>>(std.sys.Fs.read_text("${a.root}/accounts.json") ?? "") ?? [])
+}
+
+priv fn save(a: glasstide.app.App) needs { std.sys.Fs } { glasstide.app.put("${a.root}/accounts.json", std.json.encode(a.accounts)) }
+
+/// This window's own account, for the pages that draw it.
+pub fn mine(a: glasstide.app.App) -> str {
+    for x in a.accounts { if x.id == a.account { return std.json.encode(x) } }
+    "null"
+}
+
+/// The taskbar tells the windows apart once there is more than one account.
+pub fn title(a: glasstide.app.App) needs { glasstide.bridge.Host } {
+    let name = ""
+    if a.accounts.len() > 1 { for x in a.accounts { if x.id == a.account { name = "${x.name} - " } } }
+    glasstide.bridge.send(["win", "title", "${name}Glasstide"])
+}
+
+pub fn tell(a: glasstide.app.App, note: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("accounts")
+    o.text("me", a.account)
+    o.raw("rows", std.json.encode(a.accounts))
+    o.text("note", note)
+    let json = o.end()
+    a.to_all(json)
+    if a.pop == "accounts" { glasstide.app.to_page("pop", json) }
+}
+
+priv fn changed(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    save(a)
+    title(a)
+    a.changed = true
+    tell(a, "")
+}
+
+/// Opens an account's window, or brings it to the front when it is already open.
+pub fn open(mut a: glasstide.app.App, id: str) needs { glasstide.app.Live } {
+    a.close_pop()
+    if is_id(id) && id != a.account { glasstide.bridge.send(["account_open", id.clone()]) }
+}
+
+pub fn add(mut a: glasstide.app.App, name: str, color: str) needs { glasstide.app.Live } {
+    refresh(mut a)
+    let n = clean_name(name)
+    if n.is_empty() { return }
+    if a.accounts.len() >= MOST { tell(a, "That is as many accounts as Glasstide keeps."); return }
+    let dice: Vec<u8> = std.sys.Random.bytes(4) ?? []
+    let id = "a${std.enc.hex_str(dice)}"
+    if !is_id(id) || a.accounts.find_index({ x => x.id == id }).is_some() { return }
+    let made = try std.sys.Fs.make_dir_all("${a.root}/accounts/$id")
+    if made.is_err() { tell(a, "Could not make a folder for the new account."); return }
+    a.accounts.push(Account { id: id.clone(), name: n, color: color_or(color, "violet") })
+    changed(mut a)
+    open(mut a, id)
+}
+
+pub fn edit(mut a: glasstide.app.App, id: str, name: str, color: str) needs { glasstide.app.Live } {
+    refresh(mut a)
+    let .Some(i) = a.accounts.find_index({ x => x.id == id }) else { return }
+    let n = clean_name(name)
+    if !n.is_empty() { a.accounts[i].name = n }
+    let was = a.accounts[i].color.clone()
+    a.accounts[i].color = color_or(color, was)
+    changed(mut a)
+}
+
+/// The host deletes the folder, because only it can tell whether the account is open right now.
+pub fn remove(a: glasstide.app.App, id: str) needs { glasstide.app.Live } {
+    if is_id(id) && id != MAIN && id != a.account { glasstide.bridge.send(["account_remove", id.clone()]) }
+}
+
+pub fn removed(mut a: glasstide.app.App, ok: bool) needs { glasstide.app.Live } {
+    refresh(mut a)
+    if ok { changed(mut a) } else { tell(a, "That account is open. Close its window first, then remove it.") }
+}
+
+test "only real ids name a folder" {
+    assert is_id("main") && is_id("a01c4ff09")
+    assert !is_id("") && !is_id("..") && !is_id("a01c4ff0") && !is_id("a../../..") && !is_id("a01C4FF09") && !is_id("b01c4ff09")
+}
+
+test "folders decide which accounts exist, the list names them" {
+    let x = "a01c4ff09"
+    let listed: Vec<Account> = [Account { id: x.clone(), name: " Work\n", color: "ember" }, Account { id: "a99999999", name: "Gone", color: "ice" }, Account { id: "../up", name: "Bad", color: "ice" }]
+    let got = merge([x.clone(), "a22222222", ".gone-a99999999"], listed)
+    assert got.len() == 3
+    assert got[0].id == "main" && got[0].name == "Personal"
+    assert got[1].name == "Work" && got[1].color == "ember"
+    assert got[2].id == "a22222222" && got[2].name == "Account"
+    assert merge([], []).len() == 1
+}
+
+test "names are short and one line, colors come from the list" {
+    assert clean_name("  a\nb ") == "a b" && clean_name(" \n ") == ""
+    assert clean_name("é".repeat(40)).len() == 40
+    assert color_or("rose", "ice") == "rose" && color_or("red;x", "ice") == "ice" && color_or("", "ice") == "ice" && color_or("ice ember", "gold") == "gold"
+}

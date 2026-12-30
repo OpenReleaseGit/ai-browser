@@ -1,10 +1,10 @@
-; Installs Glasstide for the current person, without administrator rights.
+; Installs Lume for the current person, without administrator rights.
 #define Root ".."
 [Setup]
 AppId={{6B0E5A0C-6E0E-4C55-9C1E-3F4B7C0A9D21}
-AppName=Glasstide
+AppName=Lume
 AppVersion={#Version}
-DefaultDirName={localappdata}\Programs\Glasstide
+DefaultDirName={localappdata}\Programs\Lume
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=lowest
@@ -12,29 +12,33 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir={#Root}\build
-OutputBaseFilename=GlasstideSetup
-SetupIconFile={#Root}\assets\glasstide.ico
-UninstallDisplayIcon={app}\glasstide.ico
+OutputBaseFilename=LumeSetup
+SetupIconFile={#Root}\assets\lume.ico
+UninstallDisplayIcon={app}\lume.ico
 Compression=lzma2/normal
 SolidCompression=yes
+SetupLogging=yes
 WizardStyle=modern
 CloseApplications=yes
 UsePreviousAppDir=no
 UsePreviousGroup=no
 [InstallDelete]
-; The first builds were called Kinglet and lived in their own folder.
+; Earlier builds were called Glasstide, and Kinglet before that, and lived in their own folders.
+Type: files; Name: "{autoprograms}\Glasstide.lnk"
+Type: files; Name: "{autodesktop}\Glasstide.lnk"
 Type: filesandordirs; Name: "{localappdata}\Programs\Kinglet"
 Type: files; Name: "{autoprograms}\Kinglet.lnk"
 Type: files; Name: "{autodesktop}\Kinglet.lnk"
 [Files]
 Source: "{#Root}\build\windows\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 [Icons]
-Name: "{autoprograms}\Glasstide"; Filename: "{app}\glasstide.exe"; IconFilename: "{app}\glasstide.ico"
-Name: "{autodesktop}\Glasstide"; Filename: "{app}\glasstide.exe"; IconFilename: "{app}\glasstide.ico"; Check: not Updating
+Name: "{autoprograms}\Lume"; Filename: "{app}\lume.exe"; IconFilename: "{app}\lume.ico"
+Name: "{autodesktop}\Lume"; Filename: "{app}\lume.exe"; IconFilename: "{app}\lume.ico"; Check: OnDesktop
 [Run]
-Filename: "{app}\glasstide.exe"; Description: "Open Glasstide"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\glasstide.exe"; Flags: nowait; Check: Reopen
+Filename: "{app}\lume.exe"; Description: "Open Lume"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\lume.exe"; Flags: nowait; Check: Reopen
 [Code]
+var HadOldLink: Boolean;
 function Updating: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
@@ -43,15 +47,34 @@ function Reopen: Boolean;
 begin
   Result := ExpandConstant('{param:REOPEN|0}') = '1';
 end;
+{ An update leaves the desktop as it is, but swaps a link with the old name for the new one. }
+function OnDesktop: Boolean;
+begin
+  Result := HadOldLink or not Updating;
+end;
 { The browser starts this on its way out. Give it time to finish closing. }
 function InitializeSetup: Boolean;
 var I: Integer;
 begin
   I := 0;
-  while Updating and CheckForMutexes('GlasstideRunning') and (I < 120) do begin
+  HadOldLink := FileExists(ExpandConstant('{autodesktop}\Glasstide.lnk'));
+  while Updating and CheckForMutexes('LumeRunning,GlasstideRunning') and (I < 120) do begin
     Sleep(250);
     I := I + 1;
   end;
   { Still open after half a minute: leave it alone and try again next time. }
-  Result := not (Updating and CheckForMutexes('GlasstideRunning'));
+  Result := not (Updating and CheckForMutexes('LumeRunning,GlasstideRunning'));
+end;
+{ The old browser's last helper processes can hold its files a moment longer than the browser itself. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var I: Integer; Old: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Old := ExpandConstant('{localappdata}\Programs\Glasstide');
+  I := 0;
+  while DirExists(Old) and (I < 40) do begin
+    if DelTree(Old, True, True, True) then Log('Removed the old program folder');
+    if DirExists(Old) then Sleep(250);
+    I := I + 1;
+  end;
 end;

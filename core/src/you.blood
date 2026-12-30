@@ -517,7 +517,7 @@ priv fn paper_save(mut a: glasstide.app.App, who: str, name: str, data: str) nee
 
 // ---- from our own pages ----
 
-/// Messages named `you_*` and `pdf_*`. Only Glasstide's own pages can send them.
+/// Messages named `you_*` and `pdf_*`. Only our own pages can send them.
 pub fn from_page(mut a: glasstide.app.App, who: str, tab: u64, m: Map<str, str>) needs { glasstide.app.Live } {
     let get = glasstide.json.get(m, "key")
     let value = glasstide.json.get(m, "value").trim()

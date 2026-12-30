@@ -21,7 +21,7 @@ priv fn words(key: str, group: str, label: str, help: str, kind: str, start: str
 
 pub fn all() -> Vec<Def> {
     [
-        choice("look.theme", "Appearance", "Theme", "Settings and other Glasstide pages. The strip is always dark.", "dark", "system=Match the computer|light=Light|dark=Dark"),
+        choice("look.theme", "Appearance", "Theme", "Settings and other Lume pages. The strip is always dark.", "dark", "system=Match the computer|light=Light|dark=Dark"),
         choice("look.accent", "Appearance", "Accent color", "", "ice", "ice=Ice|ember=Ember|green=Green|violet=Violet|white=White"),
         choice("look.art", "Appearance", "Horizon", "The light on the new tab page.", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
         toggle("look.bookmarks", "Appearance", "Show a bookmarks row", "", false),

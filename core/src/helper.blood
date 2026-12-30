@@ -266,7 +266,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             if a.tabs[i].asleep { a.show(tab) }
             a.thaw(tab)
             if a.tabs[i].world.is_empty() || a.tabs[i].loading {
-                if a.tabs[i].url.starts_with("glasstide://") { reply(mut a, "This is one of Glasstide's own pages. Use the other tools for settings, history and downloads."); return }
+                if a.tabs[i].url.starts_with("glasstide://") { reply(mut a, "This is one of Lume's own pages. Use the other tools for settings, history and downloads."); return }
                 if s.tries < 24 { later(mut a, "start", 250); return }
                 if a.tabs[i].world.is_empty() { reply(mut a, "The page did not load."); return }
             }

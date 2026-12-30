@@ -127,7 +127,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     a.layout()
 }
 
-/// Everything a new tab needs before its page starts: Glasstide's own script, in its own world.
+/// Everything a new tab needs before its page starts: Lume's own script, in its own world.
 priv fn prepare(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
     let _ = a.cdp(id, "Page.enable", "{}")
     // Without this the engine forgets the binding whenever a tab moves to another process.
@@ -215,7 +215,7 @@ priv fn thumb(a: glasstide.app.App, i: u64) -> str {
     o.end()
 }
 
-/// Something Glasstide's script saw in a page.
+/// Something Lume's script saw in a page.
 priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide.app.Live } {
     let p = glasstide.json.flat(params)
     let m = glasstide.json.flat(glasstide.json.get(p, "payload"))
@@ -355,7 +355,7 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
 /// The command bar: one box in the middle of the window for addresses, searches, tabs and actions.
 /// The address a tab is about. Our error and warning pages stand in for the one that did not open.
 priv fn real(u: str) -> str {
-    if u.starts_with("glasstide://error/") || u.starts_with("glasstide://blocked/") { glasstide.signin.param(u, "url") } else { u.clone() }
+    if u.starts_with("glasstide://error/") || u.starts_with("glasstide://blocked/") { glasstide.signin.param(u, "url") } else { u.replace("glasstide://", "lume://") }
 }
 
 priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { glasstide.app.Live } {

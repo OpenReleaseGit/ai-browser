@@ -1,4 +1,4 @@
-# Builds Glasstide for Windows into build\windows. Needs cl, lld-link, cmake and ninja in a Visual Studio
+# Builds Lume for Windows into build\windows. Needs cl, lld-link, cmake and ninja in a Visual Studio
 # x64 developer prompt, and Blood on PATH. -Cef is an unpacked CEF binary distribution.
 param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows", [string]$Version = "")
 $ErrorActionPreference = "Stop"
@@ -17,7 +17,7 @@ cl @flags /c host\vault_win.cc /Fobuild\obj\vault.obj
 # Any 64-bit processor, not only those with AVX2.
 $env:BLOOD_CPU = "x86-64"
 Push-Location core
-blood build glasstide --emit cdylib -o "$Out\glasstide_core.dll"
+blood build glasstide --emit cdylib -o "$Out\lume_core.dll"
 Pop-Location
 
 if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
@@ -25,16 +25,20 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
-lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\glasstide.pdb "/out:$Out\glasstide.dll" build\obj\host.obj build\obj\platform.obj build\obj\vault.obj `
+lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj build\obj\vault.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
   /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
 
+# The vault guards people's details, so it proves itself on every build.
+cl @flags host\vault_test.cc build\obj\vault.obj /Fobuild\obj\vault_test.obj /Febuild\obj\vault_test.exe /link user32.lib ole32.lib crypt32.lib advapi32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+& build\obj\vault_test.exe build\obj\test.lume
+
 Copy-Item "$Cef\Release\*" $Out -Recurse -Force -Exclude *.lib, bootstrapc.exe, bootstrap.exe
-Copy-Item "$Cef\Release\bootstrap.exe" "$Out\glasstide.exe" -Force
+Copy-Item "$Cef\Release\bootstrap.exe" "$Out\lume.exe" -Force
 Copy-Item "$Cef\Resources\*" $Out -Recurse -Force
 Copy-Item ui $Out -Recurse -Force
 if ($Version) { Set-Content "$Out\ui\version.txt" $Version -NoNewline }
-Copy-Item assets\glasstide.ico $Out -Force
+Copy-Item assets\lume.ico $Out -Force
 Copy-Item "$Cef\LICENSE.txt" "$Out\LICENSE.chromium-embedded.txt" -Force
 if (Test-Path "$Cef\CREDITS.html") { Copy-Item "$Cef\CREDITS.html" $Out -Force }
 Get-ChildItem $Out | Format-Table Name, Length

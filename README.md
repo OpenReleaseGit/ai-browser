@@ -1,6 +1,6 @@
-# Glasstide
+# Lume
 
-**The web in clear water.**
+**The web, lighter.**
 
 A light desktop browser with one slim strip, a ChatGPT assistant and a threat monitor that speaks up. Pages are drawn by Chromium. Everything the browser decides is written in [Blood](https://github.com/anomalyco/blood).
 
@@ -16,6 +16,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. It can read tabs, downloads, history and settings, and click and type in pages. It asks before risky steps
+- Remembers what you type into forms and fills in the next one, on websites and in PDFs. It works with any question a form asks, not only name and address. See [Your details](#your-details)
 - About 45 settings, and a page that says what each installed extension is able to do
 
 The threat monitor is on by default, and so is its voice:
@@ -26,6 +27,20 @@ The threat monitor is on by default, and so is its voice:
 - Checks what a download really is and holds back disguised programs
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI
+
+## Your details
+
+Press Ctrl+Shift+F, or take the offer when a form comes up. PDFs with real fields, and flat ones with only lines and labels, open in a page where you can type, have it filled in, and save a copy.
+
+- The details are one file, encrypted with AES-256-GCM. A new random key is made for every save, and a file changed by anything else is refused
+- The key to that file is locked behind Windows Hello (face, finger or PIN), then the PC's security chip, then your Windows account. A PC without Hello or a chip skips that layer, and the page says so
+- A recovery code, shown once, opens it after a PIN reset or on a new PC
+- It locks itself after five minutes, or the time you pick. While locked it can still learn, but nothing can be read out
+- Nothing is filled in until you say so. Boxes a page hides are skipped, and look-alike sites get nothing
+- Passwords, card security codes and one-time codes are never kept. Card numbers, tax numbers and other private answers are kept and filled in only when you say yes to them
+- The assistant never sees the details or the pages that show them. Sealed tabs teach it nothing
+
+It cannot protect you from a program that already controls your PC while the details are unlocked. On Linux, which is only for development, the file is not encrypted.
 
 ## Layout
 
@@ -42,13 +57,17 @@ See [docs/building.md](docs/building.md) to build it.
 
 - Signing in to Gmail, Docs, Meet and other Google sites, and working in them
 - Continue with ChatGPT with a real account, and the assistant against the real OpenAI service. Both have only talked to a stand-in. Using a plan in other apps is an OpenAI preview, so it may change
+- Unlocking your details with a real face, finger or PIN, and with a real security chip. The build machine has neither, so only the encryption, the recovery code and the Windows account layer are checked there
+- Filling in forms inside a frame from another site, such as most card payment boxes. These are left alone
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
 - Long sessions, many tabs, several screens
 
 The SHA-256 is published next to the installer, so it catches a damaged or swapped download but not someone who takes over this GitHub account. That needs a code-signing certificate, which the files do not have yet.
 
-Gmail, Google Drive and the other product icons are trademarks of Google LLC and are used only as links to those products. Glasstide is not made or endorsed by Google or OpenAI.
+Gmail, Google Drive and the other product icons are trademarks of Google LLC and are used only as links to those products. Lume is not made or endorsed by Google or OpenAI.
 
 The typeface is Instrument Sans, under the [SIL Open Font License](ui/font/OFL.txt).
+
+PDFs are drawn with [PDF.js](https://mozilla.github.io/pdf.js/), under the [Apache License 2.0](ui/pdf/LICENSE).
 
 Made by [OpenRelease](https://github.com/OpenReleaseGit).

@@ -1,5 +1,7 @@
 html, body { background: transparent; } body { overflow: hidden auto; user-select: none; } ::-webkit-scrollbar { width: 0; }
 #in { margin: 6px 12px 18px; padding: 8px; border-radius: 22px; } #cmd { margin: 6px 12px 18px; border-radius: 26px; }
+/* In the strip the box lies exactly over the open tab, so it reads as that tab opening up. */
+.slim #cmd { border-radius: 22px; margin-top: 6px; } .slim .box { height: 44px; padding: 0 15px; gap: 10px; } .slim .box > svg.i { width: 16px; height: 16px; } .slim .box input { font-size: 14px; letter-spacing: 0; } .slim .o { height: 38px; font-size: 13.500px; }
 /* Hidden, not removed: the box keeps the keyboard, so keys pressed while this opens are kept. */
 body:not(.command) #cmd { position: fixed; left: -3000px; top: 0; width: 600px; } body:not(.menu) #in, body:not(.grid) #all { display: none; }
 #in.find { display: flex; align-items: center; gap: 2px; border-radius: 24px; padding: 6px 8px 6px 18px; } .find input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: 14px; } #hits { color: var(--soft); font-size: 12px; margin: 0 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }

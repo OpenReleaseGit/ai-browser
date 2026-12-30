@@ -30,28 +30,46 @@ function omni(input, list, { done = () => {}, resized = () => {}, idle = () => [
     resized();
   };
   const mark = () => [...list.children].forEach((e, i) => e.classList.toggle('at', i === at));
+  // Moving through the list puts each row in the box, ready to edit. The first row is what was typed.
+  const step = (by) => {
+    if (!rows.length) return;
+    at = (at + by + rows.length) % rows.length; mark();
+    const r = rows[at];
+    input.value = at === 0 ? asked || r.url : r.kind === 'search' || r.kind === 'ask' ? r.title : r.kind === 'do' ? asked : short(r.url);
+    input.setSelectionRange(9999, 9999);
+  };
   const build = (m) => {
-    const w = input.value.trim(), low = w.toLowerCase();
+    const w = (asked || input.value).trim(), low = w.toLowerCase();
     const as = held();
     if (!w || as) { rows = [...(as || []), ...idle()]; draw(); return; }
     const acts = DO.filter(([n]) => low.length > 1 && n.toLowerCase().split(' ').some((p) => p.startsWith(low)) || (low.length > 2 && n.toLowerCase().startsWith(low))).slice(0, 2).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }));
     const [first, ...rest] = m || [{ kind: 'search', title: w, url: w }];
     const ask = aiOn && w.length > 3 && !/^\S+\.\S+$/.test(w) ? [{ kind: 'ask', title: w, text: w }] : [];
-    rows = [first, ...acts, ...ask, ...rest].slice(0, 9);
+    // A question is for the assistant first; anything else can still be asked from the end of the list.
+    const wonder = /\?$|^(how|what|why|when|who|where|which|can|should|is|are|does|do|explain|summari[sz]e|compare)\s.+\s/i.test(w);
+    rows = wonder ? [first, ...ask, ...acts, ...rest].slice(0, 9) : [first, ...acts, ...rest.slice(0, 8 - acts.length - ask.length), ...ask];
     draw();
   };
-  input.addEventListener('input', () => { at = 0; asked = input.value; if (asked.trim()) send('suggest', { text: asked }); build(); });
+  input.addEventListener('input', (e) => { const back = /^delete/.test(e.inputType || '') || input.selectionEnd < input.value.length; at = 0; asked = input.value; if (asked.trim()) send('suggest', { text: asked, back }); build(); });
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey && rows.length)) { e.preventDefault(); at = (at + 1) % Math.max(rows.length, 1); mark(); }
-    else if (e.key === 'ArrowUp' || e.key === 'Tab') { e.preventDefault(); at = (at - 1 + rows.length) % Math.max(rows.length, 1); mark(); }
+    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey && rows.length)) { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowUp' || e.key === 'Tab') { e.preventDefault(); step(-1); }
     else if (e.key === 'Enter') {
       e.preventDefault();
       const w = input.value.trim();
-      if (e.ctrlKey && /^[\w-]+$/.test(w)) { done(); send('go', { text: `www.${w}.com` }); } else if (rows.length) pick(rows[at], e); else if (w) { done(); send('go', { text: w }); }
+      if (e.ctrlKey && /^[\w-]+$/.test(asked.trim())) { done(); send('go', { text: `www.${asked.trim()}.com` }); } else if (rows.length) pick(rows[at], e); else if (w) { done(); send('go', { text: w }); }
     }
   });
-  on('rows', (m) => { if (m.text === asked && input.value === asked && asked.trim()) build(m.rows); });
+  on('rows', (m) => {
+    if (m.text !== asked || at || !asked.trim()) return;
+    const plain = input.value === asked, end = input.selectionEnd === input.value.length;
+    if (!plain && !(m.fill && input.selectionStart === asked.length)) return;
+    build(m.rows);
+    // Finishes the address and selects what it added, so the next letter simply replaces it.
+    const from = asked.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+    if (plain && end && m.fill && m.fill.length > from.length && m.fill.toLowerCase().startsWith(from.toLowerCase())) { input.value = asked + m.fill.slice(from.length); input.setSelectionRange(asked.length, input.value.length); }
+  });
   on('state', (m) => { aiOn = m.look['ai.on'] === 'true'; });
   return { draw: () => build(), reset: () => { at = 0; spot = ''; asked = ''; build(); } };
 }

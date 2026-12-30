@@ -57,6 +57,7 @@ foreach ($u in "example.org", "www.google.com", "example.net", "policies.google.
 for ($i = 0; $i -lt 14; $i++) { Keys "^{TAB}" 90 }
 Keys "^2" 900; Keys "^3" 1200; Snap "tabs"
 Keys "^l" 900; Snap "command"; Keys "{ESC}"
+Keys "^l" 500; Keys "yout" 900; Snap "finish"; Keys "{ESC}"
 Keys "^+a" 1200; Snap "all-tabs"; Keys "{ESC}"
 Keys "^e" 1800; Snap "assistant"; Keys "^e"
 Keys "^w" 200; Keys "^w" 200; Keys "^w" 200

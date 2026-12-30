@@ -66,8 +66,51 @@ priv fn row(kind: str, title: str, url: str, icon: str) -> str {
     o.end()
 }
 
+/// Sites worth finishing before there is any history.
+const FAMOUS: str = "youtube.com gmail.com google.com drive.google.com docs.google.com calendar.google.com meet.google.com photos.google.com maps.google.com keep.google.com translate.google.com github.com reddit.com wikipedia.org amazon.com netflix.com twitch.tv chatgpt.com instagram.com facebook.com whatsapp.com linkedin.com spotify.com ebay.com"
+
+pub struct Ending { pub text: str = "", pub url: str = "" }
+
+/// The address `text` is the start of, if this person goes there: "you" becomes youtube.com. Until
+/// the first slash it finishes the site, after that the page.
+pub fn finish(a: glasstide.app.App, text: str) -> Ending {
+    let t = glasstide.addr.bare(std.text.ascii_lower_str(text))
+    if t.is_empty() || text.contains(" ") || text.starts_with("?") || (text.contains("://") && t.len() < 2) { return Ending {} }
+    let deep = t.contains("/")
+    let best = Ending {}
+    let most: u64 = 0
+    let sites: Map<str, u64> = Map.new()
+    for v in a.visits {
+        let b = glasstide.addr.bare(v.url)
+        if !std.text.ascii_lower_str(b).starts_with(t) { continue }
+        if deep {
+            if v.times > most && b.len() < 200 { most = v.times; best = Ending { text: b, url: v.url.clone() } }
+            continue
+        }
+        let end = b.find("/") ?? b.len()
+        let host = b[0..end].clone()
+        // One look at a site is not a habit.
+        let n = (sites.get_cloned(host) ?? 0) + v.times
+        sites.insert(host.clone(), n)
+        if n >= 2 && n > most { most = n; best = Ending { text: host, url: root(v.url) } }
+    }
+    if most > 0 || deep { return best }
+    for m in a.marks {
+        let b = glasstide.addr.bare(m.url)
+        if b.starts_with(t) { return Ending { text: b[0..b.find("/") ?? b.len()].clone(), url: root(m.url) } }
+    }
+    if t.len() > 1 { for f in FAMOUS.split(" ") { if f.starts_with(t) { return Ending { text: f.clone(), url: "https://$f/" } } } }
+    Ending {}
+}
+
+priv fn root(url: str) -> str {
+    let at = (url.find("://") ?? 0) + 3
+    let rest = url[at..url.len()].clone()
+    "${url[0..at]}${rest[0..rest.find("/") ?? rest.len()]}/"
+}
+
 /// What the address bar offers for `text`: open tabs, bookmarks and history, from this computer.
-pub fn suggest(a: glasstide.app.App, text: str) -> Vec<str> {
+pub fn suggest(a: glasstide.app.App, text: str, ending: Ending) -> Vec<str> {
     let out: Vec<str> = []
     let t = std.text.ascii_lower_str(text.trim())
     if t.is_empty() { return out }
@@ -75,8 +118,14 @@ pub fn suggest(a: glasstide.app.App, text: str) -> Vec<str> {
     let is_search = url.starts_with(engine(a).split("%s")[0])
     out.push(row(if is_search { "search" } else { "go" }, text.trim(), url, ""))
     let seen: Set<str> = Set.new()
+    if !ending.text.is_empty() {
+        let same = !is_search && glasstide.addr.bare(url) == ending.text
+        let first = row("go", ending.text, ending.url, "")
+        if same { out = [first] } else { out = [first, out[0].clone()] }
+        let _ = seen.insert(ending.url.clone())
+    }
     for tab in a.tabs {
-        if tab.id != a.active && !tab.sealed && out.len() < 3 && (std.text.ascii_lower_str(tab.title).contains(t) || tab.url.contains(t)) {
+        if tab.id != a.active && !tab.sealed && out.len() < 4 && (std.text.ascii_lower_str(tab.title).contains(t) || tab.url.contains(t)) {
             let o = glasstide.json.Obj.new()
             o.text("kind", "tab")
             o.num("id", tab.id.to_i64())
@@ -88,9 +137,9 @@ pub fn suggest(a: glasstide.app.App, text: str) -> Vec<str> {
         }
     }
     for m in a.marks {
-        if out.len() < 5 && (std.text.ascii_lower_str(m.title).contains(t) || m.url.contains(t)) && seen.insert(m.url.clone()) { out.push(row("mark", m.title, m.url, m.icon)) }
+        if out.len() < 6 && (std.text.ascii_lower_str(m.title).contains(t) || m.url.contains(t)) && seen.insert(m.url.clone()) { out.push(row("mark", m.title, m.url, m.icon)) }
     }
-    for v in search(a, text, 6) { if out.len() < 7 && seen.insert(v.url.clone()) { out.push(row("history", v.title, v.url, "")) } }
+    for v in search(a, text, 6) { if out.len() < 8 && seen.insert(v.url.clone()) { out.push(row("history", v.title, v.url, "")) } }
     out
 }
 

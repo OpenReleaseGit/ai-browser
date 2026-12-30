@@ -80,17 +80,51 @@ pub fn from_input(text: str, engine: str) -> str {
     for s in ["http://", "https://", "glasstide://", "file://", "about:blank", "chrome://", "view-source:", "chrome-extension://"] {
         if std.text.ascii_lower_str(t).starts_with(s) { return t }
     }
+    // A question mark in front means "search for this", even when it looks like an address.
+    if t.starts_with("?") { return search_url(t[1..t.len()].trim(), engine) }
     let end = t.find("/") ?? t.len()
+    end = std.num.min(end, std.num.min(t.find("?") ?? t.len(), t.find("#") ?? t.len()))
     let name = t[0..end].clone()
     let host = name[0..name.find(":") ?? name.len()].clone()
     let spaced = t.contains(" ")
     if !spaced && (host == "localhost" || (is_ip(host) && host.split(".").len() == 4)) { return "http://$t" }
     let p = host.split(".")
     let tail = p[p.len() - 1].clone()
-    if !spaced && p.len() > 1 && !p.contains("") && !host.contains("@") && tail.len() >= 2 && letters(tail) { return "https://$t" }
+    let port = name.len() > host.len() + 1 && (std.num.parse_u64(name[host.len() + 1..name.len()]) ?? 0) > 0
+    if !spaced && p.len() > 1 && !p.contains("") && !host.contains("@") && tail.len() >= 2 && letters(tail) && (known(tail) || port || p[0] == "www") {
+        // Names that only exist on the local network rarely have a certificate.
+        return if glasstide.addr.is_local(host) || " local internal lan home test localhost ".contains(" ${std.text.ascii_lower_str(tail)} ") { "http://$t" } else { "https://$t" }
+    }
+    // One word with a port or a closing slash is a machine on this network: `nas:5000`, `router/`.
+    if !spaced && p.len() == 1 && plain(host) && (port || (end < t.len() && t.byte(end) == '/' && end + 1 == t.len())) { return "http://$t" }
+    search_url(t, engine)
+}
+
+priv fn search_url(words: str, engine: str) -> str {
     let q = ""
-    std.url.encode_component(mut q, t)
+    std.url.encode_component(mut q, words)
     engine.replace("%s", q)
+}
+
+priv fn known(tail: str) -> bool {
+    let b: [u8] = tail
+    for c in b { if c >= 128 { return true } }
+    glasstide.tlds.ALL.contains(" ${std.text.ascii_lower_str(tail)} ")
+}
+
+priv fn plain(s: str) -> bool {
+    if s.is_empty() { return false }
+    let b: [u8] = s
+    for c in b { if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-') { return false } }
+    true
+}
+
+/// How an address reads to a person: no scheme, no `www.`, no lone slash at the end.
+pub fn bare(url: str) -> str {
+    let s = url.clone()
+    for x in ["https://", "http://", "www."] { if s.starts_with(x) { s = s[x.len()..s.len()].clone() } }
+    if s.ends_with("/") && (s.find("/") ?? 0) + 1 == s.len() { s = s[0..s.len() - 1].clone() }
+    s
 }
 
 priv fn letters(s: str) -> bool {
@@ -126,4 +160,12 @@ test "typed text becomes an address or a search" {
     assert from_input("3.14", g) == "https://www.google.com/search?q=3.14"
     assert from_input("glasstide", g) == "https://www.google.com/search?q=glasstide"
     assert from_input("  ", g) == ""
+    let find = "https://www.google.com/search?q="
+    assert from_input("node.js", g) == "${find}node.js" && from_input("index.html", g) == "${find}index.html"
+    assert from_input("node.js:3000", g) == "https://node.js:3000" && from_input("www.anything.zzz", g) == "https://www.anything.zzz"
+    assert from_input("example.com?a=1/2", g) == "https://example.com?a=1/2" && from_input("Example.COM#top", g) == "https://Example.COM#top"
+    assert from_input("nas:5000", g) == "http://nas:5000" && from_input("router/", g) == "http://router/" && from_input("printer.local", g) == "http://printer.local"
+    assert from_input("and/or", g) == "${find}and%2For" && from_input("a:b", g) == "${find}a%3Ab" && from_input("me@mail.com", g) == "${find}me%40mail.com"
+    assert from_input("?example.com", g) == "${find}example.com" && from_input("? cats", g) == "${find}cats"
+    assert bare("https://www.youtube.com/") == "youtube.com" && bare("http://a.b/c/") == "a.b/c/"
 }

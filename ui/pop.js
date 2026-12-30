@@ -19,6 +19,7 @@ const DRAW = {
     first = m.url && !url.value && !typing ? m.address : '';
     if (first) { url.value = first; url.select(); }
     unhold(); url.focus();
+    document.body.classList.toggle('slim', !!m.slim);
     if (url.value && !first) url.dispatchEvent(new Event('input')); else bar.draw();
   },
   find() {
@@ -46,7 +47,7 @@ const DRAW = {
   tab(m) {
     const t = s.tabs.find((x) => x.id === m.id);
     if (!t) return close();
-    show('', row('reload', 'Reload', act('reload', { id: t.id })), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
+    show('', row('reload', 'Reload', act('reload', { id: t.id })), ...(/^https?:/.test(t.url) ? [row('doc', 'Copy address', () => { const c = h('input', { value: t.url }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); close(); })] : []), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
       row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
   },
   site(m) {
@@ -97,7 +98,7 @@ $('#box').prepend(icon('find'));
 const bar = omni(url, $('#list'), {
   done: () => close(),
   resized: () => { if (kind === 'command') requestAnimationFrame(() => send('pop_size', { h: String(Math.ceil($('#cmd').getBoundingClientRect().height) + 24) })); },
-  held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, ''), url: first }] : null),
+  held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), url: first }] : null),
   idle: () => {
     const open = s.tabs.filter((t) => t.id !== s.active).slice(-5).reverse().map((t) => ({ kind: 'tab', id: t.id, title: t.title, url: t.url, icon: t.icon }));
     return [...open, ...DO.slice(0, open.length > 3 ? 2 : 4).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];

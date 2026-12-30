@@ -52,7 +52,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
             a.tabs[i].loading = at(m, 2) == "1"
             a.tabs[i].back = at(m, 3) == "1"
             a.tabs[i].forward = at(m, 4) == "1"
-            if !a.tabs[i].loading { a.tabs[i].seen = glasstide.app.now_ms(); a.shot_due = glasstide.app.now_ms() + 700 }
+            if !a.tabs[i].loading { a.tabs[i].going = ""; a.tabs[i].seen = glasstide.app.now_ms(); a.shot_due = glasstide.app.now_ms() + 700 }
             a.changed = true
         }
         "load_error" => failed(mut a, id, at(m, 2), at(m, 4))
@@ -147,6 +147,7 @@ priv fn arrived(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.ap
     let id = a.tabs[i].id
     let same = a.tabs[i].went == url
     a.tabs[i].went = url.clone()
+    a.tabs[i].going = ""
     let was = glasstide.addr.host_of(a.tabs[i].url)
     let host = glasstide.addr.host_of(url)
     a.tabs[i].url = url.clone()
@@ -344,10 +345,22 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
 }
 
 /// The command bar: one box in the middle of the window for addresses, searches, tabs and actions.
+/// The address a tab is about. Our error and warning pages stand in for the one that did not open.
+priv fn real(u: str) -> str {
+    if u.starts_with("glasstide://error/") || u.starts_with("glasstide://blocked/") { glasstide.signin.param(u, "url") } else { u.clone() }
+}
+
 priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { glasstide.app.Live } {
     if a.pop == "command" { a.close_pop(); return }
-    let w = std.num.min(724, a.window_w - 24)
-    open_pop(mut a, "command", (a.window_w - w) / 2, std.num.clamp(a.window_h / 9, 8, 120), w, focus)
+    // Editing happens in place: over the open tab in the strip, or over the box of a new tab page.
+    let fresh = a.current().starts_with("glasstide://newtab")
+    if fresh {
+        let w = std.num.min(684, a.window_w - 24)
+        open_pop(mut a, "command", (a.window_w - w) / 2, std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h), w, focus)
+    } else {
+        let w = std.num.min(std.num.max(a.cap_w, 620) + 24, a.window_w - 16)
+        open_pop(mut a, "command", a.cap_x - 12, 0, w, focus)
+    }
     a.pop_h = 90
     place_pop(a, false)
     glasstide.app.to_page("pop", state(a))
@@ -355,7 +368,8 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
     o.text("kind", "command")
     o.flag("url", address)
     let u = a.current()
-    o.text("address", if u.starts_with("glasstide://newtab") { "" } else { u })
+    o.flag("slim", !fresh)
+    o.text("address", if fresh { "" } else { real(u) })
     glasstide.app.to_page("pop", o.end())
 }
 
@@ -463,15 +477,9 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "go" => { a.close_pop(); let u = glasstide.addr.from_input(glasstide.json.get(m, "text"), glasstide.memory.engine(a)); a.go(tab, u); glasstide.bridge.send(["focus", glasstide.app.n(tab)]) }
         "focus_page" => glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
         "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
+        "capsule" => { a.cap_x = glasstide.json.int(m, "x"); a.cap_w = glasstide.json.int(m, "w") }
         "command" => {
             command(mut a, glasstide.json.yes(m, "url"), !glasstide.json.yes(m, "keep"))
-            if glasstide.json.yes(m, "keep") && a.pop == "command" {
-                // Exactly over the new tab page's own box.
-                a.pop_w = std.num.min(684, a.window_w - 24)
-                a.pop_x = (a.window_w - a.pop_w) / 2
-                a.pop_y = std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h)
-                place_pop(a, false)
-            }
         }
         "grid" => all_tabs(mut a)
         "peek" => if (a.pop.is_empty() || a.pop == "peek") && a.at(id) is .Some(i) {
@@ -511,6 +519,7 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "suggest" => {
             a.typed = glasstide.json.get(m, "text")
             a.typed_in = who.clone()
+            a.typed_back = glasstide.json.yes(m, "back")
             if a.typed.trim().is_empty() { return }
             send_suggestions(a, [])
             let sealed = if a.at(a.active) is .Some(i) { a.tabs[i].sealed } else { false }
@@ -631,7 +640,8 @@ priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
 }
 
 priv fn send_suggestions(a: glasstide.app.App, web: Vec<str>) needs { glasstide.app.Live } {
-    let rows = glasstide.memory.suggest(a, a.typed)
+    let ending = if a.typed_back { glasstide.memory.Ending {} } else { glasstide.memory.finish(a, a.typed) }
+    let rows = glasstide.memory.suggest(a, a.typed, ending)
     for w in web {
         if rows.len() < 9 && w != a.typed.trim() {
             let o = glasstide.json.Obj.new()
@@ -642,6 +652,7 @@ priv fn send_suggestions(a: glasstide.app.App, web: Vec<str>) needs { glasstide.
         }
     }
     let o = glasstide.json.Obj.of("rows")
+    o.text("fill", ending.text)
     o.text("text", a.typed)
     o.raw("rows", glasstide.json.list(rows))
     glasstide.app.to_page(a.typed_in, o.end())
@@ -690,6 +701,7 @@ pub fn state(a: glasstide.app.App) -> str {
         o.num("id", t.id.to_i64())
         o.text("title", t.title)
         o.text("url", t.url)
+        if !t.going.is_empty() { o.text("going", t.going) }
         o.text("icon", t.icon)
         for (k, v) in [("loading", t.loading), ("sealed", t.sealed), ("pinned", t.pinned), ("muted", t.muted), ("playing", t.playing), ("live", t.live), ("asleep", t.asleep)] { if v { o.flag(k, true) } }
         tabs.push(o.end())

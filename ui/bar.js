@@ -59,6 +59,7 @@ function hold() {
 }
 list.addEventListener('pointerleave', () => { if (!held) return; held = 0; for (const e of els.values()) e.style.flex = ''; fitted(); });
 list.addEventListener('wheel', (v) => { list.scrollLeft += v.deltaY || v.deltaX; }, { passive: true });
+list.addEventListener('scroll', () => shine(false));
 
 function grab(e, id, start) {
   let moved = false, to = -1;
@@ -94,8 +95,10 @@ function grab(e, id, start) {
 }
 const order = () => s.tabs.forEach((t, i) => { const e = els.get(t.id); if (list.children[i + 1] !== e) list.insertBefore(e, list.children[i + 1] || null); });
 
+// Our error and warning pages stand in for the address that did not open.
+const place = (t) => { if (t.going) return t.going; const m = /^glasstide:\/\/(error|blocked)\//.test(t.url) && new URLSearchParams(t.url.split('?')[1]).get('url'); return m || t.url; };
 const nice = (t) => {
-  const m = /^(https?):\/\/(www\.)?([^/?#]*)(.*)$/.exec(t.url);
+  const m = /^(https?):\/\/(www\.)?([^/?#]*)(.*)$/.exec(place(t));
   if (!m) return [h('b', null, titled(t))];
   let rest = m[4] === '/' ? '' : m[4];
   try { rest = decodeURI(rest); } catch {}
@@ -104,7 +107,7 @@ const nice = (t) => {
 function drawTab(t) {
   let e = els.get(t.id);
   if (!e) els.set(t.id, (e = make(t.id)));
-  const on = t.id === s.active, own = t.url.startsWith('glasstide:');
+  const on = t.id === s.active, at = place(t), own = at.startsWith('glasstide:');
   for (const k of ['pinned', 'asleep', 'sealed']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
   e.classList.toggle('on', on); e.classList.toggle('own', own); e.setAttribute('aria-selected', on);
   if (on) e.style.flex = held > 1 ? `0 0 ${held}px` : '';
@@ -113,11 +116,11 @@ function drawTab(t) {
   const pic = t.loading ? 'spin' : t.live ? 'cam' : t.muted ? 'mute' : t.playing ? 'sound' : t.sealed ? 'mask' : own ? 'own' : 'f' + t.icon + hostOf(t.url);
   if (e._pic !== pic) { e._pic = pic; $('.pic', e).replaceChildren(pic === 'spin' ? h('div.spin') : ['cam', 'mute', 'sound', 'mask'].includes(pic) ? icon(pic) : own ? orb(16, true) : favicon(t.icon, hostOf(t.url))); }
   if (!on) return;
-  const http = /^http:\/\/(?!localhost|127\.)/.test(t.url), risk = s.risk >= 40;
-  const lock = t.sealed && (own || !(risk || http)) ? 'mask' : own ? 'find' : risk ? 'alert' : http ? 'open' : 'lock', key = [t.url, name, lock, s.risk].join('|');
+  const http = /^http:\/\/(?!localhost|127\.)/.test(at), risk = s.risk >= 40 && !t.going;
+  const lock = t.sealed && (own || !(risk || http)) ? 'mask' : own ? 'find' : risk ? 'alert' : http ? 'open' : 'lock', key = [at, name, lock, s.risk].join('|');
   if (e._addr !== key) {
     e._addr = key;
-    e.addr.replaceChildren(...nice(t)); e.addr.title = own ? '' : t.url;
+    e.addr.replaceChildren(...nice(t)); e.addr.title = own ? '' : at;
     e.site.className = 'site' + (s.risk >= 70 ? ' bad' : risk || http ? ' warn' : '');
     e.site.replaceChildren(icon(lock), ...(risk ? ['Be careful'] : http ? ['Not secure'] : []));
   }
@@ -129,6 +132,8 @@ function shine(slide) {
   const e = els.get(s.active);
   beam.classList.toggle('go', slide);
   if (!e) { beam.style.opacity = 0; return; }
+  const x = Math.round(e.getBoundingClientRect().left), w = e.offsetWidth;
+  if (x !== shine.x || w !== shine.w) { shine.x = x; shine.w = w; send('capsule', { x: String(x), w: String(w) }); }
   const c = tints.get(s.active) || '#8fdcff';
   list.style.setProperty('--tint', c);
   beam.style.opacity = '';

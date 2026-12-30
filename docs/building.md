@@ -23,7 +23,7 @@ Speech uses `espeak-ng`. To test the core alone, run `blood test` in `core/`.
 
 GitHub builds it on every push: see `.github/workflows/windows.yml`. The result appears under Releases.
 
-To build it yourself, open a Visual Studio 2022 x64 developer prompt with clang-cl, cmake, ninja and Blood on `PATH`, unpack the 64-bit Windows CEF distribution, and run:
+To build it yourself, open a Visual Studio 2022 x64 developer prompt with lld-link, cmake, ninja and Blood on `PATH`, unpack the 64-bit Windows CEF distribution, and run:
 
     pwsh tools/build-windows.ps1 -Cef path\to\cef
 

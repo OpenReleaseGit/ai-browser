@@ -322,7 +322,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     if (--g.live <= 0) CefQuitMessageLoop();
   }
   bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url,
-                     const CefString&, WindowOpenDisposition d, bool gesture, const CefPopupFeatures&,
+                     const CefString&, cef_window_open_disposition_t d, bool gesture, const CefPopupFeatures&,
                      CefWindowInfo&, CefRefPtr<CefClient>& client, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
     if (!tab()) { Emit({"open", "0", url.ToString(), "0"}); return true; }

@@ -102,6 +102,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     a.terms_never = std.json.decode<Vec<str>>(a.read("terms.json")) ?? []
     a.ai.key = std.text.from_utf8_lossy(a.unseal("openai.key"))
     glasstide.signin.load(mut a)
+    glasstide.activity.load(mut a)
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
     glasstide.update.start(mut a, at(m, 6))
@@ -452,13 +453,13 @@ pub fn settings_changed(mut a: glasstide.app.App, key: str) needs { glasstide.ap
 
 // ---- from our own pages ----
 
-priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstide.app.Live } {
+pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstide.app.Live } {
     let m = glasstide.json.flat(body)
     let g = glasstide.json.get(m, "url")
     let id = if m.contains("id") { glasstide.json.int(m, "id").to_u64() } else { a.active }
     let tab = if who.starts_with("tab:") { glasstide.app.id_of(who[4..who.len()]) } else { a.active }
     match glasstide.json.get(m, "t") {
-        "ready" => { greet(mut a, who); if a.catching && who.starts_with("tab:") && tab == a.active { a.catching = false; glasstide.app.to_page("pop", "{\"t\":\"let_go\"}"); glasstide.app.to_page(who, "{\"t\":\"lent\"}") }; if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
+        "ready" => { greet(mut a, who); if a.catching && who.starts_with("tab:") && tab == a.active { a.catching = false; glasstide.app.to_page("pop", "{\"t\":\"let_go\"}"); glasstide.app.to_page(who, "{\"t\":\"lent\"}") }; if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.plan.is_empty() { glasstide.app.to_page("panel", a.ai.plan) }; if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
         "open" => { let u = glasstide.addr.from_input(g, glasstide.memory.engine(a)); let _ = a.open(u, !glasstide.json.yes(m, "background"), glasstide.json.yes(m, "sealed"), 0) }
         "go" => { a.close_pop(); let u = glasstide.addr.from_input(glasstide.json.get(m, "text"), glasstide.memory.engine(a)); a.go(tab, u); glasstide.bridge.send(["focus", glasstide.app.n(tab)]) }
         "focus_page" => glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
@@ -597,6 +598,9 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "alerts_clear" => { a.alerts = []; a.save_guard(); shield(a, who) }
         "say_test" => glasstide.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
         "hush" => glasstide.bridge.send(["hush"])
+
+        "activity" => glasstide.activity.tell(a, who)
+        "activity_clear" => { glasstide.activity.clear(mut a); glasstide.activity.tell(a, who) }
 
         "extensions" => glasstide.plugins.tell(a, who)
         "chrome_page" => { let p = glasstide.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { glasstide.bridge.send(["chrome_page", "chrome://$p/"]) } }
@@ -811,6 +815,7 @@ pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if now - std.num.min(now, a.saved_at) > 4000 {
         a.saved_at = now
         if a.save_session { a.save_session = false; a.save_tabs() }
+        glasstide.activity.save(mut a)
         if a.save_visits { a.save_visits = false; a.write("history.json", std.json.encode(a.visits)) }
         a.rest()
         glasstide.lists.refresh(mut a)
@@ -820,7 +825,8 @@ pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 
 priv fn goodbye(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     a.save_tabs()
-    if a.settings.on("private.clear") { a.visits = []; glasstide.bridge.send(["clear_data"]) }
+    glasstide.activity.save(mut a)
+    if a.settings.on("private.clear") { a.visits = []; glasstide.activity.clear(mut a); glasstide.bridge.send(["clear_data"]) }
     a.write("history.json", std.json.encode(a.visits))
     a.save_guard()
     a.save_files()

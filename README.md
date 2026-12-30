@@ -15,7 +15,8 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
-- An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. It can read tabs, downloads, history and settings, and click and type in pages. It asks before risky steps
+- An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. Give it a task and it carries it out: it opens pages, clicks, types, drags, and runs tabs, downloads, bookmarks and settings. You see its steps as a checklist and can press Stop at any time
+- It asks before it buys, sends or deletes, and before anything it read in your mail, files or history could go to another site. The Assistant activity page lists everything it did
 - About 45 settings, and a page that says what each installed extension is able to do
 
 The threat monitor is on by default, and so is its voice:

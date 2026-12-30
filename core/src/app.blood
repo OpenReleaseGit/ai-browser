@@ -80,6 +80,8 @@ pub struct App {
     pub visit_at: Map<str, u64>
     pub files: Vec<File> = []
     pub alerts: Vec<Alert> = []
+    pub acts: Vec<glasstide.activity.Act> = []
+    pub save_acts: bool = false
     pub update: glasstide.update.Update = glasstide.update.Update {}
     pub asks: Vec<Ask> = []
     pub trusted: Vec<str> = []

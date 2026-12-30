@@ -3,7 +3,7 @@ let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text
 const talk = $('#talk'), say = $('#say'), b = orb(44);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
-$('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
+$('#tools').append(iconBtn('clock', 'Everything the assistant did', () => send('open', { url: 'glasstide://activity/' })), iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
 
 const model = h('select', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
 const mic = iconBtn('mic', 'Speak', listen, { id: 'mic', type: 'button' }), go = h('button.icon', { id: 'go', title: 'Send' }, icon('up'));
@@ -14,7 +14,7 @@ function add(...e) { const stick = near(); $('.hi')?.remove(); talk.append(...e)
 const settle = () => { if (last) { last.classList.remove('now'); last = null; } };
 
 function clear() {
-  reply = null; last = null; talk.replaceChildren();
+  reply = null; last = null; talk.replaceChildren(); $('#todo').hidden = true;
   if (!ai.key) {
     talk.append(h('div.hi', null, orb(72), h('h2', null, 'Bring your ChatGPT along'),
       h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
@@ -24,8 +24,8 @@ function clear() {
       h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }
-  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Glasstide use less memory'];
-  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'I can read your tabs, downloads and settings, and work a page for you. I ask before anything risky.'),
+  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Close the tabs I am done with', 'Is this site safe?'];
+  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'Give me a task and I do it: open pages, click, type, and run tabs, downloads and settings. I ask before anything risky.'),
     ...tries.map((t) => h('button.try', { onclick: () => ask(t) }, t))));
 }
 
@@ -46,7 +46,7 @@ function ask(words) {
   talk.scrollTop = talk.scrollHeight;
   quote = ''; $('#quote').hidden = true;
   say.value = ''; grow();
-  reply = null; text = '';
+  reply = null; text = ''; $('#todo').hidden = true;
   ai.busy = true;
   mood('think', 'Thinking');
   send('ai_ask', { text: full });
@@ -68,7 +68,15 @@ on('ai_text', (m) => {
 });
 on('ai_step', (m) => { settle(); reply = null; last = h('div.step.now', null, icon('check'), h('span.cut', { title: m.text }, m.text)); add(last); mood('act', m.text); });
 on('ai_error', (m) => { settle(); add(h('div.err', null, m.text)); mood('', 'Ready'); });
+on('ai_stopped', () => { settle(); for (const c of talk.querySelectorAll('.ask')) c.remove(); add(h('div.step', null, icon('stop'), 'Stopped')); mood('', 'Ready'); });
 on('ai_done', () => { settle(); mood('', 'Ready'); });
+// Its own checklist for a longer task, kept in view above the conversation.
+on('ai_plan', (m) => {
+  const box = $('#todo'), n = m.steps.length, at = Math.min(Math.max(m.current, 1), n + 1);
+  box.hidden = !n;
+  box.replaceChildren(h('b', null, at > n ? 'All steps done' : `Step ${at} of ${n}`), h('ol', null, ...m.steps.map((t, i) => h('li' + (i + 1 < at ? '.done' : i + 1 === at ? '.now' : ''), null, i + 1 < at ? icon('check') : h('i'), h('span', null, t)))));
+  box.querySelector('.now')?.scrollIntoView({ block: 'nearest' });
+});
 on('ai_ask', (m) => {
   settle();
   const card = h('div.ask', null, h('b', null, m.what), h('p', null, m.why));

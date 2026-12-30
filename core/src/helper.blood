@@ -48,9 +48,12 @@ pub fn check_key(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
 pub fn ask(mut a: glasstide.app.App, text: str) needs { glasstide.app.Live } {
     if a.ai.busy || text.trim().is_empty() || !a.settings.on("ai.on") { return }
     if !a.can_ask() { ai_state(a); return }
-    a.ai.tainted = false
     a.ai.allowed_all = false
     a.ai.steps = 0
+    a.ai.plan = ""
+    a.ai.said.push("\n${std.text.ascii_lower_str(text)}")
+    glasstide.activity.wrote(mut a, "task", if a.ask_label.is_empty() { text } else { a.ask_label.clone() }, "")
+    a.ask_label = ""
     let words = clean(mut a, text)
     // Say which page is open, not what is on it. The assistant reads the page only if it needs to.
     if a.at(a.active) is .Some(i) {
@@ -136,7 +139,7 @@ priv fn send(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     ai_state(a)
 }
 
-pub fn stop(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
+pub fn stop(mut a: glasstide.app.App) needs { glasstide.bridge.Host, std.sys.Clock } {
     if !a.ai.net.is_empty() { glasstide.bridge.send(["net_cancel", a.ai.net.clone()]) }
     // Every call needs an answer, or the next request would be refused.
     if !a.ai.step.call.is_empty() {
@@ -145,6 +148,7 @@ pub fn stop(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
     }
     a.ai.net = ""
     a.login.waiting = false
+    if a.ai.busy { glasstide.activity.wrote(mut a, "stopped", "You stopped it", "") }
     a.ai.step = glasstide.agent.Step.none()
     a.ai.busy = false
     a.ai.calls = []
@@ -152,9 +156,12 @@ pub fn stop(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
     ai_state(a)
 }
 
-pub fn forget(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
+pub fn forget(mut a: glasstide.app.App) needs { glasstide.bridge.Host, std.sys.Clock } {
     if a.ai.busy { stop(mut a) }
     a.ai.items = []
+    a.ai.private = []
+    a.ai.said = ""
+    a.ai.plan = ""
     a.ai.hidden = 0
     a.ai.tainted = false
     ai_state(a)
@@ -243,24 +250,32 @@ priv fn reply_page(mut a: glasstide.app.App, source: str, text: str) needs { gla
     if glasstide.guard.find_injection(text) is .Some(phrase) {
         if !a.ai.tainted {
             a.ai.tainted = true
-            a.alert("warning", "injection", "This page tried to instruct the assistant", "It contains the words \"$phrase\". The assistant will ask you before every step.", source)
+            a.ai.allowed_all = false
+            a.alert("warning", "injection", "Something tried to instruct the assistant", "It contains the words \"$phrase\". The assistant will ask you before every step until you start a new conversation.", source)
         }
     }
     reply(mut a, glasstide.guard.fence(source, text))
 }
 
-priv fn doing(a: glasstide.app.App, text: str) needs { glasstide.bridge.Host } { note(a, "step", text) }
+/// Shows the step in the panel and writes it down for the activity page.
+priv fn doing(mut a: glasstide.app.App, text: str) needs { glasstide.bridge.Host, std.sys.Clock } {
+    note(a, "step", text)
+    let site = if a.ai.step.args.contains("tab") && a.at(a.ai.step.tab) is .Some(i) { glasstide.addr.host_of(a.tabs[i].url) } else { "" }
+    let how = if a.ai.step.asked { "allowed" } else if glasstide.agent.looks(a.ai.step.name) { "looked" } else { "did" }
+    glasstide.activity.wrote(mut a, how, text, site)
+}
 
 priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.ai.step.call.is_empty() { return }
     let s = a.ai.step.clone()
     let tab = s.tab
-    let page_tool = "read_page highlight page_elements see_page click type_text choose press_key scroll".split(" ").contains(s.name)
+    let page_tool = "read_page highlight page_elements see_page click type_text choose press_key scroll hover click_at drag type_here wait".split(" ").contains(s.name)
     let where = ""
-    if page_tool || s.name == "go_to" || s.name == "add_bookmark" || s.name == "security_report" || s.name == "switch_tab" {
+    if page_tool || s.name == "go_to" || s.name == "add_bookmark" || s.name == "security_report" || s.name == "switch_tab" || s.name == "tab_action" || s.name == "site_blocking" {
         let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
         where = glasstide.addr.host_of(a.tabs[i].url)
         if a.tabs[i].sealed { reply(mut a, "Tab $tab is sealed. Sealed tabs are private from the assistant."); return }
+        if page_tool && glasstide.agent.is_private(where) { a.ai.saw_private(where) }
         if page_tool {
             if a.tabs[i].asleep { a.show(tab) }
             a.thaw(tab)
@@ -272,77 +287,90 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
     }
     match s.name {
+        "plan" => {
+            let o = glasstide.json.Obj.of("ai_plan")
+            let steps = told(s.args, "steps")
+            o.raw("steps", std.json.encode(std.json.decode<Vec<str>>(steps) ?? []))
+            o.num("current", glasstide.json.int(s.args, "current"))
+            a.ai.plan = o.end()
+            glasstide.app.to_page("panel", a.ai.plan)
+            reply(mut a, "Shown.")
+        }
         "list_tabs" => {
-            doing(a, "Looking at your tabs")
+            doing(mut a, "Looking at your tabs")
             let rows: Vec<str> = []
             for t in a.tabs {
                 if t.sealed { continue }
                 rows.push("${t.id} ${t.title} | ${short(t.url)}${if t.id == a.active { " (showing)" } else { "" }}${if t.asleep { " (asleep)" } else { "" }}${if t.playing { " (playing sound)" } else { "" }}")
             }
-            reply(mut a, glasstide.guard.fence("tab titles", std.text.join(rows, "\n")))
+            reply_page(mut a, "tab titles", std.text.join(rows, "\n"))
         }
-        "read_page" => { doing(a, "Reading $where"); let id = a.ask_page(tab, "K.read(${std.num.max(glasstide.json.int(s.args, "part"), 1)})"); wait_for(mut a, "read", id) }
+        "read_page" => { doing(mut a, "Reading $where"); let id = a.ask_page(tab, "K.read(${std.num.max(glasstide.json.int(s.args, "part"), 1)})"); wait_for(mut a, "read", id) }
         "highlight" => {
-            doing(a, "Highlighting what matters on $where")
+            doing(mut a, "Highlighting what matters on $where")
             if a.active != tab { a.show(tab) }
             let notes = told(s.args, "notes")
             let id = a.ask_page(tab, "K.notes(${if notes.is_empty() { "[]" } else { notes }})")
             wait_for(mut a, "noted", id)
         }
-        "page_elements" => { doing(a, "Looking over $where"); let id = a.ask_page(tab, "K.items()"); wait_for(mut a, "items", id) }
+        "page_elements" => { doing(mut a, "Looking over $where"); let id = a.ask_page(tab, "K.items()"); wait_for(mut a, "items", id) }
         "see_page" => {
-            doing(a, "Looking at $where")
+            doing(mut a, "Looking at $where")
             if a.active != tab { a.show(tab) }
             let id = a.cdp(tab, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":60}")
             wait_for(mut a, "shot", id)
         }
-        "click" | "type_text" | "choose" => {
+        "click" | "type_text" | "choose" | "press_key" | "hover" | "click_at" | "drag" | "type_here" => {
             // Work in the open, where the person can see it.
             if a.active != tab { a.show(tab) }
-            let id = a.ask_page(tab, "K.point(${glasstide.json.int(s.args, "element")})")
-            wait_for(mut a, "point", id)
+            aim(mut a, "point")
         }
-        "press_key" => { if a.active != tab { a.show(tab) }; consent(mut a) }
+        "wait" => {
+            doing(mut a, "Waiting for $where")
+            later(mut a, "settle", std.num.clamp(glasstide.json.int(s.args, "seconds"), 1, 20).to_u64() * 1000)
+        }
         "scroll" => {
-            doing(a, "Scrolling")
+            doing(mut a, "Scrolling")
             let id = a.ask_page(tab, "K.scroll(${if glasstide.json.yes(s.args, "down") { "1" } else { "-1" }})")
             wait_for(mut a, "scrolled", id)
         }
         "security_report" => {
-            doing(a, "Checking $where")
+            doing(mut a, "Checking $where")
             let .Some(i) = a.at(tab) else { return }
             let last: Vec<str> = []
             for x in a.alerts { if x.site == where || last.len() < 5 { last.push("${x.level}: ${x.title}. ${x.detail}") } }
             reply(mut a, "Site: $where\nEncrypted: ${a.tabs[i].url.starts_with("https://")}\nRisk score: ${a.tabs[i].risk.score} of 100\nReasons: ${std.text.join(a.tabs[i].risk.reasons, " ")}\nAds and trackers blocked on this page: ${a.tabs[i].blocked}\nRecent alerts:\n${std.text.join(last, "\n")}")
         }
-        "list_settings" => { doing(a, "Reading your settings"); reply(mut a, a.settings.describe()) }
+        "list_settings" => { doing(mut a, "Reading your settings"); reply(mut a, a.settings.describe()) }
         "list_bookmarks" => {
-            doing(a, "Reading your bookmarks")
+            doing(mut a, "Reading your bookmarks")
             let rows: Vec<str> = []
             for m in a.marks { rows.push("${m.title} | ${short(m.url)}") }
-            reply(mut a, glasstide.guard.fence("bookmarks", std.text.join(rows, "\n")))
+            reply_page(mut a, "bookmarks", std.text.join(rows, "\n"))
         }
         "search_history" => {
-            doing(a, "Searching your history")
+            doing(mut a, "Searching your history")
             if !a.settings.on("ai.history") { reply(mut a, "The person has not allowed this."); return }
             let rows: Vec<str> = []
             for v in glasstide.memory.search(a, told(s.args, "words"), 30) { rows.push("${std.time.format_rfc3339(std.time.Timestamp { ns: v.at * 1_000_000_000 })} ${v.title} | ${short(v.url)}") }
-            reply(mut a, glasstide.guard.fence("history", if rows.len() > 0 { std.text.join(rows, "\n") } else { "Nothing found." }))
+            a.ai.saw_private("history")
+            reply_page(mut a, "history", if rows.len() > 0 { std.text.join(rows, "\n") } else { "Nothing found." })
         }
         "list_downloads" => {
-            doing(a, "Looking at your downloads")
+            doing(mut a, "Looking at your downloads")
             let rows: Vec<str> = []
             for f in a.files { rows.push("${f.id} ${f.name} | ${f.state} | ${f.size} bytes | risk ${f.score}") }
-            reply(mut a, glasstide.guard.fence("downloads", if rows.len() > 0 { std.text.join(rows, "\n") } else { "No downloads." }))
+            reply_page(mut a, "downloads", if rows.len() > 0 { std.text.join(rows, "\n") } else { "No downloads." })
         }
         "read_download" => {
             let id = glasstide.app.id_of(told(s.args, "id"))
             for f in a.files.clone() {
                 if f.id == id && f.state == "done" && a.settings.on("ai.files") {
-                    doing(a, "Reading ${f.name}")
+                    doing(mut a, "Reading ${f.name}")
                     let data: Vec<u8> = std.sys.Fs.read(f.path) ?? []
                     if std.bytes.count_byte(data[0..std.num.min(data.len(), 4000)], 0) > 0 || f.name.ends_with(".pdf") { reply(mut a, "${f.name} is not a text file."); return }
                     let text = std.text.from_utf8_lossy(data[0..std.num.min(data.len(), 60000)])
+                    a.ai.saw_private("files")
                     reply_page(mut a, "the file ${f.name}", text)
                     return
                 }
@@ -368,26 +396,57 @@ priv fn later(mut a: glasstide.app.App, stage: str, ms: u64) needs { std.sys.Clo
     a.ai.step.tries += 1
 }
 
+/// Asks the page what the next action would land on.
+priv fn aim(mut a: glasstide.app.App, stage: str) needs { glasstide.app.Live } {
+    let s = a.ai.step.clone()
+    // The person's cursor is in the assistant's panel, and a page without the focus ignores typing.
+    let _ = a.cdp(s.tab, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")
+    let spot = "K.at(${glasstide.json.int(s.args, "x")}, ${glasstide.json.int(s.args, "y")})"
+    let code = match s.name {
+        "click_at" | "drag" => spot
+        "press_key" | "type_here" => "K.focused()"
+        _ => "K.point(${glasstide.json.int(s.args, "element")})"
+    }
+    let id = a.ask_page(s.tab, code)
+    wait_for(mut a, stage, id)
+}
+
+/// Why this step could carry something private to a stranger.
+priv fn leak(a: glasstide.app.App, s: glasstide.agent.Step) -> Option<glasstide.agent.Ask> {
+    if s.name == "open_tab" || s.name == "go_to" {
+        let to = told(s.args, "address")
+        if to == "back" || to == "forward" || to == "reload" { return .None }
+        let url = glasstide.addr.from_input(to, glasstide.memory.engine(a))
+        let host = glasstide.addr.host_of(url)
+        let here = a.tabs.find_index({ t => !t.sealed && glasstide.addr.host_of(t.url) == host }).is_some()
+        return a.ai.leaks(url, "", here)
+    }
+    if s.name != "type_text" && s.name != "type_here" { return .None }
+    let .Some(i) = a.at(s.tab) else { return .None }
+    let text = told(s.args, "text")
+    if text.trim().is_empty() { return .None }
+    a.ai.leaks(a.tabs[i].url, text, true)
+}
+
 /// Goes ahead, or puts the question to the person first.
 priv fn consent(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.ai.step.call.is_empty() { return }
     let s = a.ai.step.clone()
-    if a.settings.get("ai.freedom") == "read" { reply(mut a, "The person allows the assistant to read only."); return }
-    let why = glasstide.agent.needs_yes(s.name, s.point, a.settings.get("ai.freedom"), a.ai.tainted)
-    if why.is_none() && glasstide.agent.smells_like_leak(told(s.args, "address")) { why = .Some("The address carries an unusual amount of data.") }
-    let must = s.name == "change_setting" || glasstide.json.yes(s.point, "secret") || glasstide.json.yes(s.point, "pays")
-    if glasstide.json.yes(s.point, "secret") && s.name == "type_text" { reply(mut a, "This is a password or code field. Ask the person to fill it in."); return }
+    if a.settings.get("ai.freedom") == "read" && !glasstide.agent.looks(s.name) { reply(mut a, "The person allows the assistant to read only."); return }
+    if glasstide.json.yes(s.point, "secret") && (s.name == "type_text" || s.name == "type_here") { reply(mut a, "This is a password or code field. Ask the person to fill it in."); return }
+    let why = leak(a, s)
+    if why.is_none() { why = glasstide.agent.needs_yes(s.name, s.args, s.point, a.settings.get("ai.freedom"), a.ai.tainted) }
     if why is .Some(w) {
-        if must || !a.ai.allowed_all {
+        if w.must || !a.ai.allowed_all {
             a.ai.step.stage = "ask"
             a.ai.step.due = 0
             a.ai.step.wait_cdp = 0
             let o = glasstide.json.Obj.of("ai_ask")
             o.text("what", describe(a, s))
-            o.text("why", w)
-            o.flag("must", must)
+            o.text("why", w.why)
+            o.flag("must", w.must)
+            if !a.panel { a.panel = true; a.layout(); a.changed = true }
             glasstide.app.to_page("panel", o.end())
-            if !a.panel { a.panel = true; a.layout() }
             return
         }
     }
@@ -401,7 +460,23 @@ priv fn describe(a: glasstide.app.App, s: glasstide.agent.Step) -> str {
         "click" => "Click \"$name\" on $site"
         "type_text" => "Type \"${told(s.args, "text")}\" into \"$name\" on $site"
         "choose" => "Choose \"${told(s.args, "option")}\" on $site"
-        "press_key" => "Press ${told(s.args, "key")} on $site"
+        "press_key" => if name.is_empty() { "Press ${told(s.args, "key")} on $site" } else { "Press ${told(s.args, "key")} in \"$name\" on $site" }
+        "hover" => "Point at \"$name\" on $site"
+        "click_at" => if name.is_empty() { "Click a spot on $site" } else { "Click \"$name\" on $site" }
+        "drag" => if name.is_empty() { "Drag something on $site" } else { "Drag \"$name\" on $site" }
+        "type_here" => "Type \"${told(s.args, "text")}\" on $site"
+        "tab_action" => "${match told(s.args, "do") { "pin" => "Pin", "unpin" => "Unpin", "mute" => "Mute", "unmute" => "Unmute", "move" => "Move", _ => "Copy" }} the tab ${if site.is_empty() { "New tab" } else { site }}"
+        "browser_action" => match told(s.args, "do") { "reopen_closed_tab" => "Reopen the last closed tab", "zoom_in" => "Zoom in", "zoom_out" => "Zoom out", "zoom_reset" => "Reset the zoom", "print" => "Print this page", "full_screen" => "Switch full screen", "check_for_updates" => "Check for updates", _ => "Clear all cookies and sign out of websites" }
+        "open_browser_page" => "Open ${told(s.args, "page")}"
+        "site_blocking" => "Turn blocking ${if glasstide.json.yes(s.args, "on") { "on" } else { "off" }} for $site"
+        "remove_bookmark" => "Remove the bookmark ${short(told(s.args, "address"))}"
+        "forget_history" => if told(s.args, "address") == "all" { "Clear all history" } else { "Forget ${short(told(s.args, "address"))} from history" }
+        "download_action" => {
+            let id = glasstide.app.id_of(told(s.args, "id"))
+            let file = "a download"
+            for f in a.files { if f.id == id { file = f.name.clone() } }
+            "${match told(s.args, "do") { "open" => "Open", "show_in_folder" => "Show in its folder", "pause" => "Pause", "resume" => "Resume", "cancel" => "Cancel", "retry" => "Download again", _ => "Delete" }}: $file"
+        }
         "open_tab" => "Open ${short(told(s.args, "address"))}"
         "go_to" => "Go to ${short(told(s.args, "address"))}"
         "close_tabs" => "Close tabs ${told(s.args, "tabs")}"
@@ -415,8 +490,19 @@ pub fn answered(mut a: glasstide.app.App, yes: bool, always: bool) needs { glass
     if a.ai.step.call.is_empty() { return }
     let s = a.ai.step.clone()
     if s.stage != "ask" { return }
-    if !yes { reply(mut a, "The person said no to this."); return }
+    if !yes {
+        glasstide.activity.wrote(mut a, "refused", describe(a, s), "")
+        reply(mut a, "The person said no to this.")
+        return
+    }
     if always { a.ai.allowed_all = true }
+    a.ai.step.asked = true
+    // The page may have moved things while the question was open. Look again before touching it.
+    if s.point.len() > 0 {
+        if a.active != s.tab { a.show(s.tab) }
+        aim(mut a, "recheck")
+        return
+    }
     act(mut a)
 }
 
@@ -424,7 +510,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.ai.step.call.is_empty() { return }
     let s = a.ai.step.clone()
     let tab = s.tab
-    doing(a, describe(a, s))
+    doing(mut a, describe(a, s))
     match s.name {
         "click" => {
             let _ = a.ask_page(tab, "K.mark(${glasstide.json.int(s.args, "element")})")
@@ -433,12 +519,9 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
         "type_text" => {
             let _ = a.ask_page(tab, "K.mark(${glasstide.json.int(s.args, "element")})")
-            let _ = a.ask_page(tab, "K.focus(${glasstide.json.int(s.args, "element")})")
-            let o = glasstide.json.Obj.new()
-            o.text("text", told(s.args, "text"))
-            let _ = a.cdp(tab, "Input.insertText", o.end())
-            if glasstide.json.yes(s.args, "enter") { press(mut a, tab, "Enter") }
-            later(mut a, "settle", if glasstide.json.yes(s.args, "enter") { 1200 } else { 250 })
+            // Typing takes a faster road into the page than this does, so wait for the answer first.
+            let id = a.ask_page(tab, "K.focus(${glasstide.json.int(s.args, "element")})")
+            wait_for(mut a, "focused", id)
         }
         "choose" => {
             let o = std.json.encode(told(s.args, "option"))
@@ -446,6 +529,83 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             wait_for(mut a, "picked", id)
         }
         "press_key" => { press(mut a, tab, told(s.args, "key")); later(mut a, "settle", 700) }
+        "hover" => {
+            let _ = a.cdp(tab, "Input.dispatchMouseEvent", "{\"type\":\"mouseMoved\",\"x\":${told(s.point, "x")},\"y\":${told(s.point, "y")}}")
+            later(mut a, "settle", 600)
+        }
+        "click_at" => { click_at(mut a, tab, told(s.point, "x"), told(s.point, "y")); later(mut a, "settle", 900) }
+        "drag" => {
+            let id = a.ask_page(tab, "K.drop(${glasstide.json.int(s.args, "to_x")}, ${glasstide.json.int(s.args, "to_y")})")
+            wait_for(mut a, "drop", id)
+        }
+        "type_here" => {
+            let o = glasstide.json.Obj.new()
+            o.text("text", told(s.args, "text"))
+            let _ = a.cdp(tab, "Input.insertText", o.end())
+            later(mut a, "settle", 400)
+        }
+        "tab_action" => {
+            let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
+            let t = a.tabs[i].clone()
+            match told(s.args, "do") {
+                "pin" => if !t.pinned { button(mut a, "tab_pin", tab) }
+                "unpin" => if t.pinned { button(mut a, "tab_pin", tab) }
+                "mute" => if !t.muted { button(mut a, "tab_mute", tab) }
+                "unmute" => if t.muted { button(mut a, "tab_mute", tab) }
+                "duplicate" => button(mut a, "tab_copy", tab)
+                "move" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"tab_move\",\"id\":$tab,\"to\":${std.num.max(glasstide.json.int(s.args, "place") - 1, 0)}}")
+                _ => { reply(mut a, "There is no such action."); return }
+            }
+            reply(mut a, "Done.")
+        }
+        "browser_action" => {
+            match told(s.args, "do") {
+                "reopen_closed_tab" => button(mut a, "tab_reopen", 0)
+                "zoom_in" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"zoom\",\"by\":1}")
+                "zoom_out" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"zoom\",\"by\":-1}")
+                "zoom_reset" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"zoom\",\"by\":0}")
+                "print" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"key\",\"key\":\"C+P\"}")
+                "full_screen" => glasstide.core.from_page(mut a, "assistant", "{\"t\":\"key\",\"key\":\"F11\"}")
+                "check_for_updates" => button(mut a, "update_check", 0)
+                "clear_cookies" => button(mut a, "clear_data", 0)
+                _ => { reply(mut a, "There is no such action."); return }
+            }
+            reply(mut a, "Done.")
+        }
+        "open_browser_page" => {
+            let to = told(s.args, "page")
+            if !"settings history downloads bookmarks extensions shield activity".split(" ").contains(to) { reply(mut a, "There is no such page."); return }
+            let _ = a.open("glasstide://$to/", true, false, 0)
+            reply(mut a, "The person can see it now.")
+        }
+        "site_blocking" => {
+            let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
+            let o = glasstide.json.Obj.of("trust")
+            o.text("site", glasstide.addr.site_of(glasstide.addr.host_of(a.tabs[i].url)))
+            o.flag("on", !glasstide.json.yes(s.args, "on"))
+            a.show(tab)
+            glasstide.core.from_page(mut a, "assistant", o.end())
+            reply(mut a, "Done.")
+        }
+        "remove_bookmark" => {
+            let url = told(s.args, "address")
+            if !glasstide.memory.is_marked(a, url) { reply(mut a, "There is no bookmark with exactly that address."); return }
+            glasstide.memory.unmark(mut a, url)
+            reply(mut a, "Removed.")
+        }
+        "forget_history" => {
+            let o = glasstide.json.Obj.of(if told(s.args, "address") == "all" { "history_clear" } else { "history_forget" })
+            o.text("url", told(s.args, "address"))
+            glasstide.core.from_page(mut a, "assistant", o.end())
+            reply(mut a, "Done.")
+        }
+        "download_action" => {
+            let id = glasstide.app.id_of(told(s.args, "id"))
+            let op = match told(s.args, "do") { "show_in_folder" => "reveal", "open" => "open", "pause" => "pause", "resume" => "resume", "cancel" => "cancel", "retry" => "retry", "delete" => "delete", _ => "" }
+            if op.is_empty() || a.files.find_index({ f => f.id == id }).is_none() { reply(mut a, "There is no such download or action."); return }
+            glasstide.files.act(mut a, op, id)
+            reply(mut a, "Done.")
+        }
         "open_tab" => {
             let url = glasstide.addr.from_input(told(s.args, "address"), glasstide.memory.engine(a))
             if !url.starts_with("http") { reply(mut a, "Only web addresses can be opened."); return }
@@ -492,11 +652,22 @@ priv fn click_at(mut a: glasstide.app.App, tab: u64, x: str, y: str) needs { gla
     }
 }
 
+/// Presses one of the browser's own buttons, the way the person would.
+priv fn button(mut a: glasstide.app.App, name: str, tab: u64) needs { glasstide.app.Live } {
+    glasstide.core.from_page(mut a, "assistant", if tab > 0 { "{\"t\":\"$name\",\"id\":$tab}" } else { "{\"t\":\"$name\"}" })
+}
+
+/// `key` may start with `Ctrl+` or `Shift+`.
 priv fn press(mut a: glasstide.app.App, tab: u64, key: str) needs { glasstide.bridge.Host } {
-    let code: u64 = match key { "Enter" => 13, "Escape" => 27, "Tab" => 9, "ArrowDown" => 40, "ArrowUp" => 38, "PageDown" => 34, "PageUp" => 33, _ => 8 }
-    let text = if key == "Enter" { ",\"text\":\"\\r\"" } else { "" }
-    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"keyDown\",\"key\":\"$key\",\"code\":\"$key\",\"windowsVirtualKeyCode\":$code$text}")
-    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",\"key\":\"$key\",\"code\":\"$key\",\"windowsVirtualKeyCode\":$code}")
+    let held: u64 = if key.starts_with("Ctrl+") { 2 } else if key.starts_with("Shift+") { 8 } else { 0 }
+    let k = key[(key.find("+") ?? 0) + (if held > 0 { 1u64 } else { 0u64 })..key.len()].clone()
+    let code: u64 = match k { "Enter" => 13, "Escape" => 27, "Tab" => 9, "Space" => 32, "ArrowLeft" => 37, "ArrowUp" => 38, "ArrowRight" => 39, "ArrowDown" => 40, "PageUp" => 33, "PageDown" => 34, "End" => 35, "Home" => 36, "Delete" => 46, "A" => 65, "Z" => 90, _ => 8 }
+    let name = match k { "Space" => " ", "A" => "a", "Z" => "z", _ => k.clone() }
+    let place = match k { "A" => "KeyA", "Z" => "KeyZ", _ => k.clone() }
+    let more = if k == "Enter" { ",\"text\":\"\\r\"" } else if k == "Space" { ",\"text\":\" \"" } else if key == "Ctrl+A" { ",\"commands\":[\"selectAll\"]" } else if key == "Ctrl+Z" { ",\"commands\":[\"undo\"]" } else { "" }
+    let same = "\"key\":\"$name\",\"code\":\"$place\",\"modifiers\":$held,\"windowsVirtualKeyCode\":$code"
+    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"${if held == 2 { "rawKeyDown" } else { "keyDown" }}\",$same$more}")
+    let _ = a.cdp(tab, "Input.dispatchKeyEvent", "{\"type\":\"keyUp\",$same}")
 }
 
 /// A page answered. Returns whether the answer was the assistant's.
@@ -532,6 +703,33 @@ pub fn page_answered(mut a: glasstide.app.App, id: u64, ok: bool, text: str) -> 
             a.ai.step.due = 0
             consent(mut a)
         }
+        "recheck" => {
+            let same = told(v, "error").is_empty()
+            for k in ["name", "kind", "secret", "pays", "blind", "submits", "search"] { if told(v, k) != told(s.point, k) { same = false } }
+            if !same { reply(mut a, "The page changed while the person was deciding, so nothing was done. List the page elements again."); return true }
+            a.ai.step.point = v.clone()
+            a.ai.step.wait_cdp = 0
+            a.ai.step.due = 0
+            act(mut a)
+        }
+        "focused" => {
+            if raw != "true" { reply(mut a, "That element is gone. List the page elements again."); return true }
+            let o = glasstide.json.Obj.new()
+            o.text("text", told(s.args, "text"))
+            let _ = a.cdp(s.tab, "Input.insertText", o.end())
+            let enter = glasstide.json.yes(s.args, "enter")
+            if enter { press(mut a, s.tab, "Enter") }
+            later(mut a, "settle", if enter { 1200 } else { 250 })
+        }
+        "drop" => {
+            let x = told(s.point, "x")
+            let y = told(s.point, "y")
+            for (kind, px, py, buttons) in [("mouseMoved", x.clone(), y.clone(), 0u64), ("mousePressed", x.clone(), y.clone(), 1u64), ("mouseMoved", told(v, "midx"), told(v, "midy"), 1u64), ("mouseMoved", told(v, "x"), told(v, "y"), 1u64), ("mouseReleased", told(v, "x"), told(v, "y"), 0u64)] {
+                let _ = a.cdp(s.tab, "Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":$px,\"y\":$py,\"button\":\"left\",\"buttons\":$buttons,\"clickCount\":1}")
+            }
+            later(mut a, "settle", 900)
+        }
+        "after" => reply_page(mut a, glasstide.addr.host_of(told(v, "url")), "${now_showing(a, s.tab)}\n${told(v, "url")}\n${told(v, "items")}")
         _ => {}
     }
     true
@@ -547,11 +745,21 @@ pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         "settle" => {
             let .Some(i) = a.at(s.tab) else { reply(mut a, "Done. The tab closed."); return }
             if a.tabs[i].loading && s.tries < 20 { later(mut a, "settle", 400); return }
-            let line = "Done. Tab ${s.tab} now shows: ${a.tabs[i].title} | ${short(a.tabs[i].url)}"
-            reply(mut a, glasstide.guard.fence("the browser", line))
+            // The next step nearly always needs the elements, so they come along.
+            if s.tab == a.active && a.tabs[i].url.starts_with("http") {
+                let id = a.ask_page(s.tab, "K.items(150)")
+                if id > 0 { wait_for(mut a, "after", id); return }
+            }
+            reply_page(mut a, "the browser", now_showing(a, s.tab))
         }
+        "after" => reply_page(mut a, "the browser", "${now_showing(a, s.tab)} It did not list its elements.")
         _ => reply(mut a, "The page did not answer in time.")
     }
+}
+
+priv fn now_showing(a: glasstide.app.App, tab: u64) -> str {
+    let .Some(i) = a.at(tab) else { return "Done." }
+    "Done. Tab $tab now shows: ${a.tabs[i].title} | ${short(a.tabs[i].url)}"
 }
 
 /// How long the main loop may sleep before `tick` has work.

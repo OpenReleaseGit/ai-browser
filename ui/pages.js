@@ -1,7 +1,7 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['activity', 'Assistant activity', 'chat'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
 const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
@@ -104,6 +104,18 @@ const DRAW = {
         h('div.acts', null, ...(run ? [h('button.btn', { onclick: d(f.state === 'paused' ? 'resume' : 'pause') }, f.state === 'paused' ? 'Resume' : 'Pause'), h('button.btn', { onclick: d('cancel') }, 'Cancel')] : f.state === 'held' ? [h('button.btn.main', { onclick: d('delete') }, 'Delete'), h('button.btn.bad', { onclick: d('keep') }, 'Keep anyway')] : f.state === 'done' ? [h('button.btn', { onclick: d('open') }, 'Open'), h('button.btn', { onclick: d('reveal') }, 'Show in folder')] : [h('button.btn', { onclick: d('retry') }, 'Try again')])));
     })) : none('Files you download appear here, already checked.')));
     send('downloads');
+  },
+  activity() {
+    main.append(head('Assistant activity', h('button.btn.bad', { onclick: () => send('activity_clear') }, 'Clear all')), h('p.soft', { style: 'margin-bottom:16px' }, 'Everything the assistant looked at and did, newest request first. The list stays on this computer.'), holder);
+    const SAID = { looked: ['eye', ''], did: ['check', ''], allowed: ['check', 'You allowed it'], refused: ['x', 'You said no'], stopped: ['stop', ''] };
+    on('activity', (m) => {
+      const jobs = [];
+      for (const r of m.rows) { if (r.how === 'task' || !jobs.length) jobs.push({ title: r.how === 'task' ? r.what : 'Earlier', at: r.at, rows: [] }); if (r.how !== 'task') jobs[jobs.length - 1].rows.push(r); }
+      holder.replaceChildren(...(jobs.length ? jobs.reverse().map((j) => h('div.card', { style: 'margin-bottom:14px' }, h('div.it', { style: 'padding:13px 16px' }, h('b.grow', { style: 'overflow-wrap:anywhere' }, j.title), h('span.faint', null, ago(j.at))),
+        ...j.rows.map((r) => h('div.it', { style: 'align-items:flex-start' }, icon((SAID[r.how] || SAID.did)[0]), h('div.grow.soft', { style: 'overflow-wrap:anywhere' }, r.what), h('span.faint', null, (SAID[r.how] || SAID.did)[1]))))) : [none('Nothing yet. Ask the assistant to do something and every step appears here.')]));
+    });
+    on('ai', () => send('activity'));
+    send('activity');
   },
   extensions() {
     main.append(head('Extensions', h('button.btn', { onclick: () => send('open', { url: 'https://chromewebstore.google.com/' }) }, 'Chrome Web Store'), h('button.btn.main', { onclick: () => send('chrome_page', { page: 'extensions' }) }, 'Add or remove')), h('p.soft', { style: 'margin-bottom:16px' }, 'Glasstide reads what each extension is allowed to do and tells you in plain words.'), holder);

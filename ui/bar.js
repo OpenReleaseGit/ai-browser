@@ -23,7 +23,8 @@ const shield = iconBtn('shield', 'Protection on this page', pop('site', 330)), d
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
 ext.classList.add('extra'); shield.append(shieldN); dl.append(dlN);
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
-$('#right').append(grid, shield, dl, ext, bot);
+const halt = h('button', { id: 'halt', title: 'Stop the assistant', 'aria-label': 'Stop the assistant', hidden: true, onclick: () => send('ai_stop') }, icon('stop'), 'Stop');
+$('#right').append(grid, shield, dl, ext, halt, bot);
 const max = h('button', { 'aria-label': 'Maximize', onclick: () => send('win', { op: 'max' }) }, icon('max'));
 $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('win', { op: 'min' }) }, icon('min')), max, h('button', { 'aria-label': 'Close', onclick: () => send('win', { op: 'close' }) }, icon('x')));
 
@@ -163,7 +164,7 @@ on('state', (m) => {
   bar.hidden = !(s.look['look.bookmarks'] === 'true' && s.marks.length);
   if (!bar.hidden) bar.replaceChildren(...s.marks.slice(0, 40).map((k) => h('button', { title: k.url, onclick: () => send('go', { text: k.url }), onauxclick: () => send('open', { url: k.url, background: true }) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
 });
-on('ai', (m) => { ai = m; b.set(m.busy ? 'think' : ''); });
+on('ai', (m) => { ai = m; b.set(m.busy ? 'think' : ''); halt.hidden = !m.busy; $('span', bot).textContent = m.busy ? 'Working' : 'Ask'; });
 on('alert', () => { b.set('ask'); setTimeout(() => b.set(ai.busy ? 'think' : ''), 4000); });
 on('download_started', () => { dl.hidden = false; });
 on('external', (m) => send('note', { title: 'This page wants to open another app', detail: m.url }));

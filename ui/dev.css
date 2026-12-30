@@ -1,7 +1,7 @@
 body { overflow: hidden; background: #0d0f15; }
 #top { height: 34px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 4px; border-top: 1px solid #ffffff14; }
 .right #top { border-left: 1px solid #ffffff14; }
-#grip { display: flex; align-items: center; gap: 9px; flex: 1; height: 100%; padding: 0 8px; color: var(--soft); font-weight: 550; min-width: 0; touch-action: none; }
+#grip { user-select: none; display: flex; align-items: center; gap: 9px; flex: 1; height: 100%; padding: 0 8px; color: var(--soft); font-weight: 550; min-width: 0; touch-action: none; }
 #grip::before { content: ""; width: 3px; height: 14px; border-radius: 2px; background: var(--faint); flex: none; }
 .right #grip { cursor: ew-resize; } .bottom #grip { cursor: ns-resize; }
 .right #grip:hover::before, .bottom #grip:hover::before { background: var(--accent); }

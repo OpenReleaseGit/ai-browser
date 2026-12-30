@@ -163,6 +163,8 @@ void ApplyDrag() {
   if (it != g.drag_page.end()) for (auto d : it->second) { d.bounds.y += g.bar_h; all.push_back(d); }
   // Buttons win over the glass they lie on, whatever order the page lists them in.
   std::stable_partition(all.begin(), all.end(), [](const CefDraggableRegion& d) { return d.draggable; });
+  // Whatever floats over the strip takes the clicks there.
+  if (g.overlay) { auto r = g.overlay->GetBounds(); if (r.width > 1) all.push_back({r, false}); }
   g.window->SetDraggableRegions(all);
 }
 
@@ -842,6 +844,7 @@ void Run(Msg m) {
     if (w <= 0) {
       // Parked, not hidden: showing it again would pull the cursor out of the address bar.
       g.overlay->SetBounds(CefRect(0, 0, 1, 1));
+      ApplyDrag();
       if (g.focused == kPop) {
         g.window->Activate();
         auto it = g.tabs.find(g.active);
@@ -851,6 +854,7 @@ void Run(Msg m) {
     }
     if (!g.overlay) return;
     g.overlay->SetBounds(CefRect(static_cast<int>(N(arg(1))), static_cast<int>(N(arg(2))), w, static_cast<int>(N(arg(4)))));
+    ApplyDrag();
     if (arg(5) == "1" && g.focused != kPop) g.pop->RequestFocus();
   } else if (c == "focus_ui") {
     // Asking again for a keyboard it has would drop keys on the way.

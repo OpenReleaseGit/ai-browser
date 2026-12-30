@@ -8,7 +8,7 @@ $Cef = (Resolve-Path $Cef).Path
 New-Item -ItemType Directory -Force $Out, build\obj | Out-Null
 $Out = (Resolve-Path $Out).Path
 
-$flags = "/nologo", "/std:c++20", "/O2", "/MT", "/EHsc", "/W3", "/DNDEBUG", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE", "/D_WIN32_WINNT=0x0A00", "/I$Cef"
+$flags = "/nologo", "/std:c++20", "/O2", "/Z7", "/MT", "/EHsc", "/W3", "/DNDEBUG", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE", "/D_WIN32_WINNT=0x0A00", "/I$Cef"
 clang-cl @flags /c host\host.cc /Fobuild\obj\host.obj
 clang-cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
 
@@ -23,7 +23,7 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
-lld-link /nologo /dll "/out:$Out\glasstide.dll" build\obj\host.obj build\obj\platform.obj `
+lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\glasstide.pdb "/out:$Out\glasstide.dll" build\obj\host.obj build\obj\platform.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
   /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib
 

@@ -71,6 +71,7 @@ jobs:
           & $iscc /Q "/DVersion=0.1.$env:GITHUB_RUN_NUMBER" tools\setup.iss
           if ($LASTEXITCODE) { throw "the installer did not build" }
           Compress-Archive build\windows\* build\Glasstide-portable.zip
+          Compress-Archive build\shots\* build\pictures.zip
           Get-Item build\GlasstideSetup.exe, build\Glasstide-portable.zip | Format-Table Name, Length
       - name: Let it update itself
         run: tools\try-update.ps1 -Setup build\GlasstideSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
@@ -84,7 +85,7 @@ jobs:
           [ordered]@{ version = $v; sha256 = $sha; size = (Get-Item build\GlasstideSetup.exe).Length; url = $url } | ConvertTo-Json | Set-Content build\latest.json
           $notes = "Early build for 64-bit Windows 10 and 11. Run GlasstideSetup.exe to install, or unpack the zip and open glasstide.exe. The files are not signed, so Windows SmartScreen shows a warning. Installed copies update themselves.`n`nSHA-256 of GlasstideSetup.exe: ``$sha``"
           # Everything is uploaded to a draft first, so that no browser sees half a release.
-          gh release create $tag build\GlasstideSetup.exe build\Glasstide-portable.zip build\latest.json --target $env:GITHUB_SHA --draft --title "Glasstide $tag" --notes $notes
+          gh release create $tag build\GlasstideSetup.exe build\Glasstide-portable.zip build\latest.json build\pictures.zip --target $env:GITHUB_SHA --draft --title "Glasstide $tag" --notes $notes
           if ($LASTEXITCODE) { throw "publishing failed" }
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE) { throw "publishing failed" }

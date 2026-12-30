@@ -10,7 +10,7 @@ foreach ($name in $pages.Keys) {
   $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-$name"
   $a = @("--profile=$($prof.Replace('\','/'))"); if ($pages[$name]) { $a += $pages[$name] }
   $p = Start-Process "$Dir\glasstide.exe" -ArgumentList $a -PassThru
-  Start-Sleep 10
+  for ($i = 0; $i -lt 10 -and !$p.HasExited; $i++) { Start-Sleep 1 }
   $p.Refresh()
   $all = @(Get-Process glasstide -ErrorAction SilentlyContinue)
   $open = !$p.HasExited -and $p.MainWindowHandle -ne 0
@@ -27,5 +27,10 @@ foreach ($name in $pages.Keys) {
   if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
   Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
+}
+$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+if ($bad -and (Test-Path $cdb)) {
+  # Where it fell over.
+  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\glasstide.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
 }
 if ($bad) { throw "$bad problems in $($pages.Count) runs" }

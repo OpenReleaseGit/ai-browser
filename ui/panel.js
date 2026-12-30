@@ -1,11 +1,12 @@
 'use strict';
 let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text = '', last = null, rec = null;
-const talk = $('#talk'), say = $('#say'), b = bird(46);
+on('state', (m) => paint(m, 'top right'));
+const talk = $('#talk'), say = $('#say'), b = drop(50);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
-$('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'kinglet://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
+$('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
 
-const model = h('select#model', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
+const model = h('select', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
 const mic = iconBtn('mic', 'Speak', listen, { id: 'mic', type: 'button' }), go = h('button.icon', { id: 'go', title: 'Send' }, icon('up'));
 $('#row').append(model, h('div.grow'), mic, go);
 
@@ -24,7 +25,7 @@ function clear() {
       key, h('div.rowed', null, h('button.btn.main', { onclick: save }, 'Connect'), h('button.btn', { onclick: () => send('open', { url: 'https://platform.openai.com/api-keys' }) }, 'Get a key'))));
     return;
   }
-  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Kinglet use less memory'];
+  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Glasstide use less memory'];
   talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'I can read your tabs, downloads and settings, and work a page for you. I ask before anything risky.'),
     ...tries.map((t) => h('button.try', { onclick: () => ask(t) }, t))));
 }
@@ -46,6 +47,7 @@ say.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing)
 const grow = () => { say.style.height = 'auto'; say.style.height = say.scrollHeight + 'px'; };
 say.oninput = grow;
 
+on('ai_said', (m) => { add(h('div.me', null, m.text)); talk.scrollTop = talk.scrollHeight; reply = null; text = ''; mood('think', 'Thinking'); });
 on('ai_text', (m) => {
   settle();
   if (!reply) { reply = h('div.it'); add(reply); text = ''; }

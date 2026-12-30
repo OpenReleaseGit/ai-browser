@@ -1,5 +1,5 @@
 /// Messages to and from the Chromium host. `host/bridge.h` describes the wire format.
-namespace kinglet.bridge
+namespace glasstide.bridge
 
 pub extern service Host {
     fn bind(api: u64) = "kb_bind"

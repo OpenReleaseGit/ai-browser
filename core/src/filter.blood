@@ -1,5 +1,5 @@
 /// Decides what happens to each network request, in the filter thread, before it leaves.
-namespace kinglet.filter
+namespace glasstide.filter
 
 @derive(Eq, Show)
 pub enum Verdict {
@@ -55,7 +55,7 @@ pub fn Rules.set_own(mut r: Rules, text: str) {
     r.own = Map.new()
     for raw in text.lines() {
         let w = raw.trim().replace("||", "").replace("^", "")
-        let name = if w.contains("://") { kinglet.addr.host_of(w) } else { w }
+        let name = if w.contains("://") { glasstide.addr.host_of(w) } else { w }
         if is_name(name) { r.own.insert(name, true) }
     }
 }
@@ -114,14 +114,14 @@ pub fn Rules.size(r: Rules) -> u64 { r.names.len() }
 
 /// `top` is the page the request belongs to and `nav` is true when it is the page itself.
 pub fn Rules.decide(r: Rules, url: str, top: str, nav: bool) -> Verdict {
-    let host = kinglet.addr.host_of(url)
+    let host = glasstide.addr.host_of(url)
     if host.is_empty() { return .Allow }
     let kind = r.kind_of(host)
-    if r.threats && (kind == "x" || kind == "m") && !(nav && r.trusted.contains(kinglet.addr.site_of(host))) {
+    if r.threats && (kind == "x" || kind == "m") && !(nav && r.trusted.contains(glasstide.addr.site_of(host))) {
         return .Block { why: if kind == "m" { "miner" } else { "threat" } }
     }
     if nav {
-        if r.https && url.starts_with("http://") && !kinglet.addr.is_local(host) && !kinglet.addr.is_ip(host) && !r.plain_ok.contains(host) {
+        if r.https && url.starts_with("http://") && !glasstide.addr.is_local(host) && !glasstide.addr.is_ip(host) && !r.plain_ok.contains(host) {
             return .Instead { url: "https://${url[7..url.len()]}" }
         }
         if r.strip {
@@ -130,10 +130,10 @@ pub fn Rules.decide(r: Rules, url: str, top: str, nav: bool) -> Verdict {
         }
         return if r.signal { .AllowSignal } else { .Allow }
     }
-    let page = kinglet.addr.host_of(top)
-    let site = kinglet.addr.site_of(page)
+    let page = glasstide.addr.host_of(top)
+    let site = glasstide.addr.site_of(page)
     // Google's own apps are never touched, so Gmail, Docs, Meet and the rest behave as in Chrome.
-    let off = !r.on || r.trusted.contains(site) || kinglet.addr.is_google(page) || kinglet.addr.site_of(host) == site
+    let off = !r.on || r.trusted.contains(site) || glasstide.addr.is_google(page) || glasstide.addr.site_of(host) == site
     if !off && kind != "" {
         if kind == "a" && r.ads { return .Block { why: "ad" } }
         if kind == "t" && r.trackers { return .Block { why: "tracker" } }

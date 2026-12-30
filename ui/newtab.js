@@ -1,12 +1,9 @@
 'use strict';
-const APPS = [['Gmail', 'mail', 'mail.google.com'], ['Drive', 'folder', 'drive.google.com'], ['Docs', 'doc', 'docs.google.com'], ['Sheets', 'sheet', 'sheets.google.com'], ['Calendar', 'cal', 'calendar.google.com'], ['YouTube', 'play', 'www.youtube.com'], ['Meet', 'cam', 'meet.google.com'], ['Maps', 'map', 'maps.google.com']];
-const open = (u) => (e) => e.button === 1 || e.ctrlKey ? send('open', { url: 'https://' + u.replace(/^https:\/\//, ''), background: true }) : send('go', { text: u });
-$('#apps').append(...APPS.map(([name, pic, u]) => h('button', { onclick: open(u), onauxclick: open(u) }, icon(pic), name)));
-$('#search').prepend(icon('find'));
-$('#search').onsubmit = (e) => { e.preventDefault(); if ($('#q').value.trim()) send('go', { text: $('#q').value }); };
-const b = bird(66), time = h('time'), day = h('p');
-b.addEventListener('click', () => { b.set('hello'); setTimeout(() => b.set(''), 1200); });
-$('#top').append(time, day, b);
+const APPS = [['Gmail', 'gmail', 'mail.google.com'], ['Drive', 'drive', 'drive.google.com'], ['Docs', 'docs', 'docs.google.com/document/'], ['Sheets', 'sheets', 'docs.google.com/spreadsheets/'], ['Slides', 'slides', 'docs.google.com/presentation/'], ['Calendar', 'calendar', 'calendar.google.com'], ['Meet', 'meet', 'meet.google.com'], ['Chat', 'chat', 'chat.google.com'], ['Photos', 'photos', 'photos.google.com'], ['YouTube', 'youtube', 'www.youtube.com'], ['Maps', 'maps', 'www.google.com/maps'], ['Keep', 'keep', 'keep.google.com']];
+const open = (u) => (e) => { u = 'https://' + u.replace(/^https:\/\//, ''); if (e.button === 1 || e.ctrlKey) send('open', { url: u, background: true }); else send('go', { text: u }); };
+$('#apps').append(...APPS.map(([name, pic, u]) => h('button', { onclick: open(u), onauxclick: open(u) }, h('img', { src: `/google/${pic}.svg`, alt: '', draggable: false }), name)));
+$('#made').append(madeBy());
+const time = $('#time'), day = $('#day');
 function tick() {
   const d = new Date();
   time.textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, '');
@@ -15,10 +12,11 @@ function tick() {
 }
 tick();
 on('state', (m) => {
+  paint(m, 'top left');
   time.hidden = day.hidden = m.look['look.greeting'] !== 'true';
-  $('#q').placeholder = 'Search ' + ({ google: 'Google', bing: 'Bing', duckduckgo: 'DuckDuckGo' }[m.look['search.engine']] || 'the web') + ' or type an address';
   $('#mine').replaceChildren(...m.marks.slice(0, 8).map((k) => h('button', { title: k.url, onclick: open(k.url), onauxclick: open(k.url) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
-  $('#foot').replaceChildren(h('button', { onclick: () => send('open', { url: 'kinglet://shield/' }) }, icon('shield'), m.total ? `${count(m.total)} ads, trackers and threats stopped` : 'Threat monitor is on'));
+  $('#links').replaceChildren(h('button', { onclick: () => send('open', { url: 'glasstide://shield/' }) }, icon('shield'), m.total ? `${count(m.total)} threats and trackers stopped` : 'Threat monitor is on'));
 });
-$('#q').focus();
+// Typing anywhere goes to the address bar, which is the only place to type.
+addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); send('type', { text: e.key }); } });
 send('ready');

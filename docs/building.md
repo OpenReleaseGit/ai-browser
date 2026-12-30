@@ -1,6 +1,6 @@
 # Building
 
-Kinglet needs Blood 0.0.26, clang with C++20, and CEF 152.0.6 (Chromium 152.0.7977.83).
+Glasstide needs Blood 0.0.26, clang with C++20, and CEF 152.0.6 (Chromium 152.0.7977.83).
 
 ## Linux
 
@@ -15,7 +15,7 @@ Kinglet needs Blood 0.0.26, clang with C++20, and CEF 152.0.6 (Chromium 152.0.79
 The easiest source for all three is a CEF binary distribution. Build the wrapper with `-DNDEBUG` and `-DCEF_API_VERSION=15200`, to match the host.
 
     CEF_SRC=... CEF_BIN=... WRAPPER=... tools/build-linux.sh
-    build/linux/kinglet
+    build/linux/glasstide
 
 Speech uses `espeak-ng`. To test the core alone, run `blood test` in `core/`.
 
@@ -27,4 +27,4 @@ To build it yourself, open a Visual Studio 2022 x64 developer prompt with clang-
 
     pwsh tools/build-windows.ps1 -Cef path\to\cef
 
-CEF's `bootstrap.exe` ships as `kinglet.exe`. It loads `kinglet.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.
+CEF's `bootstrap.exe` ships as `glasstide.exe`. It loads `glasstide.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.

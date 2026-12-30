@@ -1,6 +1,6 @@
-# Builds Kinglet for Windows into build\windows. Needs clang-cl, cmake and ninja in a Visual Studio
+# Builds Glasstide for Windows into build\windows. Needs clang-cl, cmake and ninja in a Visual Studio
 # x64 developer prompt, and Blood on PATH. -Cef is an unpacked CEF binary distribution.
-param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows")
+param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows", [string]$Version = "")
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location "$PSScriptRoot\.."
@@ -15,7 +15,7 @@ clang-cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
 # Any 64-bit processor, not only those with AVX2.
 $env:BLOOD_CPU = "x86-64"
 Push-Location core
-blood build kinglet --emit cdylib -o "$Out\kinglet_core.dll"
+blood build glasstide --emit cdylib -o "$Out\glasstide_core.dll"
 Pop-Location
 
 if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
@@ -23,15 +23,16 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
-lld-link /nologo /dll "/out:$Out\kinglet.dll" build\obj\host.obj build\obj\platform.obj `
+lld-link /nologo /dll "/out:$Out\glasstide.dll" build\obj\host.obj build\obj\platform.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
   /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib
 
 Copy-Item "$Cef\Release\*" $Out -Recurse -Force -Exclude *.lib, bootstrapc.exe, bootstrap.exe
-Copy-Item "$Cef\Release\bootstrap.exe" "$Out\kinglet.exe" -Force
+Copy-Item "$Cef\Release\bootstrap.exe" "$Out\glasstide.exe" -Force
 Copy-Item "$Cef\Resources\*" $Out -Recurse -Force
 Copy-Item ui $Out -Recurse -Force
-Copy-Item assets\kinglet.ico $Out -Force
+if ($Version) { Set-Content "$Out\ui\version.txt" $Version -NoNewline }
+Copy-Item assets\glasstide.ico $Out -Force
 Copy-Item "$Cef\LICENSE.txt" "$Out\LICENSE.chromium-embedded.txt" -Force
 if (Test-Path "$Cef\CREDITS.html") { Copy-Item "$Cef\CREDITS.html" $Out -Force }
 Get-ChildItem $Out | Format-Table Name, Length

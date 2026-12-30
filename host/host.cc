@@ -1,4 +1,5 @@
-// Kinglet host: a thin shell around Chromium (CEF). It owns the window and the engine objects and
+#include <algorithm>
+// Glasstide host: a thin shell around Chromium (CEF). It owns the window and the engine objects and
 // turns them into messages. Every decision (what to block, what to open, what to say, what the
 // assistant may do) is made by the Blood core on the other side of bridge.h.
 #include <chrono>
@@ -36,7 +37,7 @@ namespace {
 
 using std::string;
 using Msg = std::vector<string>;
-constexpr char kScheme[] = "kinglet";
+constexpr char kScheme[] = "glasstide";
 
 // ---- message queues -------------------------------------------------------------------------
 
@@ -100,7 +101,7 @@ Queue g_events, g_requests;
 void Emit(Msg m) { g_events.Push(Pack(m)); }
 string S(int64_t v) { return std::to_string(v); }
 int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
-bool Internal(const string& url) { return url.rfind("kinglet://", 0) == 0; }
+bool Internal(const string& url) { return url.rfind("glasstide://", 0) == 0; }
 
 // Requests paused while the filter thread decides.
 struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav; };
@@ -126,9 +127,14 @@ struct App {
   CefRefPtr<CefOverlayController> overlay;
   std::map<int, Tab> tabs;
   int active = 0;
-  int bar_h = 84, panel_w = 0;
-  uint32_t bg = 0xFFF3F4F6;
+  string install;    // an update to put in place on the way out
+  bool reopen = false;
+  int focused = 0;   // the page that last took the keyboard
+  int bar_h = 226, panel_w = 0;
+  uint32_t bg = 0xFF0C1418;
   int next_adopted = 1000001;
+  std::vector<CefDraggableRegion> drag_bar;
+  std::map<int, std::vector<CefDraggableRegion>> drag_page;
   std::map<int, CefRefPtr<CefBeforeDownloadCallback>> dl_begin;
   std::map<int, CefRefPtr<CefDownloadItemCallback>> dl_live;
   std::set<int> dl_cancel;
@@ -145,6 +151,19 @@ std::map<int, string> g_top;  // tab id -> top-level URL, read on the IO thread
 CefRefPtr<CefBrowser> TabBrowser(const string& id) {
   auto it = g.tabs.find(static_cast<int>(N(id)));
   return it == g.tabs.end() ? nullptr : it->second.browser;
+}
+
+// The dock sits at the bottom, so its regions move down with it. Our own pages can be dragged too.
+void ApplyDrag() {
+  if (!g.window) return;
+  std::vector<CefDraggableRegion> all;
+  int top = g.window->GetClientAreaBoundsInScreen().height - g.bar_h;
+  for (auto d : g.drag_bar) { d.bounds.y += top; all.push_back(d); }
+  auto it = g.drag_page.find(g.active);
+  if (it != g.drag_page.end()) all.insert(all.end(), it->second.begin(), it->second.end());
+  // Buttons win over the glass they lie on, whatever order the page lists them in.
+  std::stable_partition(all.begin(), all.end(), [](const CefDraggableRegion& d) { return d.draggable; });
+  g.window->SetDraggableRegions(all);
 }
 
 // ---- internal pages -------------------------------------------------------------------------
@@ -192,11 +211,12 @@ class SchemeFactory : public CefSchemeHandlerFactory {
     CefURLParts parts;
     CefParseURL(request->GetURL(), parts);
     string host = CefString(&parts.host).ToString(), path = CefString(&parts.path).ToString();
-    // Only a top-level Kinglet page may load Kinglet pages or call the core. A website that tries
+    // Only a top-level Glasstide page may load Glasstide pages or call the core. A website that tries
     // (fetch, iframe, image) gets nothing.
     string from = frame ? frame->GetURL().ToString() : "";
-    bool nav = request->GetResourceType() == RT_MAIN_FRAME;
-    if (!browser || !frame || !frame->IsMain() || (!nav && !Internal(from)))
+    // While a page is still arriving its address can lag behind its first files, so those are served by
+    // what they are: our own public files. Only calls to the core need a page that has settled.
+    if (!browser || !frame || !frame->IsMain())
       return new PageHandler(403, "text/plain", "");
     if (path == "/_core") {
       if (request->GetMethod().ToString() != "POST" || !Internal(from))
@@ -272,6 +292,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
   CefRefPtr<CefFindHandler> GetFindHandler() override { return this; }
   CefRefPtr<CefDragHandler> GetDragHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+
+  void OnLoadEnd(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame>, int) override {
+    if (id_ != kPop) return;
+    // The only way to a clear background in a windowed browser.
+    auto clear = CefParseJSON("{\"color\":{\"r\":0,\"g\":0,\"b\":0,\"a\":0}}", JSON_PARSER_RFC);
+    b->GetHost()->ExecuteDevToolsMethod(1000000001, "Emulation.setDefaultBackgroundColorOverride", clear->GetDictionary());
+  }
 
   // life span
   void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
@@ -286,6 +314,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
     if (tab()) {
       g.tabs.erase(id_);
+      g.drag_page.erase(id_);
       { std::lock_guard<std::mutex> l(g_top_mu); g_top.erase(id_); }
       if (g.active == id_) g.active = 0;
       Emit({"tab_closed", S(id_)});
@@ -342,7 +371,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   // requests
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r, bool,
                       bool redirect) override {
-    // A website may not send a tab to a Kinglet page.
+    // A website may not send a tab to a Glasstide page.
     string from = f->GetURL().ToString();
     return Internal(r->GetURL().ToString()) &&
            (redirect || !f->IsMain() ||
@@ -440,7 +469,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     return combo != "Esc";
   }
 
-  // context menu: page menus are Chromium's own list plus two Kinglet items
+  // context menu: page menus are Chromium's own list plus two Glasstide items
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> p,
                            CefRefPtr<CefMenuModel> m) override {
     if (!tab()) { if (!p->IsEditable()) m->Clear(); return; }
@@ -474,14 +503,20 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     return false;
   }
   void OnFindResult(CefRefPtr<CefBrowser>, int, int count, const CefRect&, int at, bool last) override {
-    if (last) Emit({"find", S(id_), S(at), S(count)});
+    if (at > 0) find_at_ = at;  // the last update often leaves it out
+    if (last || at > 0) Emit({"find", S(id_), S(count ? find_at_ : 0), S(count)});
   }
-  void OnDraggableRegionsChanged(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+  void OnDraggableRegionsChanged(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f,
                                  const std::vector<CefDraggableRegion>& r) override {
-    if (id_ == kBar && g.window) g.window->SetDraggableRegions(r);
+    if (id_ == kBar) g.drag_bar = r;
+    else if (tab() && f && Internal(f->GetURL().ToString())) g.drag_page[id_] = r;
+    else return;
+    ApplyDrag();
   }
+  void OnGotFocus(CefRefPtr<CefBrowser>) override { g.focused = id_; }
 
  private:
+  int find_at_ = 0;
   const int id_;
   IMPLEMENT_REFCOUNTING(Client);
 };
@@ -532,7 +567,8 @@ class RowDelegate : public CefPanelDelegate {
 
 CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefRequestContext> ctx = nullptr) {
   CefBrowserSettings s;
-  s.background_color = id == kPop ? 0 : g.bg;
+  // Websites that set no color of their own expect white.
+  s.background_color = id == kPop ? 0 : id > 0 ? 0xFFFFFFFF : g.bg;
   return CefBrowserView::CreateBrowserView(new Client(id), url, s, nullptr, ctx, new ViewDelegate(id));
 }
 
@@ -540,15 +576,12 @@ class WindowDelegate : public CefWindowDelegate {
  public:
   void OnWindowCreated(CefRefPtr<CefWindow> w) override {
     g.window = w;
-    w->SetTitle("Kinglet");
+    w->SetTitle("Glasstide");
     w->SetBackgroundColor(g.bg);
     CefBoxLayoutSettings v;
     v.horizontal = false;
     v.cross_axis_alignment = CEF_AXIS_ALIGNMENT_STRETCH;
     auto layout = w->SetToBoxLayout(v);
-    g.bar = MakeView(kBar, "kinglet://bar/");
-    g.bar->SetBackgroundColor(g.bg);
-    w->AddChildView(g.bar);
     g.row = CefPanel::CreatePanel(new RowDelegate);
     CefBoxLayoutSettings h;
     h.horizontal = true;
@@ -561,13 +594,23 @@ class WindowDelegate : public CefWindowDelegate {
     row->SetFlexForView(g.content, 1);
     w->AddChildView(g.row);
     layout->SetFlexForView(g.row, 1);
+    g.bar = MakeView(kBar, "glasstide://bar/");
+    g.bar->SetBackgroundColor(g.bg);
+    w->AddChildView(g.bar);
     w->Show();
+    g.pop = MakeView(kPop, "glasstide://pop/");
+    g.pop->SetBackgroundColor(0);
+    g.overlay = w->AddOverlayView(g.pop, CEF_DOCKING_MODE_CUSTOM, true);
+    g.overlay->SetBounds(CefRect(0, 0, 1, 1));
+    g.overlay->SetVisible(true);
+    w->Activate();
     Emit({"window", "shown"});
   }
   void OnWindowDestroyed(CefRefPtr<CefWindow>) override {
     g.window = nullptr; g.bar = g.panel = g.pop = nullptr; g.overlay = nullptr; g.row = g.content = nullptr;
   }
   void OnWindowBoundsChanged(CefRefPtr<CefWindow> w, const CefRect& r) override {
+    ApplyDrag();
     Emit({"bounds", S(r.width), S(r.height), w->IsMaximized() ? "1" : "0"});
   }
   bool CanClose(CefRefPtr<CefWindow>) override {
@@ -599,6 +642,31 @@ void Client::OnFullscreenModeChange(CefRefPtr<CefBrowser>, bool on) {
 }
 
 // ---- the core's HTTPS client: Chromium's audited network stack --------------------------------
+
+// Saves a download to disk instead of handing it to the core piece by piece.
+class NetFile : public CefURLRequestClient {
+ public:
+  NetFile(int id, const string& path) : id_(id), out_(FsPath(path), std::ios::binary | std::ios::trunc) {}
+  void OnRequestComplete(CefRefPtr<CefURLRequest> r) override {
+    out_.close();
+    auto resp = r->GetResponse();
+    bool whole = r->GetRequestStatus() == UR_SUCCESS && !out_.fail();
+    Emit({"net_done", S(id_), S(resp ? resp->GetStatus() : 0), whole ? "0" : "-1"});
+    g.net.erase(id_);
+  }
+  void OnUploadProgress(CefRefPtr<CefURLRequest>, int64_t, int64_t) override {}
+  void OnDownloadProgress(CefRefPtr<CefURLRequest>, int64_t got, int64_t) override {
+    if (got - told_ > 1000000) { told_ = got; Emit({"net_got", S(id_), S(got)}); }
+  }
+  void OnDownloadData(CefRefPtr<CefURLRequest>, const void* d, size_t n) override { out_.write(static_cast<const char*>(d), n); }
+  bool GetAuthCredentials(bool, const CefString&, int, const CefString&, const CefString&,
+                          CefRefPtr<CefAuthCallback>) override { return false; }
+ private:
+  int id_;
+  int64_t told_ = 0;
+  std::ofstream out_;
+  IMPLEMENT_REFCOUNTING(NetFile);
+};
 
 class Net : public CefURLRequestClient {
  public:
@@ -685,6 +753,7 @@ void Run(Msg m) {
     for (auto& [k, t] : g.tabs) if (t.view && k != id && t.view->IsVisible()) t.view->SetVisible(false);
     it->second.view->SetVisible(true);
     g.active = id;
+    ApplyDrag();
     g.content->Layout();
     if (arg(2) == "1") it->second.view->RequestFocus();
   } else if (c == "tab_close") {
@@ -707,7 +776,12 @@ void Run(Msg m) {
   } else if (c == "print") { if (b) b->GetHost()->Print();
   } else if (c == "devtools") { if (b) { CefWindowInfo wi; CefBrowserSettings s; b->GetHost()->ShowDevTools(wi, nullptr, s, CefPoint()); }
   } else if (c == "download") { if (b) b->GetHost()->StartDownload(arg(2));
-  } else if (c == "focus") { if (b) b->GetHost()->SetFocus(true);
+  } else if (c == "focus") {
+    auto it = g.tabs.find(static_cast<int>(N(arg(1))));
+    if (it != g.tabs.end() && it->second.view) {
+      it->second.view->RequestFocus();
+      if (b) b->GetHost()->SetFocus(true);
+    }
   } else if (c == "cdp") {  // tab, id, method, params json
     if (!b) return;
     CefRefPtr<CefDictionaryValue> d;
@@ -724,26 +798,32 @@ void Run(Msg m) {
     }
     if (pw > 0 && !g.panel) {
       g.panel_w = pw;
-      g.panel = MakeView(kPanel, "kinglet://panel/");
+      g.panel = MakeView(kPanel, "glasstide://panel/");
       g.row->AddChildView(g.panel);
     }
     g.panel_w = pw;
     if (g.panel) { g.panel->SetVisible(pw > 0); g.panel->InvalidateLayout(); }
     g.bar->InvalidateLayout();
     g.window->Layout();
+    ApplyDrag();
   } else if (c == "pop") {  // x, y, w, h, focus; w = 0 hides
     if (!g.window) return;
     int w = static_cast<int>(N(arg(3)));
-    if (w <= 0) { if (g.overlay) g.overlay->SetVisible(false); return; }
-    if (!g.overlay) {
-      g.pop = MakeView(kPop, "kinglet://pop/");
-      g.overlay = g.window->AddOverlayView(g.pop, CEF_DOCKING_MODE_CUSTOM, true);
+    if (w <= 0) {
+      // Parked, not hidden: showing it again would pull the cursor out of the address bar.
+      g.overlay->SetBounds(CefRect(0, 0, 1, 1));
+      if (g.focused == kPop) {
+        g.window->Activate();
+        auto it = g.tabs.find(g.active);
+        if (it != g.tabs.end() && it->second.view) it->second.view->RequestFocus();
+      }
+      return;
     }
+    if (!g.overlay) return;
     g.overlay->SetBounds(CefRect(static_cast<int>(N(arg(1))), static_cast<int>(N(arg(2))), w, static_cast<int>(N(arg(4)))));
-    g.overlay->SetVisible(true);
     if (arg(5) == "1") g.pop->RequestFocus();
   } else if (c == "focus_ui") {
-    if (auto v = SurfaceView(arg(1))) v->RequestFocus();
+    if (auto v = SurfaceView(arg(1))) { if (g.focused == kPop) g.window->Activate(); v->RequestFocus(); }
   } else if (c == "win") {
     if (!g.window) return;
     if (arg(1) == "min") g.window->Minimize();
@@ -773,12 +853,20 @@ void Run(Msg m) {
     auto audio = CefBase64Decode(arg(6));
     string raw(audio ? audio->GetSize() : 0, 0);
     if (audio) audio->GetData(raw.data(), raw.size(), 0);
-    const string mark = "kinglet-form-7f3a9c51", eq = arg(4), type = arg(5).substr(0, arg(5).find(';'));
+    const string mark = "glasstide-form-7f3a9c51", eq = arg(4), type = arg(5).substr(0, arg(5).find(';'));
     auto cut = eq.find('=');
     string body = "--" + mark + "\r\nContent-Disposition: form-data; name=\"" + eq.substr(0, cut) + "\"\r\n\r\n" + eq.substr(cut + 1) +
                   "\r\n--" + mark + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.webm\"\r\nContent-Type: " + type +
                   "\r\n\r\n" + raw + "\r\n--" + mark + "--\r\n";
     Fetch(static_cast<int>(N(arg(1))), "POST", arg(2), arg(3) + "Content-Type: multipart/form-data; boundary=" + mark + "\n", body);
+  } else if (c == "net_file") {  // id, url, path
+    int id = static_cast<int>(N(arg(1)));
+    auto r = CefRequest::Create();
+    r->SetURL(arg(2));
+    r->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+    g.net[id] = CefURLRequest::Create(r, new NetFile(id, arg(3)), nullptr);
+  } else if (c == "install") {  // installer to run once everything has closed, "1" to open again after
+    g.install = arg(1); g.reopen = arg(2) == "1";
   } else if (c == "net_cancel") {
     auto it = g.net.find(static_cast<int>(N(arg(1))));
     if (it != g.net.end()) it->second->Cancel();
@@ -828,11 +916,12 @@ const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect};
 
 // ---- app -------------------------------------------------------------------------------------
 
-class KingletApp : public CefApp, public CefBrowserProcessHandler {
+class GlasstideApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> r) override {
     r->AddCustomScheme(kScheme, CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE |
+                                    CEF_SCHEME_OPTION_DISPLAY_ISOLATED |
                                     CEF_SCHEME_OPTION_CORS_ENABLED | CEF_SCHEME_OPTION_FETCH_ENABLED);
   }
   void OnBeforeCommandLineProcessing(const CefString& type, CefRefPtr<CefCommandLine> c) override {
@@ -863,13 +952,13 @@ class KingletApp : public CefApp, public CefBrowserProcessHandler {
     return true;
   }
  private:
-  IMPLEMENT_REFCOUNTING(KingletApp);
+  IMPLEMENT_REFCOUNTING(GlasstideApp);
 };
 
 }  // namespace
 
-int KingletRun(const CefMainArgs& args, void* sandbox) {
-  CefRefPtr<KingletApp> app = new KingletApp;
+int GlasstideRun(const CefMainArgs& args, void* sandbox) {
+  CefRefPtr<GlasstideApp> app = new GlasstideApp;
   int code = CefExecuteProcess(args, app, sandbox);
   if (code >= 0) return code;
 
@@ -887,18 +976,20 @@ int KingletRun(const CefMainArgs& args, void* sandbox) {
   CefString(&s.root_cache_path) = data + "/engine";
   CefString(&s.cache_path) = data + "/engine/Default";
   s.persist_session_cookies = true;
-  s.background_color = g.bg;
+  s.background_color = 0;  // each surface sets its own; the floating one stays clear
   s.log_severity = LOGSEVERITY_ERROR;
   // First in the queue, so that the core knows its folders before the window reports in.
   CefCommandLine::ArgumentList a;
   cl->GetArguments(a);
-  Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform});
+  Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform,
+        cl->GetSwitchValue("update-feed").ToString()});
+  MarkRunning();
   if (!CefInitialize(args, s, app, sandbox)) return CefGetExitCode();
 
   auto bind = reinterpret_cast<void (*)(uint64_t)>(CoreSymbol("kl_bind"));
   auto core = reinterpret_cast<void (*)()>(CoreSymbol("kl_core"));
   auto filter = reinterpret_cast<void (*)()>(CoreSymbol("kl_filter"));
-  if (!bind || !core || !filter) { fprintf(stderr, "kinglet: the core library is missing\n"); return 2; }
+  if (!bind || !core || !filter) { fprintf(stderr, "glasstide: the core library is missing\n"); return 2; }
   bind(reinterpret_cast<uint64_t>(&kApi));
   std::thread ct([core] { core(); }), ft([filter] { filter(); });
   CefRunMessageLoop();
@@ -909,5 +1000,6 @@ int KingletRun(const CefMainArgs& args, void* sandbox) {
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
   g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear();
   CefShutdown();
+  if (!g.install.empty()) RunInstaller(g.install, g.reopen);
   return 0;
 }

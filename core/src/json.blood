@@ -1,5 +1,5 @@
 /// Small JSON helpers: `Obj` writes one object, `flat` reads one.
-namespace kinglet.json
+namespace glasstide.json
 
 pub struct Obj { priv out: std.bytes.Bytes, priv first: bool }
 

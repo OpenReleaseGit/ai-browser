@@ -1,0 +1,22 @@
+/* Pictures of open tabs. Used by the dock on a new tab and by the shelf that rises over a website. */
+#cards { display: flex; align-items: center; justify-content: safe center; gap: 14px; flex: 0 1 auto; min-width: 0; height: 100%; perspective: 1100px; overflow: hidden; padding: 0 26px; }
+.card { width: 184px; flex: 0 1 184px; min-width: 74px; position: relative; -webkit-app-region: no-drag; transform: rotateY(var(--turn, 0deg)) translateZ(var(--deep, 0)); text-align: center; }
+.moves .card { transition: transform .28s cubic-bezier(.2,.9,.3,1.2), opacity .2s; }
+.card .shot { height: 104px; border-radius: 12px; background: #0a1216 center top / cover no-repeat; box-shadow: 0 0 0 1px #d9f3ff2b, 0 12px 26px -10px #000c; display: grid; place-items: center; overflow: hidden; position: relative; }
+.card .shot .fav { width: 30px; height: 30px; font-size: 15px; border-radius: 8px; } .card .shot .drop { opacity: .9; }
+.card .shot.has > * { display: none; }
+.card .name { display: flex; align-items: center; justify-content: center; gap: 7px; margin-top: 9px; font-size: 12.500px; color: var(--soft); padding: 0 4px; height: 18px; }
+.card .name svg.i { width: 14px; height: 14px; }
+.card:hover { transform: translateY(-5px) scale(1.03); z-index: 2; } .card:hover .name { color: var(--ink); }
+.card.on { transform: translateY(-3px) scale(1.07); margin: 0 7px; z-index: 1; } .card.on .shot { box-shadow: 0 0 0 1.700px #f2fcff, 0 0 26px -4px #bfeaff66, 0 16px 30px -10px #000; } .card.on .name { color: var(--ink); font-weight: 550; }
+.card.asleep .shot { filter: saturate(.35) brightness(.72); }
+.card.sealed .shot { box-shadow: 0 0 0 1.500px var(--accent); }
+.card .x { position: absolute; top: 6px; right: 6px; width: 24px; height: 24px; border-radius: 50%; background: #05090bcc; color: #fff; display: grid; place-items: center; opacity: 0; z-index: 3; } .card .x svg { width: 13px; height: 13px; }
+.card:hover .x, .card .x:focus-visible { opacity: 1; } .card .x:hover { background: #000; }
+.card.born { opacity: 0; transform: translateY(24px) scale(.8); }
+.card.drag { z-index: 5; transition: none !important; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--press); border-top-color: var(--accent); flex: none; }
+.moves .spin { animation: spin .8s steps(24) infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.new { flex: 0 0 52px; min-width: 52px; width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; color: var(--ink); box-shadow: inset 0 0 0 1px #d9f3ff33; background: #d9f3ff0f; }
+.new:hover { background: #d9f3ff24; }

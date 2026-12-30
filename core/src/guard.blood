@@ -1,6 +1,6 @@
 /// Keeps secrets in and strangers' instructions out. Everything the assistant sends to OpenAI
 /// passes through `redact`, and everything it reads from a page passes through `fence`.
-namespace kinglet.guard
+namespace glasstide.guard
 
 pub struct Redacted { pub text: str, pub count: u64 }
 

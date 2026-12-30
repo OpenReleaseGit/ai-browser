@@ -12,7 +12,7 @@
 #include "include/cef_app.h"
 #include "platform.h"
 extern char** environ;
-int KingletRun(const CefMainArgs& args, void* sandbox);
+int GlasstideRun(const CefMainArgs& args, void* sandbox);
 const char kPlatform[] = "linux";
 static std::string Env(const char* k, const std::string& d = "") { auto v = getenv(k); return v ? v : d; }
 std::string ExeDir() {
@@ -21,11 +21,11 @@ std::string ExeDir() {
   std::string s(b, n > 0 ? n : 0);
   return s.substr(0, s.rfind('/'));
 }
-std::string DataDir() { return Env("XDG_CONFIG_HOME", Env("HOME") + "/.config") + "/kinglet"; }
+std::string DataDir() { return Env("XDG_CONFIG_HOME", Env("HOME") + "/.config") + "/glasstide"; }
 std::string DownloadsDir() { return Env("HOME") + "/Downloads"; }
 std::filesystem::path FsPath(const std::string& s) { return s; }
 void* CoreSymbol(const char* name) {
-  static void* lib = dlopen((ExeDir() + "/libkinglet_core.so").c_str(), RTLD_NOW);
+  static void* lib = dlopen((ExeDir() + "/libglasstide_core.so").c_str(), RTLD_NOW);
   if (!lib) { fprintf(stderr, "%s\n", dlerror()); return nullptr; }
   return dlsym(lib, name);
 }
@@ -70,5 +70,7 @@ int64_t Protect(int32_t, const uint8_t* in, size_t n, uint8_t* out, size_t cap) 
 int main(int argc, char** argv) {
   XSetErrorHandler([](Display*, XErrorEvent*) { return 0; });
   XSetIOErrorHandler([](Display*) { return 0; });
-  return KingletRun(CefMainArgs(argc, argv), nullptr);
+  return GlasstideRun(CefMainArgs(argc, argv), nullptr);
 }
+void MarkRunning() {}
+void RunInstaller(const std::string& path, bool reopen) { fprintf(stderr, "installer: %s reopen=%d\n", path.c_str(), reopen); }

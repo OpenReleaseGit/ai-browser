@@ -1,6 +1,6 @@
 /// Judges addresses, clipboard text and files. Pure functions: nothing here touches the network,
 /// so every check works offline and tells nobody what the person is doing.
-namespace kinglet.threat
+namespace glasstide.threat
 
 /// `score` runs from 0 to 100. 70 and up stops the page, 40 and up shows a caution.
 @derive(Eq, Show, std.Json)
@@ -122,13 +122,13 @@ pub fn judge_url(url: str) -> Risk {
     let u = try { std.url.parse(url)? } catch { _ => { return r } }
     if u.scheme != "http" && u.scheme != "https" { return r }
     let host = u.host.clone()
-    if kinglet.addr.is_local(host) || kinglet.addr.is_google(host) { return r }
+    if glasstide.addr.is_local(host) || glasstide.addr.is_google(host) { return r }
     if !u.userinfo.is_empty() { r.add(45, "The address hides a sign-in name before the real site ($host).") }
-    if kinglet.addr.is_ip(host) {
+    if glasstide.addr.is_ip(host) {
         r.add(30, "This site is a bare number (${host}), not a name anyone registered.")
         return r
     }
-    let site = kinglet.addr.site_of(host)
+    let site = glasstide.addr.site_of(host)
     let label = site.split(".")[0].clone()
     let shown = std.url.domain_to_unicode(label) ?? label.clone()
     let look = skeleton(shown)
@@ -249,7 +249,7 @@ pub fn judge_file(name: str, head: [u8], source: str) -> Risk {
     if is_script && r.score == 0 && !program { r.add(20, "It is a script.") }
     let from = judge_url(source)
     if from.score >= CAUTION { r.add(40, "It came from a site that looks suspicious.") }
-    if source.starts_with("http://") && program && !kinglet.addr.is_local(kinglet.addr.host_of(source)) { r.add(30, "It was sent without encryption, so it could have been swapped on the way.") }
+    if source.starts_with("http://") && program && !glasstide.addr.is_local(glasstide.addr.host_of(source)) { r.add(30, "It was sent without encryption, so it could have been swapped on the way.") }
     r
 }
 

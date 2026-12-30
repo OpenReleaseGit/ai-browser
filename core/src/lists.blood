@@ -1,22 +1,22 @@
 /// Filter lists from the web: kept on disk, refreshed once a day, handed to the filter thread.
-namespace kinglet.lists
+namespace glasstide.lists
 
 priv fn file_of(url: str) -> str { "lists/${std.hash.fnv1a(url)}.txt" }
 /// Malware lists stop pages too; ad lists only stop parts of pages.
 priv fn kind_of(url: str) -> str { if url.contains("urlhaus") || url.contains("malware") || url.contains("phishing") { "x" } else if url.contains("privacy") || url.contains("tracker") { "t" } else { "a" } }
 
-pub fn load(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+pub fn load(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let _ = try std.sys.Fs.make_dir_all("${a.data}/lists")
     for u in a.settings.get("shield.lists").lines() {
         if u.trim().is_empty() { continue }
         let text = a.read(file_of(u.trim()))
-        if !text.is_empty() { kinglet.bridge.send(["filter", "list", kind_of(u), text.clone()]) }
+        if !text.is_empty() { glasstide.bridge.send(["filter", "list", kind_of(u), text.clone()]) }
     }
     a.lists_at = std.num.parse_i64(a.read("lists/when").trim()) ?? 0
 }
 
-pub fn refresh(mut a: kinglet.app.App) needs { kinglet.app.Live } {
-    let now = kinglet.app.wall_s()
+pub fn refresh(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let now = glasstide.app.wall_s()
     if now - a.lists_at < 86400 { return }
     a.lists_at = now
     a.write("lists/when", "$now")
@@ -25,8 +25,8 @@ pub fn refresh(mut a: kinglet.app.App) needs { kinglet.app.Live } {
     }
 }
 
-pub fn arrived(mut a: kinglet.app.App, url: str, text: str) needs { kinglet.app.Live } {
+pub fn arrived(mut a: glasstide.app.App, url: str, text: str) needs { glasstide.app.Live } {
     if text.len() < 100 { return }
     a.write(file_of(url), text)
-    kinglet.bridge.send(["filter", "list", kind_of(url), text.clone()])
+    glasstide.bridge.send(["filter", "list", kind_of(url), text.clone()])
 }

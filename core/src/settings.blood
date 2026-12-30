@@ -1,6 +1,6 @@
 /// Every setting, in one table. The settings page, the assistant and the core all read it, so a
 /// setting added here appears everywhere at once.
-namespace kinglet.settings
+namespace glasstide.settings
 
 /// `kind` is `toggle`, `choice`, `text`, `lines` or `number`. `options` holds `value=Label` pairs
 /// split by `|` for a choice, and `min|max|step|unit` for a number.
@@ -21,9 +21,10 @@ priv fn words(key: str, group: str, label: str, help: str, kind: str, start: str
 
 pub fn all() -> Vec<Def> {
     [
-        choice("look.theme", "Appearance", "Theme", "", "system", "system=Match the computer|light=Light|dark=Dark"),
-        choice("look.accent", "Appearance", "Accent color", "", "flame", "flame=Flame|blue=Blue|green=Green|violet=Violet|slate=Slate"),
-        toggle("look.bookmarks", "Appearance", "Show the bookmarks bar", "", false),
+        choice("look.theme", "Appearance", "Theme", "Settings and other Glasstide pages. The dock is always dark glass.", "dark", "system=Match the computer|light=Light|dark=Dark"),
+        choice("look.accent", "Appearance", "Accent color", "", "lamp", "lamp=Lamp|blue=Blue|green=Green|violet=Violet|slate=Slate"),
+        choice("look.art", "Appearance", "Artwork", "Behind the dock and on new tabs.", "tide", "tide=Tide|ember=Ember|moss=Moss|plain=None"),
+        toggle("look.bookmarks", "Appearance", "Show bookmarks in the dock", "", false),
         toggle("look.home", "Appearance", "Show the home button", "", false),
         toggle("look.motion", "Appearance", "Animations", "Turn off for a still interface.", true),
         toggle("look.greeting", "Appearance", "Show the clock on the new tab page", "", true),
@@ -63,7 +64,9 @@ pub fn all() -> Vec<Def> {
 
         toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
         words("ai.model", "Assistant", "OpenAI model", "Any model your key can use with the Responses API.", "text", "gpt-6.2-sol"),
+        words("ai.server", "Assistant", "Server address", "OpenAI, or another server that speaks its Responses API.", "text", "https://api.openai.com/v1"),
         choice("ai.freedom", "Assistant", "What it may do by itself", "It always asks before paying, sending, deleting, or using passwords.", "risky", "all=Ask before every action|risky=Ask before risky actions|read=Only read, never act"),
+        toggle("ai.terms", "Assistant", "Offer to read terms and policies", "When a page shows terms of service, a privacy policy or a sign-up that links to them. Nothing is sent to OpenAI until you say yes.", true),
         toggle("ai.redact", "Assistant", "Hide secrets before sending", "Card numbers, keys and tokens are removed on this computer before anything goes to OpenAI.", true),
         toggle("ai.history", "Assistant", "May search my history", "", true),
         toggle("ai.files", "Assistant", "May read files I downloaded", "", true),
@@ -73,6 +76,9 @@ pub fn all() -> Vec<Def> {
         words("files.folder", "Downloads", "Save files to", "Empty means the computer's Downloads folder.", "text", ""),
         toggle("files.ask", "Downloads", "Ask where to save each file", "", false),
 
+        toggle("update.auto", "Updates", "Update by itself", "Downloads new versions in the background and installs them when you quit. Every download must match its published SHA-256.", true),
+        number("update.every", "Updates", "Check every", "", "1", "1|24|1|hours"),
+
         toggle("private.history", "Privacy", "Remember the pages I visit", "", true),
         toggle("private.clear", "Privacy", "Clear cookies and history when I quit", "", false),
     ]
@@ -80,7 +86,7 @@ pub fn all() -> Vec<Def> {
 
 pub struct Store { priv values: Map<str, str> }
 
-pub fn Store.load(text: str) -> Store { Store { values: kinglet.json.flat(text) } }
+pub fn Store.load(text: str) -> Store { Store { values: glasstide.json.flat(text) } }
 
 pub fn Store.get(s: Store, key: str) -> str {
     if s.values.get_view(key) is .Some(v) { return v.to_owned() }
@@ -113,7 +119,7 @@ priv fn in_range(value: str, options: str) -> bool {
 }
 
 pub fn Store.encode(s: Store) -> str {
-    let o = kinglet.json.Obj.new()
+    let o = glasstide.json.Obj.new()
     s.values.for_each { k, v => o.text(k, v) }
     o.end()
 }
@@ -122,7 +128,7 @@ pub fn Store.encode(s: Store) -> str {
 pub fn Store.describe(s: Store) -> str {
     let rows: Vec<str> = []
     for d in all() {
-        let o = kinglet.json.Obj.new()
+        let o = glasstide.json.Obj.new()
         o.text("key", d.key)
         o.text("group", d.group)
         o.text("label", d.label)
@@ -132,7 +138,7 @@ pub fn Store.describe(s: Store) -> str {
         o.text("value", s.get(d.key))
         rows.push(o.end())
     }
-    kinglet.json.list(rows)
+    glasstide.json.list(rows)
 }
 
 test "settings keep only values that make sense" {

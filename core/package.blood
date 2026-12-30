@@ -1,5 +1,5 @@
 Package {
-    name: "kinglet"
+    name: "glasstide"
     src: "src"
     ffi: Ffi {
         symbols: ["kb_*", "kl_*"]

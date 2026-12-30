@@ -3,18 +3,18 @@ let s = { tabs: [] }, at = -1, rows = [], timer = 0, kind = '';
 const box = $('#in');
 const close = () => send('pop_close');
 const act = (t, more) => () => { close(); send(t, more); };
-const go = (page) => act('open', { url: `kinglet://${page}/` });
+const go = (page) => act('open', { url: `glasstide://${page}/` });
 const row = (pic, words, f, extra) => h('button.r', { onclick: f }, typeof pic === 'string' ? icon(pic) : pic, h('span.grow.cut', null, words), extra && (typeof extra === 'string' ? h('kbd', null, extra) : extra));
 const sep = () => h('div.sep');
 const flip = (on, f) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 function show(cls, ...kids) {
   document.documentElement.className = document.documentElement.className.replace(/danger|warning/g, '').trim();
   if (cls === 'danger' || cls === 'warning') document.documentElement.classList.add(cls);
-  box.className = cls; box.replaceChildren(...kids);
+  box.className = 'lens ' + cls; box.replaceChildren(...kids);
   fit();
 }
 let tall = 0;
-const fit = () => requestAnimationFrame(() => { tall = Math.min(Math.ceil(box.getBoundingClientRect().height), 640); if (kind) send('pop_size', { h: String(tall) }); });
+const fit = () => requestAnimationFrame(() => { tall = Math.min(Math.ceil(box.getBoundingClientRect().height) + 12, 700); if (kind) send('pop_size', { h: String(tall) }); });
 
 const DRAW = {
   suggest(m) {
@@ -29,7 +29,7 @@ const DRAW = {
   },
   menu() {
     const z = s.zoom || 0, pct = Math.round(Math.pow(1.2, z * 0.5) * 100);
-    show('', row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
+    show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
       row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
       row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), sep(),
@@ -41,6 +41,7 @@ const DRAW = {
     show('', row('reload', 'Reload', act('reload', { id: t.id })), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
       row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
   },
+  shelf() { if (!$('#cards')) show('shelf', h('div', { id: 'cards', role: 'tablist' })); drawCards(s.tabs, s.active); },
   tabs() {
     const q = h('input', { placeholder: 'Find an open tab', style: 'width:100%;height:36px;border:0;background:none;padding:0 10px;font-size:14px', 'aria-label': 'Find an open tab' }), list = h('div.s');
     let hits = [], n = 0;
@@ -56,24 +57,33 @@ const DRAW = {
     show('', q, sep(), list); draw(); setTimeout(() => q.focus(), 30);
   },
   site(m) {
-    if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Kinglet page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
+    if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Glasstide page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
     const bad = m.risk.score >= 70, warn = m.risk.score >= 40, fact = (pic, words, cls) => h('div' + (cls ? '.' + cls : ''), null, icon(pic), h('span', null, words));
     show('', h('div.p', null, h('h3', null, m.host), h('div.facts', null,
       m.secure ? fact('lock', 'The connection is encrypted') : fact('open', 'Not encrypted. Others on the network can read this page', 'warn'),
       warn ? m.risk.reasons.map((r) => fact('alert', r, bad ? 'bad' : 'warn')) : fact('check', 'The address has no signs of a fake site'),
       m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : '')),
       !m.google && h('div.r', { style: 'padding:4px 0;margin-top:8px' }, h('span.grow', null, 'Block ads and trackers here'), flip(!m.trusted, (on) => { send('trust', { site: m.site, on: !on }); close(); }))),
-      sep(), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => { close(); if (!s.panel) send('panel'); send('ai_ask', { text: 'Is this site safe? Tell me what you can see.' }); }));
+      sep(), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
   },
   permission(m) {
     const say = (ok) => () => send('permission', { id: m.id, ok });
     show('', h('div.p', null, h('h3', null, `${m.site} wants to ${m.what}`), h('p', null, 'Say yes only if you expected this.'), h('div.acts', null, h('button.btn.main', { onclick: say(true) }, 'Allow'), h('button.btn', { onclick: say(false) }, 'Block'))));
   },
   alert(m) {
-    const b = bird(44), a = m.alert;
+    const b = drop(46), a = m.alert;
     b.set('ask');
     show(a.level, h('div.al', null, b, h('div.grow', null, h('h3', null, a.title), h('p', null, a.detail)), iconBtn('x', 'Dismiss', () => { send('hush'); close(); })));
     timer = setTimeout(close, a.level === 'danger' ? 14000 : 8000);
+  },
+  terms(m) {
+    const b = drop(46), yes = (mark) => () => send('terms_read', { mark });
+    b.set('ask');
+    show('', h('div.al', null, b, h('div.grow', null, h('h3', null, m.link ? 'Before you agree, want me to read it?' : 'Want me to read this for you?'),
+      h('p', null, m.link ? `This page asks you to accept the ${m.name} of ${m.site}. ` : `This is the ${m.name} of ${m.site}. `, 'I can point out anything worrying, in plain words.'),
+      h('div.acts', null, h('button.btn.main', { onclick: yes(true) }, 'Look it over'), h('button.btn', { onclick: yes(false) }, 'Just summarize')),
+      h('button.quiet', { onclick: () => send('terms_never') }, 'Never on this site')), iconBtn('x', 'Not now', close)));
+    timer = setTimeout(close, 30000);
   },
   downloads(m) {
     const live = m.files.slice(0, 6);
@@ -88,10 +98,14 @@ const DRAW = {
     show('', ...(m.list.length ? m.list.map((x) => row('puzzle', x.name, x.popup ? act('extension_open', { ext: x.id, page: x.popup }) : go('extensions'), h('span.pow.' + x.power, null, { low: 'Sees little', medium: 'Sees some', high: 'Sees a lot' }[x.power]))) : [h('div.p', null, h('p', null, 'No extensions installed.'))]), sep(), row('puzzle', 'Manage extensions', go('extensions')));
   },
 };
-on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); });
-on('pop', (m) => { clearTimeout(timer); if (m.kind !== kind) at = -1; kind = m.kind; DRAW[kind]?.(m); });
+on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'shelf') DRAW.shelf(); });
+let away = 0;
+document.documentElement.addEventListener('pointerenter', () => { clearTimeout(away); if (kind === 'shelf') send('shelf_in'); });
+document.documentElement.addEventListener('pointerleave', () => { if (kind === 'shelf') away = setTimeout(() => send('shelf_out'), 280); });
+window.picked = () => send('shelf_out');
+on('pop', (m) => { clearTimeout(timer); if (kind === 'shelf' && m.kind !== 'shelf') cards.clear(); if (m.kind !== kind) at = -1; kind = m.kind; DRAW[kind]?.(m); });
 on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
-on('pop_closed', () => { kind = ''; at = -1; clearTimeout(timer); box.replaceChildren(); });
+on('pop_closed', () => { kind = ''; at = -1; clearTimeout(timer); cards.clear(); box.replaceChildren(); });
 on('suggest_key', (m) => {
   if (kind !== 'suggest' || !rows.length) return;
   at = (at + +m.by + rows.length) % rows.length;

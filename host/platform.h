@@ -13,6 +13,8 @@ void* CoreSymbol(const char* name);
 bool NoSandboxWanted(bool asked);
 void Speak(const std::string& text, int rate, int volume);  // rate -10..10, volume 0..100
 void Hush();
+void MarkRunning();  // lets the installer see that a copy is open
+void RunInstaller(const std::string& path, bool reopen);
 void CopyText(const std::string& text);
 void OpenInFiles(const std::string& path);
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

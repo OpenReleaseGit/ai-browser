@@ -1,8 +1,8 @@
 /// Installed browser extensions, and what each one is able to see.
-namespace kinglet.plugins
+namespace glasstide.plugins
 
 /// Reads the engine's extension folder: `Extensions/<id>/<version>/manifest.json`.
-pub fn list(a: kinglet.app.App) -> str needs { std.sys.Fs } {
+pub fn list(a: glasstide.app.App) -> str needs { std.sys.Fs } {
     let out: Vec<str> = []
     let root = "${a.data}/engine/Default/Extensions"
     for d in std.sys.Fs.list(root) ?? [] {
@@ -11,29 +11,29 @@ pub fn list(a: kinglet.app.App) -> str needs { std.sys.Fs } {
         for v in std.sys.Fs.list("$root/${d.name}") ?? [] { if v.name > newest { newest = v.name.clone() } }
         if newest.is_empty() { continue }
         let dir = "$root/${d.name}/$newest"
-        let m = kinglet.json.flat(std.sys.Fs.read_text("$dir/manifest.json") ?? "{}")
-        let o = kinglet.json.Obj.new()
+        let m = glasstide.json.flat(std.sys.Fs.read_text("$dir/manifest.json") ?? "{}")
+        let o = glasstide.json.Obj.new()
         o.text("id", d.name)
         o.text("name", local_name(dir, m))
-        o.text("version", kinglet.json.get(m, "version"))
-        let action = kinglet.json.flat(kinglet.json.get(m, if m.contains("action") { "action" } else { "browser_action" }))
-        o.text("popup", kinglet.json.get(action, "default_popup"))
-        let r = judge(kinglet.json.get(m, "permissions"), "${kinglet.json.get(m, "host_permissions")} ${kinglet.json.get(m, "content_scripts")}")
+        o.text("version", glasstide.json.get(m, "version"))
+        let action = glasstide.json.flat(glasstide.json.get(m, if m.contains("action") { "action" } else { "browser_action" }))
+        o.text("popup", glasstide.json.get(action, "default_popup"))
+        let r = judge(glasstide.json.get(m, "permissions"), "${glasstide.json.get(m, "host_permissions")} ${glasstide.json.get(m, "content_scripts")}")
         o.text("power", r.0)
         o.raw("can", std.json.encode(r.1))
         out.push(o.end())
     }
-    kinglet.json.list(out)
+    glasstide.json.list(out)
 }
 
 /// `__MSG_name__` stands for a line in the extension's own language files.
 priv fn local_name(dir: str, m: Map<str, str>) -> str needs { std.sys.Fs } {
-    let n = kinglet.json.get(m, "name")
+    let n = glasstide.json.get(m, "name")
     if !n.starts_with("__MSG_") { return n }
     let key = std.text.ascii_lower_str(n[6..n.len() - 2].clone())
-    let lang = kinglet.json.get(m, "default_locale")
-    let all = kinglet.json.flat(std.sys.Fs.read_text("$dir/_locales/$lang/messages.json") ?? "{}")
-    for k in all.keys() { if std.text.ascii_lower_str(k) == key { return kinglet.json.get(kinglet.json.flat(kinglet.json.get(all, k)), "message") } }
+    let lang = glasstide.json.get(m, "default_locale")
+    let all = glasstide.json.flat(std.sys.Fs.read_text("$dir/_locales/$lang/messages.json") ?? "{}")
+    for k in all.keys() { if std.text.ascii_lower_str(k) == key { return glasstide.json.get(glasstide.json.flat(glasstide.json.get(all, k)), "message") } }
     "Extension"
 }
 
@@ -48,10 +48,10 @@ pub fn judge(permissions: str, hosts: str) -> (str, Vec<str>) {
     (if high { "high" } else if can.len() > 0 { "medium" } else { "low" }, can)
 }
 
-pub fn tell(a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
-    let o = kinglet.json.Obj.of("extensions")
+pub fn tell(a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("extensions")
     o.raw("list", list(a))
-    kinglet.app.to_page(who, o.end())
+    glasstide.app.to_page(who, o.end())
 }
 
 test "extension power" {

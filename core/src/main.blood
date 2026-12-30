@@ -1,64 +1,65 @@
 /// Where the host enters. It starts one thread in each function and they share nothing.
-namespace kinglet
+namespace glasstide
 
 /// The host calls this once, before it starts the two threads below.
 @export("kl_bind")
-pub fn bind(api: u64) { provide { kinglet.bridge.Host } { kinglet.bridge.Host.bind(api) } }
+pub fn bind(api: u64) { provide { glasstide.bridge.Host } { glasstide.bridge.Host.bind(api) } }
 
 /// Everything the browser decides. Sleeps until something happens.
 @export("kl_core")
 pub fn core_thread() {
-    provide { kinglet.app.Live } {
-        let a = kinglet.app.App.new()
-        while kinglet.bridge.next_event(patience(a)) is .Some(m) {
+    provide { glasstide.app.Live } {
+        let a = glasstide.app.App.new()
+        while glasstide.bridge.next_event(patience(a)) is .Some(m) {
             // Take what has queued up before drawing, so that a burst costs one redraw.
             let n: u64 = 0
             while m.len() > 0 {
-                kinglet.core.event(mut a, m)
+                glasstide.core.event(mut a, m)
                 n += 1
                 if n >= 64 { break }
-                let .Some(more) = kinglet.bridge.next_event(0) else { break }
+                let .Some(more) = glasstide.bridge.next_event(0) else { break }
                 m = more
             }
-            kinglet.core.settle(mut a)
+            glasstide.core.settle(mut a)
         }
     }
 }
 
-priv fn patience(a: kinglet.app.App) -> i64 needs { std.sys.Clock } {
-    let w = kinglet.helper.wait_ms(a)
+priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
+    let w = glasstide.helper.wait_ms(a)
+    if a.shot_due > 0 { return std.num.min(w, 750) }
     if a.save_session || a.save_visits { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
 }
 
 /// Answers "may this request leave?" for every request a page makes.
 @export("kl_filter")
 pub fn filter_thread() {
-    provide { kinglet.bridge.Host } {
-        let r = kinglet.filter.Rules.new()
+    provide { glasstide.bridge.Host } {
+        let r = glasstide.filter.Rules.new()
         let accepted: Map<str, bool> = Map.new()
         let sites = true
-        while kinglet.bridge.next_request(60000) is .Some(m) {
+        while glasstide.bridge.next_request(60000) is .Some(m) {
             if m.len() < 2 { continue }
             match m[0] {
                 "req" => {
                     let id = std.num.parse_u64(m[1]) ?? 0
-                    if m.len() < 6 { kinglet.bridge.Host.verdict(id, 0, []); continue }
+                    if m.len() < 6 { glasstide.bridge.Host.verdict(id, 0, []); continue }
                     let nav = m[5] == "0"
                     if nav && sites {
-                        let host = kinglet.addr.host_of(m[3])
-                        if !accepted.contains(host) && kinglet.threat.judge_url(m[3]).score >= kinglet.threat.STOP {
-                            kinglet.bridge.Host.verdict(id, 2, "lookalike")
+                        let host = glasstide.addr.host_of(m[3])
+                        if !accepted.contains(host) && glasstide.threat.judge_url(m[3]).score >= glasstide.threat.STOP {
+                            glasstide.bridge.Host.verdict(id, 2, "lookalike")
                             continue
                         }
                     }
                     match r.decide(m[3], m[4], nav) {
-                        .Allow => kinglet.bridge.Host.verdict(id, 0, [])
-                        .AllowSignal => kinglet.bridge.Host.verdict(id, 1, [])
+                        .Allow => glasstide.bridge.Host.verdict(id, 0, [])
+                        .AllowSignal => glasstide.bridge.Host.verdict(id, 1, [])
                         .Block { why } => {
-                            if nav && accepted.contains(kinglet.addr.host_of(m[3])) { kinglet.bridge.Host.verdict(id, 0, []) }
-                            else { kinglet.bridge.Host.verdict(id, 2, why) }
+                            if nav && accepted.contains(glasstide.addr.host_of(m[3])) { glasstide.bridge.Host.verdict(id, 0, []) }
+                            else { glasstide.bridge.Host.verdict(id, 2, why) }
                         }
-                        .Instead { url } => kinglet.bridge.Host.verdict(id, 3, url)
+                        .Instead { url } => glasstide.bridge.Host.verdict(id, 3, url)
                     }
                 }
                 "set" => {

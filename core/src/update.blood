@@ -1,0 +1,225 @@
+/// Keeps Glasstide up to date. It looks for a newer release every hour, downloads the installer in the
+/// background, and uses it only when its SHA-256 matches the one published with the release.
+namespace glasstide.update
+
+pub const HOME: str = "https://github.com/OpenReleaseGit/ai-browser/releases"
+
+pub struct Update {
+    /// The version that is running, or `dev` for a build that was never released.
+    pub mine: str = "dev"
+    /// Where the news comes from. Only a test on this computer can point it elsewhere.
+    pub feed: str = ""
+    /// Whether an installer put this copy here. A portable copy only hears about updates.
+    pub installed: bool = false
+    /// `idle`, `checking`, `current`, `available`, `loading`, `ready` or `failed`.
+    pub state: str = "idle"
+    pub version: str = ""
+    pub note: str = ""
+    pub checked_at: i64 = 0
+    pub url: str = ""
+    pub sha: str = ""
+    pub size: i64 = 0
+    pub percent: i64 = 0
+    /// The person asked, so tell them the outcome and download even when that is not automatic.
+    pub asked: bool = false
+}
+
+priv fn numbers(v: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in v.split(".") {
+        let n = try { std.num.parse_u64(p)? } catch { _ => { return [] } }
+        out.push(n)
+    }
+    out
+}
+
+/// Whether `a` is a later version than `b`. Anything that is not digits and dots is never later.
+pub fn newer(a: str, b: str) -> bool {
+    let x = numbers(a)
+    let y = numbers(b)
+    if x.len() == 0 || y.len() == 0 { return false }
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p: u64 = if i < x.len() { x[i] } else { 0 }
+        let q: u64 = if i < y.len() { y[i] } else { 0 }
+        if p != q { return p > q }
+    }
+    false
+}
+
+priv fn lower_hex(s: str) -> bool {
+    for i in 0..s.len() { if !"0123456789abcdef".contains(s[i..i + 1]) { return false } }
+    true
+}
+
+/// What a release says about itself, or why it cannot be trusted.
+pub fn read_news(text: str, testing: bool) -> Result<Update, str> {
+    let v = glasstide.json.flat(text)
+    let u = Update { version: glasstide.json.get(v, "version"), url: glasstide.json.get(v, "url"), sha: glasstide.json.get(v, "sha256"), size: glasstide.json.int(v, "size") }
+    if numbers(u.version).len() == 0 { return .Err("The update information could not be read.") }
+    if u.sha.len() != 64 || !lower_hex(u.sha) { return .Err("The update came without a proper SHA-256.") }
+    if !testing && u.url != "$HOME/download/v${u.version}/GlasstideSetup.exe" { return .Err("The update pointed somewhere it should not.") }
+    if u.size < 1 || u.size > 1000000000 { return .Err("The update has an impossible size.") }
+    .Ok(u)
+}
+
+priv fn folder(a: glasstide.app.App) -> str { "${a.data}/update" }
+priv fn file(a: glasstide.app.App) -> str { "${folder(a)}/GlasstideSetup.exe" }
+
+pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
+    let mine = (std.sys.Fs.read_text("${a.ui}/version.txt") ?? "").trim()
+    if !mine.is_empty() { a.update.mine = mine }
+    let testing = feed.starts_with("http://localhost:") || feed.starts_with("http://127.0.0.1:")
+    a.update.feed = if testing { feed.clone() } else { "$HOME/latest/download/latest.json" }
+    a.update.installed = (a.platform == "windows" && (std.sys.Fs.exists("${a.ui}/../unins000.exe") ?? false)) || (testing && a.platform != "windows")
+    // An installer that was downloaded last time but never used is checked again before it is trusted.
+    let left = glasstide.json.flat(a.read("update/ready.json"))
+    let v = glasstide.json.get(left, "version")
+    if v.is_empty() { return }
+    if newer(v, a.update.mine) && a.update.installed && sha_of(file(a)) == glasstide.json.get(left, "sha256") {
+        a.update.version = v
+        ready(mut a)
+    } else { let _ = try std.sys.Fs.remove_tree(folder(a)) }
+}
+
+/// Called every few seconds.
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.update.mine == "dev" || !a.settings.on("update.auto") { return }
+    if a.update.state == "checking" || a.update.state == "loading" { return }
+    if glasstide.app.wall_s() - a.update.checked_at >= a.settings.num("update.every") * 3600 { check(mut a, false) }
+}
+
+pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live } {
+    a.update.asked = asked || a.update.asked
+    if a.update.state == "checking" || a.update.state == "loading" { return }
+    a.update.checked_at = glasstide.app.wall_s()
+    if a.update.mine == "dev" { say(mut a, "failed", "This copy was built by hand, so it does not update itself."); return }
+    if a.update.state != "ready" { a.update.state = "checking"; tell(a) }
+    let _ = a.fetch("update", "GET", a.update.feed, "", "")
+}
+
+pub fn arrived(mut a: glasstide.app.App, status: i64, text: str) needs { glasstide.app.Live } {
+    let was_ready = a.update.state == "ready"
+    if status != 200 {
+        if !was_ready { say(mut a, "failed", if status == 404 { "No update information is published yet." } else { "Could not reach the update server. I will try again later." }) }
+        return
+    }
+    let news = match read_news(text, !a.update.feed.starts_with(HOME)) {
+        .Ok(u) => u
+        .Err(why) => { if !was_ready { say(mut a, "failed", why) }; return }
+    }
+    if !newer(news.version, if was_ready { a.update.version } else { a.update.mine }) {
+        if !was_ready { say(mut a, "current", "") }
+        return
+    }
+    a.update.version = news.version
+    a.update.url = news.url
+    a.update.sha = news.sha
+    a.update.size = news.size
+    if a.update.installed && (a.update.asked || a.settings.on("update.auto")) { download(mut a) } else { say(mut a, "available", "") }
+}
+
+pub fn download(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.update.url.is_empty() || a.update.state == "loading" { return }
+    glasstide.bridge.send(["install", "", ""])
+    let _ = try std.sys.Fs.remove_tree(folder(a))
+    let _ = try std.sys.Fs.make_dir_all(folder(a))
+    a.update.percent = 0
+    a.update.state = "loading"
+    let id = glasstide.app.n(a.next_net)
+    a.next_net += 1
+    a.nets.insert(id.clone(), "update_file")
+    glasstide.bridge.send(["net_file", id, a.update.url.clone(), "${file(a)}.part"])
+    tell(a)
+}
+
+pub fn progress(mut a: glasstide.app.App, got: i64) needs { glasstide.app.Live } {
+    let p = std.num.clamp(got * 100 / std.num.max(a.update.size, 1), 0, 100)
+    if a.update.state == "loading" && p != a.update.percent { a.update.percent = p; tell(a) }
+}
+
+pub fn landed(mut a: glasstide.app.App, status: i64) needs { glasstide.app.Live } {
+    let part = "${file(a)}.part"
+    let sha = if status == 200 { sha_of(part) } else { "" }
+    if sha != a.update.sha || sha.is_empty() {
+        let _ = try std.sys.Fs.remove_tree(folder(a))
+        if status == 200 { a.alert("warning", "update", "I threw away a bad update", "The file did not match its published SHA-256, so I deleted it. Nothing was installed.", "") }
+        say(mut a, "failed", if status == 200 { "The download did not match its published SHA-256, so I deleted it." } else { "The download stopped. I will try again later." })
+        return
+    }
+    let _ = try std.sys.Fs.rename(part, file(a))
+    let o = glasstide.json.Obj.new()
+    o.text("version", a.update.version)
+    o.text("sha256", sha)
+    a.write("update/ready.json", o.end())
+    ready(mut a)
+}
+
+/// Quitting now installs it. `apply` does that at once and opens Glasstide again.
+priv fn ready(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    glasstide.bridge.send(["install", file(a), "0"])
+    say(mut a, "ready", "")
+}
+
+pub fn apply(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.update.state != "ready" { return }
+    glasstide.bridge.send(["install", file(a), "1"])
+    glasstide.bridge.send(["win", "close"])
+}
+
+priv fn say(mut a: glasstide.app.App, state: str, note: str) needs { glasstide.app.Live } {
+    a.update.state = state.clone()
+    a.update.note = note.clone()
+    a.update.asked = false
+    a.changed = true
+    tell(a)
+}
+
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("update")
+    o.text("mine", a.update.mine)
+    o.text("state", a.update.state)
+    o.text("version", a.update.version)
+    o.text("note", a.update.note)
+    o.num("percent", a.update.percent)
+    o.num("checked", a.update.checked_at)
+    o.flag("installed", a.update.installed)
+    a.to_all(o.end())
+}
+
+/// The SHA-256 of a file in lowercase hex, or nothing when it cannot be read to the end.
+priv fn sha_of(path: str) -> str needs { std.sys.Fs } {
+    let h = std.crypto.Sha256.new()
+    let at: u64 = 0
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let total = std.sys.Fs.size(fd)?
+        while at < total {
+            let part = std.bytes.Bytes.new()
+            let n = std.sys.Fs.read_at(fd, at, 1048576, mut part)?
+            if n == 0 { return "" }
+            h.update(part.into_vec())
+            at += n
+        }
+    } catch { std.sys.IoError { .. } => { return "" } }
+    if at == 0 { return "" }
+    std.enc.hex_32(h.finish())
+}
+
+test "versions compare by number, not by letter" {
+    assert newer("0.1.10", "0.1.9") && newer("1.0", "0.9.9") && newer("0.1.9.1", "0.1.9")
+    assert !newer("0.1.9", "0.1.9") && !newer("0.1.9", "0.1.10") && !newer("0.1.0", "0.1")
+    assert !newer("latest", "0.1") && !newer("9.9", "dev") && !newer("", "0.1")
+}
+
+test "an update is refused unless it says exactly what it is" {
+    let sha = "ab".repeat(32)
+    let good = "{\"version\":\"0.1.9\",\"sha256\":\"$sha\",\"size\":140,\"url\":\"$HOME/download/v0.1.9/GlasstideSetup.exe\"}"
+    assert read_news(good, false).is_ok()
+    assert read_news(good.replace(sha, "ab"), false).is_err()
+    assert read_news(good.replace(sha, "AB".repeat(32)), false).is_err()
+    assert read_news(good.replace("OpenReleaseGit", "OpenReleaseGlt"), false).is_err()
+    assert read_news(good.replace("v0.1.9", "v0.1.8"), false).is_err()
+    assert read_news(good.replace("140", "0"), false).is_err()
+    assert read_news("<html>Not found</html>", false).is_err()
+}

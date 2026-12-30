@@ -1,36 +1,39 @@
 /// The main loop's two halves: what the engine reports, and what the person does in our own pages.
-namespace kinglet.core
+namespace glasstide.core
 
 priv fn at(m: Vec<str>, i: u64) -> str { if i < m.len() { m[i].clone() } else { "" } }
 
 // ---- from the engine ----
 
-pub fn event(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
     let kind = at(m, 0)
     if kind == "hello" { hello(mut a, m); return }
     if kind == "ui" { from_page(mut a, at(m, 1), at(m, 2)); return }
     if kind == "net_data" { net_data(mut a, at(m, 1), at(m, 2)); return }
-    if kind == "net_done" { net_done(mut a, at(m, 1), kinglet_int(at(m, 2)), kinglet_int(at(m, 3))); return }
+    if kind == "net_got" { glasstide.update.progress(mut a, glasstide_int(at(m, 2))); return }
+    if kind == "net_done" { net_done(mut a, at(m, 1), glasstide_int(at(m, 2)), glasstide_int(at(m, 3))); return }
     if kind == "window" { a.layout(); return }
     if kind == "bounds" {
-        a.window_w = kinglet_int(at(m, 1))
+        let w = glasstide_int(at(m, 1))
+        let h = glasstide_int(at(m, 2))
+        if w != a.window_w || h != a.window_h { a.window_w = w; a.window_h = h; a.changed = true; if a.pop != "alert" { a.close_pop() } }
         let max = at(m, 3) == "1"
         if max != a.maximized { a.maximized = max; a.changed = true }
         return
     }
     if kind == "key" { key(mut a, at(m, 1)); return }
-    if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(kinglet.addr.from_input(at(m, 1), kinglet.memory.engine(a)), true, false, 0) }; return }
-    if kind == "dl_begin" || kind == "dl" { kinglet.files.event(mut a, m); return }
+    if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(glasstide.addr.from_input(at(m, 1), glasstide.memory.engine(a)), true, false, 0) }; return }
+    if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
-    let id = kinglet.app.id_of(at(m, 1))
+    let id = glasstide.app.id_of(at(m, 1))
     if kind == "perm" { permission(mut a, m); return }
     if kind == "tab_adopted" {
         // A pop-up the engine made itself, such as a Google sign-in window.
-        let opener = kinglet.app.id_of(at(m, 2))
+        let opener = glasstide.app.id_of(at(m, 2))
         if a.at(id).is_none() {
             let seal = if a.at(opener) is .Some(o) { a.tabs[o].sealed } else { false }
-            a.tabs.push(kinglet.app.Tab { id, opener, seen: kinglet.app.now_ms(), sealed: seal, ready: true })
+            a.tabs.push(glasstide.app.Tab { id, opener, seen: glasstide.app.now_ms(), sealed: seal, ready: true })
         }
         prepare(mut a, id)
         a.show(id)
@@ -41,38 +44,51 @@ pub fn event(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
         "tab_ready" => { a.tabs[i].ready = true; prepare(mut a, id); push(a) }
         "tab_closed" => { if !a.tabs[i].asleep { a.close(id) } }
         "url" => arrived(mut a, i, at(m, 2))
-        "title" => { a.tabs[i].title = at(m, 2); if !a.tabs[i].sealed { let u = a.tabs[i].url.clone(); kinglet.memory.retitle(mut a, u, at(m, 2)) }; a.changed = true }
+        "title" => { a.tabs[i].title = at(m, 2); if !a.tabs[i].sealed { let u = a.tabs[i].url.clone(); glasstide.memory.retitle(mut a, u, at(m, 2)) }; a.changed = true }
         "favicon" => { a.tabs[i].icon = at(m, 2); a.changed = true }
         "loading" => {
             a.tabs[i].loading = at(m, 2) == "1"
             a.tabs[i].back = at(m, 3) == "1"
             a.tabs[i].forward = at(m, 4) == "1"
-            if !a.tabs[i].loading { a.tabs[i].seen = kinglet.app.now_ms() }
+            if !a.tabs[i].loading { a.tabs[i].seen = glasstide.app.now_ms(); a.shot_due = glasstide.app.now_ms() + 700 }
             a.changed = true
         }
         "load_error" => failed(mut a, id, at(m, 2), at(m, 4))
         "cert" => failed(mut a, id, at(m, 2), at(m, 3))
         "blocked" => blocked(mut a, i, at(m, 2), at(m, 3), at(m, 4) == "1")
         "capture" => { a.tabs[i].live = at(m, 2) == "1" || at(m, 3) == "1"; a.changed = true }
-        "open" => { if kinglet.addr.host_of(at(m, 2)) != "" { let seal = a.tabs[i].sealed; let _ = a.open(at(m, 2), at(m, 3) != "1", seal, id) } }
+        "open" => { if glasstide.addr.host_of(at(m, 2)) != "" { let seal = a.tabs[i].sealed; let _ = a.open(at(m, 2), at(m, 3) != "1", seal, id) } }
         "open_sealed" => { let _ = a.open(at(m, 2), true, true, id) }
-        "search" => { let u = kinglet.memory.engine(a).replace("%s", encoded(at(m, 2))); let _ = a.open(u, true, false, id) }
-        "ask" => { a.panel = true; a.layout(); let o = kinglet.json.Obj.of("quote"); o.text("text", at(m, 2)); a.ai.heard = o.end(); kinglet.app.to_page("panel", a.ai.heard) }
-        "popup_blocked" => { let o = kinglet.json.Obj.of("popup_blocked"); o.text("url", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
-        "external" => { let o = kinglet.json.Obj.of("external"); o.text("url", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
-        "find" => { let o = kinglet.json.Obj.of("found"); o.num("at", kinglet_int(at(m, 2))); o.num("of", kinglet_int(at(m, 3))); kinglet.app.to_page("bar", o.end()) }
-        "status" => { let o = kinglet.json.Obj.of("status"); o.text("text", at(m, 2)); kinglet.app.to_page("bar", o.end()) }
-        "crashed" => { a.tabs[i].loading = false; a.go(id, "kinglet://error/?code=crash&url=${encoded(a.tabs[i].url)}") }
-        "cdp_result" => { let _ = kinglet.helper.page_answered(mut a, kinglet.app.id_of(at(m, 2)), at(m, 3) == "1", at(m, 4)) }
+        "search" => { let u = glasstide.memory.engine(a).replace("%s", encoded(at(m, 2))); let _ = a.open(u, true, false, id) }
+        "ask" => { a.panel = true; a.layout(); let o = glasstide.json.Obj.of("quote"); o.text("text", at(m, 2)); a.ai.heard = o.end(); glasstide.app.to_page("panel", a.ai.heard) }
+        "popup_blocked" => { let o = glasstide.json.Obj.of("popup_blocked"); o.text("url", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
+        "external" => { let o = glasstide.json.Obj.of("external"); o.text("url", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
+        "find" => { let o = glasstide.json.Obj.of("found"); o.num("at", glasstide_int(at(m, 2))); o.num("of", glasstide_int(at(m, 3))); glasstide.app.to_page("bar", o.end()) }
+        "status" => { let o = glasstide.json.Obj.of("status"); o.text("text", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
+        "crashed" => { a.tabs[i].loading = false; a.go(id, "glasstide://error/?code=crash&url=${encoded(a.tabs[i].url)}") }
+        "cdp_result" => {
+            let call = glasstide.app.id_of(at(m, 2))
+            if a.shots.get_cloned(call) is .Some(_) {
+                let _ = a.shots.remove(call)
+                // The dock's page makes the picture small and sends it back as `thumb`.
+                if at(m, 3) == "1" {
+                    let o = glasstide.json.Obj.of("shot")
+                    o.num("id", id.to_i64())
+                    o.text("data", glasstide.json.get(glasstide.json.flat(at(m, 4)), "data"))
+                    glasstide.app.to_page("bar", o.end())
+                }
+                return
+            }
+            let _ = glasstide.helper.page_answered(mut a, glasstide.app.id_of(at(m, 2)), at(m, 3) == "1", at(m, 4)) }
         "cdp_event" => if at(m, 2) == "Runtime.bindingCalled" { noticed(mut a, i, at(m, 3)) }
         _ => {}
     }
 }
 
-priv fn kinglet_int(s: str) -> i64 { std.num.parse_i64(s) ?? 0 }
+priv fn glasstide_int(s: str) -> i64 { std.num.parse_i64(s) ?? 0 }
 priv fn encoded(s: str) -> str { let q = ""; std.url.encode_component(mut q, s); q }
 
-priv fn hello(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
     a.data = at(m, 1)
     a.downloads = at(m, 2)
     a.ui = at(m, 3)
@@ -80,118 +96,164 @@ priv fn hello(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
     a.platform = at(m, 5)
     a.load()
     a.tell_filter()
-    kinglet.lists.load(mut a)
+    glasstide.lists.load(mut a)
+    a.terms_never = std.json.decode<Vec<str>>(a.read("terms.json")) ?? []
     a.ai.key = std.text.from_utf8_lossy(a.unseal("openai.key"))
-    if !a.ai.key.is_empty() { kinglet.helper.check_key(mut a) }
+    if !a.ai.key.is_empty() { glasstide.helper.check_key(mut a) }
     a.started = true
+    glasstide.update.start(mut a, at(m, 6))
     let mode = a.settings.get("start.open")
-    let rows = kinglet.json.items(a.read("session.json"))
+    let rows = glasstide.json.items(a.read("session.json"))
     if mode == "restore" {
         // Only the tab you were on loads. The rest wait asleep and cost nothing until opened.
         let show: u64 = 0
         for r in rows {
-            let t = kinglet.json.flat(r)
+            let t = glasstide.json.flat(r)
             let id = a.next_id
             a.next_id += 1
-            a.tabs.push(kinglet.app.Tab { id, url: kinglet.json.get(t, "url"), title: kinglet.json.get(t, "title"), icon: kinglet.json.get(t, "icon"), pinned: kinglet.json.yes(t, "pinned"), asleep: true, seen: kinglet.app.now_ms() })
-            if kinglet.json.yes(t, "active") || show == 0 { show = id }
+            a.tabs.push(glasstide.app.Tab { id, url: glasstide.json.get(t, "url"), title: glasstide.json.get(t, "title"), icon: glasstide.json.get(t, "icon"), pinned: glasstide.json.yes(t, "pinned"), asleep: true, seen: glasstide.app.now_ms() })
+            if glasstide.json.yes(t, "active") || show == 0 { show = id }
         }
         if show > 0 && a.first_url.is_empty() { a.show(show) }
     }
-    if !a.first_url.is_empty() { let u = kinglet.addr.from_input(a.first_url, kinglet.memory.engine(a)); let _ = a.open(u, true, false, 0) }
-    else if a.tabs.len() == 0 { let _ = a.open(if mode == "home" { a.settings.get("start.home") } else { "kinglet://newtab/" }, true, false, 0) }
+    if !a.first_url.is_empty() { let u = glasstide.addr.from_input(a.first_url, glasstide.memory.engine(a)); let _ = a.open(u, true, false, 0) }
+    else if a.tabs.len() == 0 { let _ = a.open(if mode == "home" { a.settings.get("start.home") } else { "glasstide://newtab/" }, true, false, 0) }
     a.layout()
 }
 
-/// Everything a new tab needs before its page starts: Kinglet's own script, in its own world.
-priv fn prepare(mut a: kinglet.app.App, id: u64) needs { kinglet.app.Live } {
+/// Everything a new tab needs before its page starts: Glasstide's own script, in its own world.
+priv fn prepare(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
     let _ = a.cdp(id, "Page.enable", "{}")
-    let _ = a.cdp(id, "Runtime.addBinding", "{\"name\":\"kinglet\",\"executionContextName\":\"kinglet\"}")
-    let o = kinglet.json.Obj.new()
+    // Without this the engine forgets the binding whenever a tab moves to another process.
+    let _ = a.cdp(id, "Runtime.enable", "{}")
+    let _ = a.cdp(id, "Runtime.addBinding", "{\"name\":\"glasstide\",\"executionContextName\":\"glasstide\"}")
+    let o = glasstide.json.Obj.new()
     o.text("source", a.sentinel)
-    o.text("worldName", "kinglet")
+    o.text("worldName", "glasstide")
     o.flag("runImmediately", true)
     let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", o.end())
     if a.settings.on("guard.clipboard") {
-        let c = kinglet.json.Obj.new()
+        let c = glasstide.json.Obj.new()
         c.text("source", (std.sys.Fs.read_text("${a.ui}/page/clip.js") ?? "").replace("__EVENT__", a.event_name))
         c.flag("runImmediately", true)
         let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", c.end())
     }
 }
 
-priv fn arrived(mut a: kinglet.app.App, i: u64, url: str) needs { kinglet.app.Live } {
+priv fn arrived(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.app.Live } {
     let id = a.tabs[i].id
-    let same = a.tabs[i].url == url
-    let was = kinglet.addr.host_of(a.tabs[i].url)
-    let host = kinglet.addr.host_of(url)
+    let same = a.tabs[i].went == url
+    a.tabs[i].went = url.clone()
+    let was = glasstide.addr.host_of(a.tabs[i].url)
+    let host = glasstide.addr.host_of(url)
     a.tabs[i].url = url.clone()
     a.changed = true
     a.save_session = true
     if same { return }
     a.tabs[i].typed = false
     if host != was { a.tabs[i].blocked = 0; a.tabs[i].icon = "" }
-    a.tabs[i].risk = if a.settings.on("guard.sites") { kinglet.threat.judge_url(url) } else { kinglet.threat.Risk {} }
-    if !a.tabs[i].sealed { kinglet.memory.visited(mut a, url, a.tabs[i].title.clone()) }
+    a.tabs[i].risk = if a.settings.on("guard.sites") { glasstide.threat.judge_url(url) } else { glasstide.threat.Risk {} }
+    if !a.tabs[i].sealed { glasstide.memory.visited(mut a, url, a.tabs[i].title.clone()) }
     let r = a.tabs[i].risk.clone()
-    if r.score >= kinglet.threat.CAUTION && host != was && !a.accepted.contains(host) {
+    if r.score >= glasstide.threat.CAUTION && host != was && !a.accepted.contains(host) {
         a.alert("warning", "site", "Be careful on this site", std.text.join(r.reasons, " "), host)
     }
     let z = a.tabs[i].zoom
-    if z != 0 { kinglet.bridge.send(["zoom", kinglet.app.n(id), zoom_level(z)]) }
+    if z != 0 { glasstide.bridge.send(["zoom", glasstide.app.n(id), zoom_level(z)]) }
 }
 
 priv fn zoom_level(z: i64) -> str { "${z.to_f64() * 0.5}" }
 
-priv fn failed(mut a: kinglet.app.App, id: u64, code: str, url: str) needs { kinglet.app.Live } {
-    if url.starts_with("kinglet://") { return }
+priv fn failed(mut a: glasstide.app.App, id: u64, code: str, url: str) needs { glasstide.app.Live } {
+    if url.starts_with("glasstide://") { return }
     if a.at(id) is .Some(i) { a.tabs[i].loading = false }
-    a.go(id, "kinglet://error/?code=$code&url=${encoded(url)}")
+    a.go(id, "glasstide://error/?code=$code&url=${encoded(url)}")
 }
 
-priv fn blocked(mut a: kinglet.app.App, i: u64, url: str, why: str, nav: bool) needs { kinglet.app.Live } {
+priv fn blocked(mut a: glasstide.app.App, i: u64, url: str, why: str, nav: bool) needs { glasstide.app.Live } {
     let id = a.tabs[i].id
-    let host = kinglet.addr.host_of(url)
+    let host = glasstide.addr.host_of(url)
     a.tabs[i].blocked += 1
     a.blocked_total += 1
     let n = a.blocked_kinds.get_cloned(why) ?? 0
     a.blocked_kinds.insert(why.clone(), n + 1)
     if nav {
         a.tabs[i].loading = false
-        let r = kinglet.threat.judge_url(url)
+        let r = glasstide.threat.judge_url(url)
         let detail = if why == "lookalike" { std.text.join(r.reasons, " ") } else { "$host is on a list of sites known to spread malware." }
         let title = if why == "lookalike" { "I stopped a look-alike site" } else { "I stopped a dangerous site" }
         a.alert("danger", "site", title, detail, host)
-        a.go(id, "kinglet://blocked/?why=$why&url=${encoded(url)}")
+        a.go(id, "glasstide://blocked/?why=$why&url=${encoded(url)}")
     } else if why == "miner" || why == "threat" {
-        a.alert("danger", why, if why == "miner" { "I blocked a crypto miner" } else { "I blocked a known malware address" }, "The page tried to load $host.", kinglet.addr.host_of(a.tabs[i].url))
+        a.alert("danger", why, if why == "miner" { "I blocked a crypto miner" } else { "I blocked a known malware address" }, "The page tried to load $host.", glasstide.addr.host_of(a.tabs[i].url))
     }
     a.changed = true
 }
 
-/// Something Kinglet's script saw in a page.
-priv fn noticed(mut a: kinglet.app.App, i: u64, params: str) needs { kinglet.app.Live } {
-    let p = kinglet.json.flat(params)
-    let m = kinglet.json.flat(kinglet.json.get(p, "payload"))
+/// Asks the engine for a picture of a tab. Only the tab on screen has one to give.
+priv fn take_shot(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(id) else { return }
+    let now = glasstide.app.now_ms()
+    if id != a.active || !a.tabs[i].ready || now - std.num.min(now, a.tabs[i].shot_at) < 1500 { return }
+    a.tabs[i].shot_at = now
+    let call = a.cdp(id, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":45,\"optimizeForSpeed\":true}")
+    a.shots.insert(call, id)
+}
+
+priv fn thumb(a: glasstide.app.App, i: u64) -> str {
+    let o = glasstide.json.Obj.of("thumb")
+    o.num("id", a.tabs[i].id.to_i64())
+    o.text("data", a.tabs[i].thumb)
+    o.end()
+}
+
+/// Something Glasstide's script saw in a page.
+priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide.app.Live } {
+    let p = glasstide.json.flat(params)
+    let m = glasstide.json.flat(glasstide.json.get(p, "payload"))
     let id = a.tabs[i].id
-    let host = kinglet.addr.host_of(a.tabs[i].url)
-    match kinglet.json.get(m, "t") {
-        "hello" => a.tabs[i].world = kinglet.json.get(p, "executionContextId")
+    let host = glasstide.addr.host_of(a.tabs[i].url)
+    match glasstide.json.get(m, "t") {
+        "hello" => a.tabs[i].world = glasstide.json.get(p, "executionContextId")
         "typed" => a.tabs[i].typed = true
-        "media" => { a.tabs[i].playing = kinglet.json.yes(m, "on"); a.changed = true }
+        "media" => { a.tabs[i].playing = glasstide.json.yes(m, "on"); a.changed = true }
         "clip" => {
-            let r = kinglet.threat.judge_clipboard(kinglet.json.get(m, "text"))
+            let r = glasstide.threat.judge_clipboard(glasstide.json.get(m, "text"))
             a.alert("danger", "clipboard", "This page tried to plant a command", "Do not paste anything it tells you to. ${std.text.join(r.reasons, " ")}", host)
         }
-        "password" => password(mut a, id, host, kinglet.json.get(m, "value"))
+        "terms" => terms(mut a, id, host, glasstide.json.get(m, "link"), glasstide.json.get(m, "name"))
+        "password" => password(mut a, id, host, glasstide.json.get(m, "value"))
         _ => {}
     }
 }
 
-priv fn password(mut a: kinglet.app.App, id: u64, host: str, value: str) needs { kinglet.app.Live } {
-    if !a.settings.on("guard.password") || a.print_key.len() != 32 || host.is_empty() || kinglet.addr.is_local(host) { return }
-    let site = if kinglet.addr.is_google(host) { "google.com" } else { kinglet.addr.site_of(host) }
-    let print = kinglet.guard.password_print(a.print_key, value)
+/// Offers to read legal text, once per document and only when the assistant could do it.
+priv fn terms(mut a: glasstide.app.App, id: u64, host: str, link: str, name: str) needs { glasstide.app.Live } {
+    if !a.settings.on("ai.on") || !a.settings.on("ai.terms") || a.ai.key.is_empty() || a.ai.busy || id != a.active { return }
+    let .Some(i) = a.at(id) else { return }
+    let site = glasstide.addr.site_of(host)
+    if a.tabs[i].sealed || a.terms_never.contains(site) || (!link.is_empty() && !link.starts_with("https://")) { return }
+    let doc = (if link.is_empty() { a.tabs[i].url.clone() } else { link.clone() }).split("#")[0].clone()
+    if a.terms_seen.contains(doc) || !(a.pop.is_empty()) { return }
+    // The text opened by saying yes to a link must not ask again.
+    a.terms_seen.push(doc)
+    a.terms_tab = id
+    a.terms_link = link.clone()
+    a.terms_name = name.clone()
+    open_pop(mut a, "terms", a.window_w - 420, 16, 404, false)
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "terms")
+    o.text("name", name)
+    o.text("site", site)
+    o.flag("link", !link.is_empty())
+    a.pop_says = o.end()
+    glasstide.app.to_page("pop", a.pop_says)
+}
+
+priv fn password(mut a: glasstide.app.App, id: u64, host: str, value: str) needs { glasstide.app.Live } {
+    if !a.settings.on("guard.password") || a.print_key.len() != 32 || host.is_empty() || glasstide.addr.is_local(host) { return }
+    let site = if glasstide.addr.is_google(host) { "google.com" } else { glasstide.addr.site_of(host) }
+    let print = glasstide.guard.password_print(a.print_key, value)
     let home = a.prints.get_cloned(print) ?? ""
     let plain = if a.at(id) is .Some(i) { a.tabs[i].url.starts_with("http://") } else { false }
     if plain { a.alert("danger", "password", "This page is not encrypted", "Anyone on the network could read the password you just typed on $host.", host) }
@@ -210,62 +272,62 @@ priv fn password(mut a: kinglet.app.App, id: u64, host: str, value: str) needs {
     a.save_guard()
 }
 
-priv fn permission(mut a: kinglet.app.App, m: Vec<str>) needs { kinglet.app.Live } {
+priv fn permission(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
     let bits = std.num.parse_u64(at(m, 5)) ?? 0
     let media = at(m, 4) == "media"
     let what: Vec<str> = []
     let names: Vec<(u64, str)> = if media { [(1, "use your microphone"), (2, "use your camera"), (4, "record this computer's sound"), (8, "record your screen")] }
-        else { [(16, "use your camera"), (32, "move your camera"), (128, "read your clipboard"), (512, "see your fonts"), (2048, "know your location"), (16384, "use MIDI devices"), (32768, "use your microphone"), (131072, "send you notifications"), (4, "keep data here while embedded in another site")] }
+        else { [(4, "use your camera"), (2, "move your camera"), (16, "read your clipboard"), (32, "keep data here while embedded in another site"), (128, "see your fonts"), (256, "know your location"), (2048, "notice when you step away"), (4096, "use your microphone"), (8192, "use MIDI devices"), (16384, "download several files"), (32768, "send you notifications"), (65536, "take over the keyboard"), (131072, "take over the mouse pointer"), (1048576, "keep data here while embedded in another site"), (4194304, "install itself as an app"), (8388608, "place windows on your screens"), (16777216, "change files on this computer"), (33554432, "reach devices on your network"), (67108864, "reach devices on your network"), (134217728, "reach programs on this computer"), (268435456, "read motion sensors")] }
     for x in names { if bits & x.0 != 0 { what.push(x.1.clone()) } }
-    a.asks.push(kinglet.app.Ask { id: kinglet.app.id_of(at(m, 1)), tab: kinglet.app.id_of(at(m, 2)), site: kinglet.addr.host_of(at(m, 3)), what: if what.len() > 0 { std.text.join(what, " and ") } else { "use a protected feature" } })
+    a.asks.push(glasstide.app.Ask { id: glasstide.app.id_of(at(m, 1)), tab: glasstide.app.id_of(at(m, 2)), site: glasstide.addr.host_of(at(m, 3)), what: if what.len() > 0 { std.text.join(what, " and ") } else { "use a protected feature" } })
     show_ask(mut a)
 }
 
-priv fn show_ask(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+priv fn show_ask(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.asks.len() == 0 { return }
     let q = a.asks[0].clone()
     if q.tab != a.active { a.show(q.tab) }
-    let o = kinglet.json.Obj.of("pop")
+    let o = glasstide.json.Obj.of("pop")
     o.text("kind", "permission")
     o.num("id", q.id.to_i64())
     o.text("site", q.site)
     o.text("what", q.what)
-    open_pop(mut a, "permission", 88, 44, 340, true)
-    kinglet.app.to_page("pop", o.end())
+    open_pop(mut a, "permission", (a.window_w - 360) / 2, -1, 360, true)
+    glasstide.app.to_page("pop", o.end())
 }
 
 // ---- shortcuts ----
 
-priv fn key(mut a: kinglet.app.App, combo: str) needs { kinglet.app.Live } {
+priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
     let id = a.active
     match combo {
-        "C+T" => { let _ = a.open("kinglet://newtab/", true, false, 0) }
-        "CS+N" => { let _ = a.open("kinglet://newtab/", true, true, 0) }
+        "C+T" => new_tab(mut a, false)
+        "CS+N" => new_tab(mut a, true)
         "C+W" => a.close(id)
         "CS+T" => reopen(mut a)
-        "C+L" | "F6" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"focus_address\"}") }
+        "C+L" | "F6" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"focus_address\"}") }
         "C+E" | "CS+A" => toggle_panel(mut a)
-        "C+K" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"tab_search\"}") }
-        "C+R" | "F5" => kinglet.bridge.send(["reload", kinglet.app.n(id), "0"])
-        "CS+R" => kinglet.bridge.send(["reload", kinglet.app.n(id), "1"])
-        "C+F" => { kinglet.bridge.send(["focus_ui", "bar"]); kinglet.app.to_page("bar", "{\"t\":\"find\"}") }
+        "C+K" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"tab_search\"}") }
+        "C+R" | "F5" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
+        "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
+        "C+F" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"find\"}") }
         "C+D" => toggle_mark(mut a)
-        "C+H" => { let _ = a.open("kinglet://history/", true, false, 0) }
-        "C+J" => { let _ = a.open("kinglet://downloads/", true, false, 0) }
-        "C+Comma" => { let _ = a.open("kinglet://settings/", true, false, 0) }
-        "CS+O" => { let _ = a.open("kinglet://bookmarks/", true, false, 0) }
+        "C+H" => { let _ = a.open("glasstide://history/", true, false, 0) }
+        "C+J" => { let _ = a.open("glasstide://downloads/", true, false, 0) }
+        "C+Comma" => { let _ = a.open("glasstide://settings/", true, false, 0) }
+        "CS+O" => { let _ = a.open("glasstide://bookmarks/", true, false, 0) }
         "CS+B" => { let on = a.settings.on("look.bookmarks"); let _ = a.settings.set("look.bookmarks", if on { "false" } else { "true" }); settings_changed(mut a, "look.bookmarks") }
-        "C+P" => kinglet.bridge.send(["print", kinglet.app.n(id)])
-        "F12" | "CS+I" => kinglet.bridge.send(["devtools", kinglet.app.n(id)])
-        "F11" => kinglet.bridge.send(["win", "full"])
-        "A+Left" => kinglet.bridge.send(["back", kinglet.app.n(id)])
-        "A+Right" => kinglet.bridge.send(["forward", kinglet.app.n(id)])
+        "C+P" => glasstide.bridge.send(["print", glasstide.app.n(id)])
+        "F12" | "CS+I" => glasstide.bridge.send(["devtools", glasstide.app.n(id)])
+        "F11" => glasstide.bridge.send(["win", "full"])
+        "A+Left" => glasstide.bridge.send(["back", glasstide.app.n(id)])
+        "A+Right" => glasstide.bridge.send(["forward", glasstide.app.n(id)])
         "C+Plus" | "CS+Plus" => zoom(mut a, 1)
         "C+Minus" => zoom(mut a, -1)
         "C+0" => zoom(mut a, 0)
         "C+Tab" => step_tab(mut a, 1)
         "CS+Tab" => step_tab(mut a, -1)
-        "C+Q" => kinglet.bridge.send(["win", "close"])
+        "C+Q" => glasstide.bridge.send(["win", "close"])
         "Esc" => a.close_pop()
         _ => {
             if combo.starts_with("C+") && combo.len() == 3 {
@@ -277,259 +339,303 @@ priv fn key(mut a: kinglet.app.App, combo: str) needs { kinglet.app.Live } {
     }
 }
 
-priv fn step_tab(mut a: kinglet.app.App, by: i64) needs { kinglet.app.Live } {
+/// A new tab opens with the cursor in the address bar.
+priv fn new_tab(mut a: glasstide.app.App, sealed: bool) needs { glasstide.app.Live } {
+    let _ = a.open("glasstide://newtab/", true, sealed, 0)
+    glasstide.bridge.send(["focus_ui", "bar"])
+    glasstide.app.to_page("bar", "{\"t\":\"focus_address\"}")
+}
+
+priv fn step_tab(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
     let .Some(i) = a.at(a.active) else { return }
     let n = a.tabs.len().to_i64()
     let id = a.tabs[((i.to_i64() + by + n) % n).to_u64()].id
     a.show(id)
 }
 
-priv fn zoom(mut a: kinglet.app.App, by: i64) needs { kinglet.app.Live } {
+priv fn zoom(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
     let .Some(i) = a.at(a.active) else { return }
     a.tabs[i].zoom = if by == 0 { 0 } else { std.num.clamp(a.tabs[i].zoom + by, -8, 14) }
-    kinglet.bridge.send(["zoom", kinglet.app.n(a.active), zoom_level(a.tabs[i].zoom)])
+    glasstide.bridge.send(["zoom", glasstide.app.n(a.active), zoom_level(a.tabs[i].zoom)])
     a.changed = true
 }
 
-priv fn reopen(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+priv fn reopen(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let url = try { a.closed.pop()? } catch { NotFound => { return } }
     let _ = a.open(url, true, false, 0)
 }
 
-priv fn toggle_panel(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+priv fn toggle_panel(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if !a.settings.on("ai.on") { return }
     a.panel = !a.panel
     a.layout()
-    if a.panel { kinglet.bridge.send(["focus_ui", "panel"]) }
+    glasstide.bridge.send(if a.panel { ["focus_ui", "panel"] } else { ["focus", glasstide.app.n(a.active)] })
     a.changed = true
 }
 
-priv fn toggle_mark(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+priv fn toggle_mark(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let url = a.current()
-    if kinglet.memory.is_marked(a, url) { kinglet.memory.unmark(mut a, url) } else { kinglet.memory.bookmark(mut a, a.active) }
+    if glasstide.memory.is_marked(a, url) { glasstide.memory.unmark(mut a, url) } else { glasstide.memory.bookmark(mut a, a.active) }
 }
 
 // ---- pop-overs: the one floating surface that suggestions, menus and questions share ----
 
-priv fn open_pop(mut a: kinglet.app.App, kind: str, x: i64, y: i64, w: i64, focus: bool) needs { kinglet.app.Live } {
+priv fn open_pop(mut a: glasstide.app.App, kind: str, x: i64, y: i64, w: i64, focus: bool) needs { glasstide.app.Live } {
     a.pop = kind.clone()
     a.pop_x = std.num.max(std.num.min(x, a.window_w - w - 8), 8)
     a.pop_y = y
     a.pop_w = w
+    a.pop_h = 60
     // Starts small; the page says how tall it is once it has drawn.
-    kinglet.bridge.send(["pop", "${a.pop_x}", "${a.pop_y}", "${a.pop_w}", "60", if focus { "1" } else { "0" }])
+    place_pop(a, focus)
 }
 
-pub fn settings_changed(mut a: kinglet.app.App, key: str) needs { kinglet.app.Live } {
+priv fn place_pop(a: glasstide.app.App, focus: bool) needs { glasstide.app.Live } {
+    let y = if a.pop_y >= 0 { a.pop_y } else { std.num.max(a.window_h - a.bar_h - a.pop_h + 4, 8) }
+    glasstide.bridge.send(["pop", "${a.pop_x}", "$y", "${a.pop_w}", "${a.pop_h}", if focus { "1" } else { "0" }])
+}
+
+pub fn settings_changed(mut a: glasstide.app.App, key: str) needs { glasstide.app.Live } {
     a.save_settings()
     if key.starts_with("shield.") || key.starts_with("guard.") { a.tell_filter() }
     if key == "shield.lists" { a.lists_at = 0 }
     if key.starts_with("look.") || key.starts_with("ai.") { a.layout() }
-    if key == "voice.on" && !a.settings.on("voice.on") { kinglet.bridge.send(["hush"]) }
+    if key == "voice.on" && !a.settings.on("voice.on") { glasstide.bridge.send(["hush"]) }
     a.changed = true
-    let o = kinglet.json.Obj.of("settings")
+    let o = glasstide.json.Obj.of("settings")
     o.raw("all", a.settings.describe())
     a.to_all(o.end())
 }
 
 // ---- from our own pages ----
 
-priv fn from_page(mut a: kinglet.app.App, who: str, body: str) needs { kinglet.app.Live } {
-    let m = kinglet.json.flat(body)
-    let g = kinglet.json.get(m, "url")
-    let id = if m.contains("id") { kinglet.json.int(m, "id").to_u64() } else { a.active }
-    let tab = if who.starts_with("tab:") { kinglet.app.id_of(who[4..who.len()]) } else { a.active }
-    match kinglet.json.get(m, "t") {
-        "ready" => { greet(mut a, who); if who == "panel" { kinglet.helper.ai_state(a); if !a.ai.heard.is_empty() { kinglet.app.to_page("panel", a.ai.heard); a.ai.heard = "" } }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
-        "open" => { let u = kinglet.addr.from_input(g, kinglet.memory.engine(a)); let _ = a.open(u, !kinglet.json.yes(m, "background"), kinglet.json.yes(m, "sealed"), 0) }
-        "go" => { a.close_pop(); let u = kinglet.addr.from_input(kinglet.json.get(m, "text"), kinglet.memory.engine(a)); a.go(tab, u); kinglet.bridge.send(["focus", kinglet.app.n(tab)]) }
-        "tab_new" => { let _ = a.open("kinglet://newtab/", true, kinglet.json.yes(m, "sealed"), 0) }
+priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstide.app.Live } {
+    let m = glasstide.json.flat(body)
+    let g = glasstide.json.get(m, "url")
+    let id = if m.contains("id") { glasstide.json.int(m, "id").to_u64() } else { a.active }
+    let tab = if who.starts_with("tab:") { glasstide.app.id_of(who[4..who.len()]) } else { a.active }
+    match glasstide.json.get(m, "t") {
+        "ready" => { greet(mut a, who); if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
+        "open" => { let u = glasstide.addr.from_input(g, glasstide.memory.engine(a)); let _ = a.open(u, !glasstide.json.yes(m, "background"), glasstide.json.yes(m, "sealed"), 0) }
+        "go" => { a.close_pop(); let u = glasstide.addr.from_input(glasstide.json.get(m, "text"), glasstide.memory.engine(a)); a.go(tab, u); glasstide.bridge.send(["focus", glasstide.app.n(tab)]) }
+        "focus_page" => glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
+        "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
+        "type" => {
+            glasstide.bridge.send(["focus_ui", "bar"])
+            let o = glasstide.json.Obj.of("type")
+            o.text("text", glasstide.json.get(m, "text"))
+            glasstide.app.to_page("bar", o.end())
+        }
+        "shelf_in" => a.held = true
+        "shelf_out" => { a.held = false; if a.pop == "shelf" { a.close_pop() } }
+        "shelf_left" => if a.pop == "shelf" && !a.held { a.close_pop() }
         "tab_show" => a.show(id)
         "tab_close" => a.close(id)
         "tab_others" => { for t in a.tabs.clone() { if t.id != id && !t.pinned { a.close(t.id) } } }
         "tab_move" => {
             let .Some(i) = a.at(id) else { return }
-            let to = std.num.min(kinglet.json.int(m, "to").to_u64(), a.tabs.len() - 1)
+            let to = std.num.min(glasstide.json.int(m, "to").to_u64(), a.tabs.len() - 1)
             let t = try { a.tabs.remove(i)? } catch { NotFound => { return } }
             a.tabs.insert(to, move t) catch { NotFound => {} }
             a.changed = true
             a.save_session = true
         }
         "tab_pin" => if a.at(id) is .Some(i) { a.tabs[i].pinned = !a.tabs[i].pinned; a.tabs.sort_by { x, y => (if x.pinned { 0u64 } else { 1u64 }).cmp(if y.pinned { 0u64 } else { 1u64 }) }; a.changed = true; a.save_session = true }
-        "tab_mute" => if a.at(id) is .Some(i) { a.tabs[i].muted = !a.tabs[i].muted; kinglet.bridge.send(["mute", kinglet.app.n(id), if a.tabs[i].muted { "1" } else { "0" }]); a.changed = true }
+        "tab_mute" => if a.at(id) is .Some(i) { a.tabs[i].muted = !a.tabs[i].muted; glasstide.bridge.send(["mute", glasstide.app.n(id), if a.tabs[i].muted { "1" } else { "0" }]); a.changed = true }
         "tab_copy" => if a.at(id) is .Some(i) { let u = a.tabs[i].url.clone(); let s = a.tabs[i].sealed; let _ = a.open(u, true, s, id) }
         "tab_reopen" => reopen(mut a)
-        "back" | "forward" | "stop" => kinglet.bridge.send([kinglet.json.get(m, "t"), kinglet.app.n(a.active)])
-        "reload" => kinglet.bridge.send(["reload", kinglet.app.n(id), "0"])
+        "back" | "forward" | "stop" => glasstide.bridge.send([glasstide.json.get(m, "t"), glasstide.app.n(a.active)])
+        "reload" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "home" => a.go(a.active, a.settings.get("start.home"))
-        "key" => key(mut a, kinglet.json.get(m, "key"))
-        "win" => kinglet.bridge.send(["win", kinglet.json.get(m, "op")])
+        "key" => key(mut a, glasstide.json.get(m, "key"))
+        "win" => glasstide.bridge.send(["win", glasstide.json.get(m, "op")])
         "mark" => toggle_mark(mut a)
-        "unmark" => kinglet.memory.unmark(mut a, g)
-        "zoom" => zoom(mut a, kinglet.json.int(m, "by"))
-        "find" => kinglet.bridge.send(["find", kinglet.app.n(a.active), kinglet.json.get(m, "text"), if kinglet.json.yes(m, "back") { "0" } else { "1" }, if kinglet.json.yes(m, "next") { "1" } else { "0" }])
+        "unmark" => glasstide.memory.unmark(mut a, g)
+        "zoom" => zoom(mut a, glasstide.json.int(m, "by"))
+        "find" => glasstide.bridge.send(["find", glasstide.app.n(a.active), glasstide.json.get(m, "text"), if glasstide.json.yes(m, "back") { "0" } else { "1" }, if glasstide.json.yes(m, "next") { "1" } else { "0" }])
         "panel" => toggle_panel(mut a)
-        "panel_width" => { a.panel_w = std.num.clamp(kinglet.json.int(m, "w"), 320, 640); a.layout() }
+        "panel_width" => { a.panel_w = std.num.clamp(glasstide.json.int(m, "w"), 320, 640); a.layout() }
 
         "suggest" => {
-            a.typed = kinglet.json.get(m, "text")
+            a.typed = glasstide.json.get(m, "text")
             if a.typed.trim().is_empty() { a.close_pop(); return }
-            if a.pop != "suggest" { open_pop(mut a, "suggest", kinglet.json.int(m, "x"), kinglet.json.int(m, "y"), kinglet.json.int(m, "w"), false) }
+            if a.pop != "suggest" { open_pop(mut a, "suggest", glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), false) }
             send_suggestions(a, [])
             let sealed = if a.at(a.active) is .Some(i) { a.tabs[i].sealed } else { false }
-            if a.settings.on("search.suggest") && !sealed && !a.typed.contains("://") && a.typed.len() < 200 && kinglet.guard.redact(a.typed).count == 0 {
+            if a.settings.on("search.suggest") && !sealed && !a.typed.contains("://") && a.typed.len() < 200 && glasstide.guard.redact(a.typed).count == 0 {
                 let _ = a.fetch("suggest:${a.typed}", "GET", "https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded(a.typed)}", "", "")
             }
         }
-        "suggest_key" => kinglet.app.to_page("pop", body)
-        "suggest_pick" => kinglet.app.to_page("bar", body)
+        "suggest_key" => glasstide.app.to_page("pop", body)
+        "suggest_pick" => glasstide.app.to_page("bar", body)
         "pop" => {
-            let kind = kinglet.json.get(m, "kind")
+            let kind = glasstide.json.get(m, "kind")
             if a.pop == kind { a.close_pop(); return }
             // Clicking the same button again means "close", and the click itself already did that.
-            if a.pop_last == kind && kinglet.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
-            open_pop(mut a, kind, kinglet.json.int(m, "x"), kinglet.json.int(m, "y"), kinglet.json.int(m, "w"), true)
+            if a.pop_last == kind && glasstide.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
+            open_pop(mut a, kind, glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), kind != "shelf")
+            if kind == "shelf" { take_shot(mut a, a.active) }
             pop_content(mut a, kind, id)
         }
-        "pop_size" => if !a.pop.is_empty() { kinglet.bridge.send(["pop", "${a.pop_x}", "${a.pop_y}", "${a.pop_w}", kinglet.json.get(m, "h"), "0"]) }
+        "pop_size" => if !a.pop.is_empty() { a.pop_h = std.num.clamp(glasstide.json.int(m, "h"), 20, std.num.max(a.window_h - a.bar_h - 16, 60)); place_pop(a, false) }
+        "thumb" => if a.at(id) is .Some(i) {
+            let data = glasstide.json.get(m, "data")
+            if who == "bar" && data.starts_with("data:image/") && data.len() < 60000 {
+                a.tabs[i].thumb = data
+                if a.pop == "shelf" { glasstide.app.to_page("pop", thumb(a, i)) }
+            }
+        }
         "pop_close" => a.close_pop()
-        "pop_close_if" => if a.pop == kinglet.json.get(m, "kind") { a.close_pop() }
-        "pop_blur" => if !a.pop.is_empty() && a.pop != "suggest" && a.pop != "alert" && a.pop != "permission" {
+        "pop_close_if" => if a.pop == glasstide.json.get(m, "kind") { a.close_pop() }
+        "pop_blur" => if !a.pop.is_empty() && a.pop != "suggest" && a.pop != "alert" && a.pop != "permission" && a.pop != "shelf" && a.pop != "terms" {
             a.pop_last = a.pop.clone()
-            a.pop_last_at = kinglet.app.now_ms()
+            a.pop_last_at = glasstide.app.now_ms()
             a.close_pop()
         }
-        "note" => a.alert("info", "app", kinglet.json.get(m, "title"), kinglet.json.get(m, "detail"), "")
+        "note" => a.alert("info", "app", glasstide.json.get(m, "title"), glasstide.json.get(m, "detail"), "")
         "permission" => {
-            kinglet.bridge.send(["perm", kinglet.app.n(id), if kinglet.json.yes(m, "ok") { "1" } else { "0" }])
+            glasstide.bridge.send(["perm", glasstide.app.n(id), if glasstide.json.yes(m, "ok") { "1" } else { "0" }])
             a.asks.retain { q => q.id != id }
             a.close_pop()
             show_ask(mut a)
         }
 
-        "set" => { let k = kinglet.json.get(m, "key"); if a.settings.set(k, kinglet.json.get(m, "value")) { settings_changed(mut a, k) } }
-        "settings" => { let o = kinglet.json.Obj.of("settings"); o.raw("all", a.settings.describe()); kinglet.app.to_page(who, o.end()); kinglet.helper.ai_state(a) }
+        "set" => { let k = glasstide.json.get(m, "key"); if a.settings.set(k, glasstide.json.get(m, "value")) { settings_changed(mut a, k) } }
+        "update" => glasstide.update.tell(a)
+        "update_check" => glasstide.update.check(mut a, true)
+        "update_get" => if a.update.installed { a.update.asked = true; glasstide.update.download(mut a) } else { let _ = a.open("${glasstide.update.HOME}/latest", true, false, 0) }
+        "update_apply" => glasstide.update.apply(mut a)
+        "settings" => { let o = glasstide.json.Obj.of("settings"); o.raw("all", a.settings.describe()); glasstide.app.to_page(who, o.end()); glasstide.helper.ai_state(a) }
         "history" => {
-            let rows = if kinglet.json.get(m, "words").trim().is_empty() { kinglet.memory.latest(a, 400) } else { kinglet.memory.search(a, kinglet.json.get(m, "words"), 200) }
-            let o = kinglet.json.Obj.of("history")
+            let rows = if glasstide.json.get(m, "words").trim().is_empty() { glasstide.memory.latest(a, 400) } else { glasstide.memory.search(a, glasstide.json.get(m, "words"), 200) }
+            let o = glasstide.json.Obj.of("history")
             o.raw("rows", std.json.encode(rows))
-            kinglet.app.to_page(who, o.end())
+            glasstide.app.to_page(who, o.end())
         }
         "history_forget" => { a.visits.retain { v => v.url != g }; a.index_visits(); a.save_visits = true }
         "history_clear" => { a.visits = []; a.index_visits(); a.save_visits = true; a.closed = [] }
-        "clear_data" => kinglet.bridge.send(["clear_data"])
-        "bookmarks" => { let o = kinglet.json.Obj.of("bookmarks"); o.raw("rows", std.json.encode(a.marks)); kinglet.app.to_page(who, o.end()) }
-        "import" => { let n = kinglet.memory.import_marks(mut a, kinglet.json.get(m, "html")); let o = kinglet.json.Obj.of("imported"); o.num("count", n.to_i64()); kinglet.app.to_page(who, o.end()) }
-        "downloads" => kinglet.files.tell(a, who)
-        "download" => kinglet.files.act(mut a, kinglet.json.get(m, "op"), id)
+        "clear_data" => glasstide.bridge.send(["clear_data"])
+        "bookmarks" => { let o = glasstide.json.Obj.of("bookmarks"); o.raw("rows", std.json.encode(a.marks)); glasstide.app.to_page(who, o.end()) }
+        "import" => { let n = glasstide.memory.import_marks(mut a, glasstide.json.get(m, "html")); let o = glasstide.json.Obj.of("imported"); o.num("count", n.to_i64()); glasstide.app.to_page(who, o.end()) }
+        "downloads" => glasstide.files.tell(a, who)
+        "download" => glasstide.files.act(mut a, glasstide.json.get(m, "op"), id)
 
         "shield" => shield(a, who)
         "trust" => {
-            let s = kinglet.json.get(m, "site")
-            let on = kinglet.json.yes(m, "on")
+            let s = glasstide.json.get(m, "site")
+            let on = glasstide.json.yes(m, "on")
             a.trusted.retain { x => x != s }
             if on { a.trusted.push(s.clone()) }
-            kinglet.bridge.send(["filter", "trust", s.clone(), if on { "1" } else { "0" }])
+            glasstide.bridge.send(["filter", "trust", s.clone(), if on { "1" } else { "0" }])
             a.save_guard()
-            kinglet.bridge.send(["reload", kinglet.app.n(a.active), "0"])
+            glasstide.bridge.send(["reload", glasstide.app.n(a.active), "0"])
             a.changed = true
         }
         "accept" => {
-            let host = kinglet.addr.host_of(g)
+            let host = glasstide.addr.host_of(g)
             a.accepted.push(host.clone())
-            kinglet.bridge.send(["filter", "accept", host.clone()])
+            glasstide.bridge.send(["filter", "accept", host.clone()])
             a.save_guard()
             a.go(tab, g)
         }
         "plain" => {
-            let host = kinglet.addr.host_of(g)
-            kinglet.bridge.send(["filter", "plain", host.clone()])
+            let host = glasstide.addr.host_of(g)
+            glasstide.bridge.send(["filter", "plain", host.clone()])
             a.go(tab, "http${g[5..g.len()]}")
         }
-        "judge" => { let o = kinglet.json.Obj.of("judged"); o.raw("risk", std.json.encode(kinglet.threat.judge_url(g))); o.text("host", kinglet.addr.host_of(g)); kinglet.app.to_page(who, o.end()) }
-        "leave" => { if a.at(tab) is .Some(i) { if a.tabs[i].back { kinglet.bridge.send(["back", kinglet.app.n(tab)]) } else { a.go(tab, "kinglet://newtab/") } } }
+        "judge" => { let o = glasstide.json.Obj.of("judged"); o.raw("risk", std.json.encode(glasstide.threat.judge_url(g))); o.text("host", glasstide.addr.host_of(g)); glasstide.app.to_page(who, o.end()) }
+        "leave" => { if a.at(tab) is .Some(i) { if a.tabs[i].back { glasstide.bridge.send(["back", glasstide.app.n(tab)]) } else { a.go(tab, "glasstide://newtab/") } } }
         "alerts_clear" => { a.alerts = []; a.save_guard(); shield(a, who) }
-        "say_test" => kinglet.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
-        "hush" => kinglet.bridge.send(["hush"])
+        "say_test" => glasstide.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
+        "hush" => glasstide.bridge.send(["hush"])
 
-        "extensions" => kinglet.plugins.tell(a, who)
-        "chrome_page" => { let p = kinglet.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { kinglet.bridge.send(["chrome_page", "chrome://$p/"]) } }
-        "extension_open" => { let _ = a.open("chrome-extension://${kinglet.json.get(m, "ext")}/${kinglet.json.get(m, "page")}", true, false, 0) }
+        "extensions" => glasstide.plugins.tell(a, who)
+        "chrome_page" => { let p = glasstide.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { glasstide.bridge.send(["chrome_page", "chrome://$p/"]) } }
+        "extension_open" => { let _ = a.open("chrome-extension://${glasstide.json.get(m, "ext")}/${glasstide.json.get(m, "page")}", true, false, 0) }
 
-        "ai_key" => kinglet.helper.set_key(mut a, kinglet.json.get(m, "key"))
-        "ai_ask" => kinglet.helper.ask(mut a, kinglet.json.get(m, "text"))
-        "ai_stop" => kinglet.helper.stop(mut a)
-        "ai_new" => kinglet.helper.forget(mut a)
-        "ai_answer" => kinglet.helper.answered(mut a, kinglet.json.yes(m, "yes"), kinglet.json.yes(m, "always"))
-        "ai_listen" => listen(mut a, kinglet.json.get(m, "audio"), kinglet.json.get(m, "type"))
+        "ai_key" => glasstide.helper.set_key(mut a, glasstide.json.get(m, "key"))
+        "ai_ask" => glasstide.helper.ask(mut a, glasstide.json.get(m, "text"))
+        "terms_read" => { a.close_pop(); glasstide.helper.read_terms(mut a, glasstide.json.yes(m, "mark")) }
+        "terms_never" => {
+            if a.at(a.terms_tab) is .Some(i) { a.terms_never.push(glasstide.addr.site_of(glasstide.addr.host_of(a.tabs[i].url))) }
+            a.write("terms.json", std.json.encode(a.terms_never))
+            a.close_pop()
+        }
+        "ask_site" => { a.close_pop(); glasstide.helper.ask_for(mut a, "Is this site safe?", "Is the site in the open tab safe? Use security_report, then tell me in plain words what you can see.") }
+        "ai_stop" => glasstide.helper.stop(mut a)
+        "ai_new" => glasstide.helper.forget(mut a)
+        "ai_answer" => glasstide.helper.answered(mut a, glasstide.json.yes(m, "yes"), glasstide.json.yes(m, "always"))
+        "ai_listen" => listen(mut a, glasstide.json.get(m, "audio"), glasstide.json.get(m, "type"))
         _ => {}
     }
 }
 
 /// The first message to a page: how to look, and the state it draws.
-priv fn greet(mut a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
-    kinglet.app.to_page(who, state(a))
+priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
+    glasstide.app.to_page(who, state(a))
+    if who == "bar" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("bar", thumb(a, i)) } } }
     if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
-        if a.pop == "suggest" { send_suggestions(a, []) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
+        if a.pop == "suggest" { send_suggestions(a, []) } else if a.pop == "alert" || a.pop == "terms" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
     }
 }
 
-priv fn send_suggestions(a: kinglet.app.App, web: Vec<str>) needs { kinglet.app.Live } {
-    let rows = kinglet.memory.suggest(a, a.typed)
+priv fn send_suggestions(a: glasstide.app.App, web: Vec<str>) needs { glasstide.app.Live } {
+    let rows = glasstide.memory.suggest(a, a.typed)
     for w in web {
         if rows.len() < 9 && w != a.typed.trim() {
-            let o = kinglet.json.Obj.new()
+            let o = glasstide.json.Obj.new()
             o.text("kind", "search")
             o.text("title", w)
-            o.text("url", kinglet.memory.engine(a).replace("%s", encoded(w)))
+            o.text("url", glasstide.memory.engine(a).replace("%s", encoded(w)))
             rows.push(o.end())
         }
     }
-    let o = kinglet.json.Obj.of("pop")
+    let o = glasstide.json.Obj.of("pop")
     o.text("kind", "suggest")
-    o.raw("rows", kinglet.json.list(rows))
-    kinglet.app.to_page("pop", o.end())
+    o.raw("rows", glasstide.json.list(rows))
+    glasstide.app.to_page("pop", o.end())
 }
 
-priv fn pop_content(mut a: kinglet.app.App, kind: str, id: u64) needs { kinglet.app.Live } {
-    let o = kinglet.json.Obj.of("pop")
+priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("pop")
     o.text("kind", kind)
     o.num("id", id.to_i64())
-    if kind == "downloads" { o.raw("files", kinglet.files.list(a, 6)) }
+    if kind == "downloads" { o.raw("files", glasstide.files.list(a, 6)) }
     if kind == "site" {
         if a.at(a.active) is .Some(i) {
-            let host = kinglet.addr.host_of(a.tabs[i].url)
+            let host = glasstide.addr.host_of(a.tabs[i].url)
             o.text("host", host)
-            o.text("site", kinglet.addr.site_of(host))
-            o.flag("trusted", a.trusted.contains(kinglet.addr.site_of(host)))
-            o.flag("google", kinglet.addr.is_google(host))
+            o.text("site", glasstide.addr.site_of(host))
+            o.flag("trusted", a.trusted.contains(glasstide.addr.site_of(host)))
+            o.flag("google", glasstide.addr.is_google(host))
             o.flag("secure", a.tabs[i].url.starts_with("https://"))
             o.raw("risk", std.json.encode(a.tabs[i].risk))
             o.num("blocked", a.tabs[i].blocked.to_i64())
         }
     }
-    if kind == "extensions" { o.raw("list", kinglet.plugins.list(a)) }
-    if kind == "menu" || kind == "tabs" || kind == "tab" || kind == "site" { kinglet.app.to_page("pop", state(a)) }
-    kinglet.app.to_page("pop", o.end())
+    if kind == "extensions" { o.raw("list", glasstide.plugins.list(a)) }
+    if kind == "menu" || kind == "tabs" || kind == "shelf" || kind == "tab" || kind == "site" { glasstide.app.to_page("pop", state(a)) }
+    glasstide.app.to_page("pop", o.end())
+    if kind == "shelf" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
 }
 
-pub fn shield(a: kinglet.app.App, who: str) needs { kinglet.app.Live } {
-    let o = kinglet.json.Obj.of("shield")
+pub fn shield(a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("shield")
     o.num("total", a.blocked_total)
-    let k = kinglet.json.Obj.new()
+    let k = glasstide.json.Obj.new()
     a.blocked_kinds.for_each { kind, v => k.num(kind, v) }
     o.raw("kinds", k.end())
     o.raw("alerts", std.json.encode(a.alerts))
     o.raw("trusted", std.json.encode(a.trusted))
     o.num("prints", a.prints.len().to_i64())
-    kinglet.app.to_page(who, o.end())
+    glasstide.app.to_page(who, o.end())
 }
 
 /// What the bar and the new tab page draw.
-pub fn state(a: kinglet.app.App) -> str {
+pub fn state(a: glasstide.app.App) -> str {
     let tabs: Vec<str> = []
     for t in a.tabs {
-        let o = kinglet.json.Obj.new()
+        let o = glasstide.json.Obj.new()
         o.num("id", t.id.to_i64())
         o.text("title", t.title)
         o.text("url", t.url)
@@ -537,8 +643,8 @@ pub fn state(a: kinglet.app.App) -> str {
         for (k, v) in [("loading", t.loading), ("sealed", t.sealed), ("pinned", t.pinned), ("muted", t.muted), ("playing", t.playing), ("live", t.live), ("asleep", t.asleep)] { if v { o.flag(k, true) } }
         tabs.push(o.end())
     }
-    let o = kinglet.json.Obj.of("state")
-    o.raw("tabs", kinglet.json.list(tabs))
+    let o = glasstide.json.Obj.of("state")
+    o.raw("tabs", glasstide.json.list(tabs))
     o.num("active", a.active.to_i64())
     if a.at(a.active) is .Some(i) {
         o.flag("back", a.tabs[i].back)
@@ -546,105 +652,116 @@ pub fn state(a: kinglet.app.App) -> str {
         o.num("risk", a.tabs[i].risk.score.to_i64())
         o.num("blocked", a.tabs[i].blocked.to_i64())
         o.num("zoom", a.tabs[i].zoom)
-        o.flag("marked", kinglet.memory.is_marked(a, a.tabs[i].url))
-        o.text("host", kinglet.addr.host_of(a.tabs[i].url))
+        o.flag("marked", glasstide.memory.is_marked(a, a.tabs[i].url))
+        o.text("host", glasstide.addr.host_of(a.tabs[i].url))
     }
-    let look = kinglet.json.Obj.new()
-    for k in ["look.theme", "look.accent", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
+    let look = glasstide.json.Obj.new()
+    for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
     o.raw("look", look.end())
     o.raw("marks", std.json.encode(a.marks))
     o.flag("panel", a.panel)
+    o.num("panel_w", a.panel_w)
+    o.num("win_w", a.window_w)
+    o.num("win_h", a.window_h)
+    o.num("bar_h", a.bar_h)
     o.flag("maximized", a.maximized)
     o.num("total", a.blocked_total)
+    if a.update.state == "ready" || a.update.state == "available" { o.text("update", a.update.state); o.text("update_to", a.update.version) }
     let live: u64 = 0
     for f in a.files { if f.state == "active" { live += 1 } }
     o.num("downloading", live.to_i64())
     o.end()
 }
 
-priv fn push(a: kinglet.app.App) needs { kinglet.app.Live } { a.to_all(state(a)) }
+priv fn push(a: glasstide.app.App) needs { glasstide.app.Live } { a.to_all(state(a)) }
 
 // ---- answers from the web ----
 
-priv fn net_data(mut a: kinglet.app.App, id: str, chunk: str) needs { kinglet.app.Live } {
-    if id == a.ai.net { kinglet.helper.heard(mut a, chunk); return }
+priv fn net_data(mut a: glasstide.app.App, id: str, chunk: str) needs { glasstide.app.Live } {
+    if id == a.ai.net { glasstide.helper.heard(mut a, chunk); return }
     let _ = a.net_data.modify(id) { mut d => d.push(chunk) }
 }
 
-priv fn net_done(mut a: kinglet.app.App, id: str, status: i64, error: i64) needs { kinglet.app.Live } {
+priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) needs { glasstide.app.Live } {
     let why = a.nets.get_cloned(id) ?? ""
     let text = a.net_data.get_cloned(id) ?? ""
     let _ = a.nets.remove(id)
     let _ = a.net_data.remove(id)
-    if why == "ai" { if id == a.ai.net { kinglet.helper.finished(mut a, status, error) }; return }
+    if why == "update" { glasstide.update.arrived(mut a, status, text); return }
+    if why == "update_file" { glasstide.update.landed(mut a, if error == 0 { status } else { 0 }); return }
+    if why == "ai" { if id == a.ai.net { glasstide.helper.finished(mut a, status, error) }; return }
     if why == "models" {
-        if status == 401 { a.ai.models = []; kinglet.app.to_page("panel", "{\"t\":\"ai_error\",\"text\":\"OpenAI did not accept this key.\"}"); return }
+        if status == 401 { a.ai.models = []; glasstide.app.to_page("panel", "{\"t\":\"ai_error\",\"text\":\"OpenAI did not accept this key.\"}"); return }
         if status != 200 { return }
         let names: Vec<str> = []
-        for r in kinglet.json.items(kinglet.json.get(kinglet.json.flat(text), "data")) {
-            let n = kinglet.json.get(kinglet.json.flat(r), "id")
+        for r in glasstide.json.items(glasstide.json.get(glasstide.json.flat(text), "data")) {
+            let n = glasstide.json.get(glasstide.json.flat(r), "id")
             if n.starts_with("gpt-") && !n.contains("audio") && !n.contains("realtime") && !n.contains("image") && !n.contains("transcribe") && !n.contains("tts") && !n.contains("live") { names.push(n) }
         }
         names.sort_by { x, y => y.cmp(x) }
         a.ai.models = names
         // A key that cannot use the chosen model gets one it can.
         if names_lack(a) { let first = a.ai.models[0].clone(); let _ = a.settings.set("ai.model", first); a.save_settings() }
-        kinglet.helper.ai_state(a)
+        glasstide.helper.ai_state(a)
         return
     }
     if why.starts_with("suggest:") {
         if a.pop != "suggest" || why[8..why.len()].clone() != a.typed || status != 200 { return }
-        let parts = kinglet.json.items(text)
+        let parts = glasstide.json.items(text)
         if parts.len() < 2 { return }
         send_suggestions(a, std.json.decode<Vec<str>>(parts[1]) ?? [])
         return
     }
-    if why.starts_with("list:") { if status == 200 { kinglet.lists.arrived(mut a, why[5..why.len()].clone(), text) }; return }
+    if why.starts_with("list:") { if status == 200 { glasstide.lists.arrived(mut a, why[5..why.len()].clone(), text) }; return }
     if why == "listen" {
-        let o = kinglet.json.Obj.of("ai_heard")
-        o.text("text", if status == 200 { kinglet.json.get(kinglet.json.flat(text), "text") } else { "" })
+        let o = glasstide.json.Obj.of("ai_heard")
+        o.text("text", if status == 200 { glasstide.json.get(glasstide.json.flat(text), "text") } else { "" })
         o.flag("ok", status == 200)
-        kinglet.app.to_page("panel", o.end())
+        glasstide.app.to_page("panel", o.end())
     }
 }
 
-priv fn names_lack(a: kinglet.app.App) -> bool { a.ai.models.len() > 0 && !a.ai.models.contains(a.settings.get("ai.model")) }
+priv fn names_lack(a: glasstide.app.App) -> bool { a.ai.models.len() > 0 && !a.ai.models.contains(a.settings.get("ai.model")) }
 
 /// Turns recorded speech into text with OpenAI's transcription model.
-priv fn listen(mut a: kinglet.app.App, audio: str, kind: str) needs { kinglet.app.Live } {
+priv fn listen(mut a: glasstide.app.App, audio: str, kind: str) needs { glasstide.app.Live } {
     if a.ai.key.is_empty() { return }
     // The bridge carries text, so the recording travels base64 and the host decodes the last field.
-    kinglet.bridge.send(["net_form", kinglet.app.n(a.next_net), "https://api.openai.com/v1/audio/transcriptions", "Authorization: Bearer ${a.ai.key}\n", "model=gpt-transcribe", kind.clone(), audio.clone()])
-    a.nets.insert(kinglet.app.n(a.next_net), "listen")
-    a.net_data.insert(kinglet.app.n(a.next_net), "")
+    glasstide.bridge.send(["net_form", glasstide.app.n(a.next_net), "https://api.openai.com/v1/audio/transcriptions", "Authorization: Bearer ${a.ai.key}\n", "model=gpt-transcribe", kind.clone(), audio.clone()])
+    a.nets.insert(glasstide.app.n(a.next_net), "listen")
+    a.net_data.insert(glasstide.app.n(a.next_net), "")
     a.next_net += 1
 }
 
 // ---- time ----
 
 /// Runs after every batch of events. Saves at most every few seconds, and only what changed.
-pub fn settle(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if !a.started { return }
-    kinglet.helper.tick(mut a)
+    glasstide.helper.tick(mut a)
+    if a.bar_h != a.dock_height() { a.layout(); a.changed = true }
     if a.changed { a.changed = false; push(a) }
+    if a.shot_due > 0 && glasstide.app.now_ms() >= a.shot_due { a.shot_due = 0; take_shot(mut a, a.active) }
     if !a.toast.is_empty() && (a.pop.is_empty() || a.pop == "alert" || a.pop == "suggest") {
-        open_pop(mut a, "alert", a.window_w - 392, 94, 380, false)
-        kinglet.app.to_page("pop", a.toast)
+        open_pop(mut a, "alert", a.window_w - 400, 16, 384, false)
+        a.pop_says = a.toast.clone()
+        glasstide.app.to_page("pop", a.toast)
         a.toast = ""
     }
-    let now = kinglet.app.now_ms()
+    let now = glasstide.app.now_ms()
     if now - std.num.min(now, a.saved_at) > 4000 {
         a.saved_at = now
         if a.save_session { a.save_session = false; a.save_tabs() }
         if a.save_visits { a.save_visits = false; a.write("history.json", std.json.encode(a.visits)) }
         a.rest()
-        kinglet.lists.refresh(mut a)
+        glasstide.lists.refresh(mut a)
+        glasstide.update.tick(mut a)
     }
 }
 
-priv fn goodbye(mut a: kinglet.app.App) needs { kinglet.app.Live } {
+priv fn goodbye(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     a.save_tabs()
-    if a.settings.on("private.clear") { a.visits = []; kinglet.bridge.send(["clear_data"]) }
+    if a.settings.on("private.clear") { a.visits = []; glasstide.bridge.send(["clear_data"]) }
     a.write("history.json", std.json.encode(a.visits))
     a.save_guard()
     a.save_files()

@@ -2,7 +2,7 @@
 // It notices things and reports them; the Blood core decides what they mean.
 (() => {
   if (globalThis.K) return;
-  const send = (m) => { try { kinglet(JSON.stringify(m)); } catch {} };
+  const send = (m) => { try { glasstide(JSON.stringify(m)); } catch {} };
   const top = window === window.top;
   const K = (globalThis.K = {});
 
@@ -56,11 +56,12 @@
   const name = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder ||
     el.innerText || el.value && el.type !== 'password' && el.value || el.title || el.alt || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 90);
   const roots = function* (r) { yield r; for (const e of r.querySelectorAll('*')) if (e.shadowRoot) yield* roots(e.shadowRoot); };
-  K.read = () => {
+  K.read = (part = 1) => {
     const main = document.querySelector('main,article,[role=main]');
     const body = document.body ? document.body.innerText : '';
     const text = main && main.innerText.length > 400 ? main.innerText : body;
-    return { url: location.href, title: document.title, text: text.replace(/\n{3,}/g, '\n\n').slice(0, 30000), selection: String(getSelection()).slice(0, 5000) };
+    const clean = text.replace(/\n{3,}/g, '\n\n');
+    return { url: location.href, title: document.title, part, parts: Math.max(1, Math.ceil(clean.length / 30000)), text: clean.slice((part - 1) * 30000, part * 30000), selection: String(getSelection()).slice(0, 5000) };
   };
   K.items = () => {
     refs = [];
@@ -107,5 +108,78 @@
     el.animate([{ outline: '3px solid #ff6a2b', outlineOffset: '6px' }, { outline: '3px solid #ff6a2b00', outlineOffset: '1px' }], { duration: 700 });
   };
 
-  if (top) send({ t: 'hello' });
+  // Marks sentences and hangs a plain-words note on each. The page itself is not changed: the color
+  // comes from the highlight registry and the notes live in a closed shadow root.
+  let shade = null;
+  K.notes = (list) => {
+    const nodes = [], walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let all = '';
+    for (let n; (n = walk.nextNode());) {
+      if (/^(SCRIPT|STYLE|NOSCRIPT)$/.test(n.parentElement.tagName)) continue;
+      nodes.push([all.length, n]); all += n.data;
+    }
+    // Compare without spaces and with plain quotes, and remember where each letter came from.
+    const thin = (s) => { const at = []; let out = ''; for (let i = 0; i < s.length; i++) if (!/[\s\u200b\u00ad]/.test(s[i])) { out += s[i].replace(/[\u2018\u2019]/, "'").replace(/[\u201c\u201d]/, '"').toLowerCase(); at.push(i); } return [out, at]; };
+    const [hay, at] = thin(all), spot = (i) => { let lo = 0, hi = nodes.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (nodes[m][0] <= i) lo = m; else hi = m - 1; } return [nodes[lo][1], i - nodes[lo][0]]; };
+    if (shade) shade.remove();
+    shade = document.createElement('div');
+    shade.style.cssText = 'all:initial;position:absolute;left:0;top:0;z-index:2147483646';
+    const root = shade.attachShadow({ mode: 'closed' }), css = new CSSStyleSheet(), page = new CSSStyleSheet();
+    css.replaceSync(`b{position:absolute;display:block;width:24px;height:24px;margin:-5px 0 0 5px;border-radius:50%;font:600 12px/24px system-ui,sans-serif;text-align:center;color:#201004;background:#ffb169;box-shadow:0 0 0 2px #0c1418,0 3px 10px #0008;cursor:pointer}
+      b.high{background:#ff8f86}b.good{background:#7fdcb0}
+      p{position:absolute;box-sizing:border-box;width:290px;margin:0;padding:13px 16px;border-radius:16px;font:14px/1.45 system-ui,sans-serif;color:#eef6f8;background:#0c161bfa;box-shadow:0 0 0 1px #d9f3ff40,0 14px 34px #000a;display:none}
+      p.on{display:block}`);
+    page.replaceSync('::highlight(glasstide-high){background:#ff8f8680;color:inherit}::highlight(glasstide-medium){background:#ffc56b80;color:inherit}::highlight(glasstide-good){background:#7fdcb066;color:inherit}');
+    root.adoptedStyleSheets = [css];
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((s) => !s.glasstide), Object.assign(page, { glasstide: true })];
+    const groups = { high: new Highlight(), medium: new Highlight(), good: new Highlight() }, missed = [], places = [];
+    for (const n of list) {
+      const [want] = thin(String(n.quote).replace(/^["\u201c]|["\u201d]$/g, '')), i = want.length > 8 ? hay.indexOf(want) : -1;
+      if (i < 0) { missed.push(n.quote); continue; }
+      const r = document.createRange(), [a, ao] = spot(at[i]), [z, zo] = spot(at[i + want.length - 1]);
+      r.setStart(a, ao); r.setEnd(z, zo + 1);
+      const level = groups[n.level] ? n.level : 'medium';
+      groups[level].add(r);
+      const pin = document.createElement('b'), card = document.createElement('p');
+      pin.className = level; pin.textContent = places.length + 1; card.textContent = n.note;
+      pin.onclick = pin.onpointerenter = () => { root.querySelectorAll('p.on').forEach((e) => e.classList.remove('on')); card.classList.add('on'); };
+      pin.onpointerleave = () => card.classList.remove('on');
+      root.append(pin, card); places.push([r, pin, card]);
+    }
+    for (const [k, v] of Object.entries(groups)) CSS.highlights.set('glasstide-' + k, v);
+    const place = () => { for (const [r, pin, card] of places) {
+      const b = [...r.getClientRects()].pop(); if (!b) continue;
+      const x = Math.min(b.right + scrollX, scrollX + innerWidth - 44), y = b.top + scrollY;
+      pin.style.left = x + 'px'; pin.style.top = y + 'px';
+      card.style.left = Math.max(scrollX + 8, Math.min(x - 250, scrollX + innerWidth - 306)) + 'px'; card.style.top = b.bottom + scrollY + 12 + 'px';
+    } };
+    document.documentElement.append(shade);
+    place(); addEventListener('resize', place);
+    if (places.length) places[0][0].startContainer.parentElement.scrollIntoView({ block: 'center' });
+    return { found: places.length, missed: JSON.stringify(missed) };
+  };
+
+  // Legal text, on this page or behind a link beside "I agree".
+  const LEGAL = /\b(terms(\s+(of|and|&)\s+(service|use|sale|conditions))?|conditions of use|user agreement|licen[cs]e agreement|eula|privacy (policy|notice|statement)|cookie policy)\b/i;
+  const AGREE = /\b(by (signing|clicking|continuing|creating|registering|using|tapping|joining|proceeding|checking)|i('ve| have)? (read|agree|accept)|you (agree|accept)|agree to|accept the)\b/i;
+  let told = false;
+  const legal = () => {
+    if (told || !document.body) return;
+    const head = document.querySelector('h1');
+    const name = [document.title, head && head.innerText].map((s) => LEGAL.exec(s || '')).find(Boolean);
+    if (name && document.body.innerText.length > 3500) { told = true; send({ t: 'terms', name: name[0].toLowerCase(), link: '' }); return; }
+    for (const a of document.links) {
+      const m = LEGAL.exec(a.innerText);
+      if (!m || a.protocol !== 'https:' || !seen(a)) continue;
+      const box = a.closest('p,label,li,small,span,div'), near = ((box && box.innerText.length < 60 && box.parentElement) || box || a).innerText;
+      if (near.length < 700 && AGREE.test(near)) { told = true; send({ t: 'terms', name: m[0].toLowerCase(), link: a.href }); return; }
+    }
+  };
+  if (top) {
+    addEventListener('load', () => setTimeout(legal, 900), { once: true });
+    // Sign-up boxes often appear later. Looking when the person starts using one costs nothing while they read.
+    let looks = 0;
+    document.addEventListener('focusin', () => { if (!told && looks++ < 6) setTimeout(legal, 400); }, true);
+    send({ t: 'hello' });
+  }
 })();

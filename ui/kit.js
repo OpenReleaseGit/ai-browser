@@ -1,4 +1,4 @@
-// The small toolkit every surface uses: messages to the core, drawing, icons, the bird.
+// The small toolkit every surface uses: messages to the core, drawing, icons, the drop.
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -6,7 +6,10 @@ const $ = (s, r = document) => r.querySelector(s);
 let line = Promise.resolve();
 const send = (t, more) => {
   const body = JSON.stringify({ t, ...more });
-  line = line.then(() => fetch('/_core', { method: 'POST', body })).catch(() => {});
+  line = line.then(async () => {
+    // The first call can come before the engine has settled the page's address.
+    for (let i = 0; i < 25 && !(await fetch('/_core', { method: 'POST', body })).ok; i++) await new Promise((r) => setTimeout(r, 40));
+  }).catch(() => {});
 };
 const heard = {};
 const on = (t, f) => { (heard[t] ||= []).push(f); };
@@ -41,6 +44,7 @@ const ICONS = {
   play: 'M4 7.500C4 6 5 5.500 6.500 5.500h11C19 5.500 20 6 20 7.500v9c0 1.500-1 2-2.500 2h-11C5 18.500 4 18 4 16.500zM10.300 9.300v5.400l4.500-2.700z', cam: 'M4 7h11v10H4zM15 11l5-3v8l-5-3', photo: 'M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17M15.500 9v.1',
   map: 'M12 21s6.500-6 6.500-11a6.500 6.500 0 0 0-13 0c0 5 6.500 11 6.500 11zM12 12.300a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600z', mic: 'M12 14.500a3 3 0 0 0 3-3v-4a3 3 0 0 0-6 0v4a3 3 0 0 0 3 3zM6 11.500a6 6 0 0 0 12 0M12 17.500V21',
   up: 'M12 19V5M6 11l6-6 6 6', stop: 'M7.500 7.500h9v9h-9z', check: 'M5 12.500l4.500 4.500L19 7.500', trash: 'M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13', min: 'M6 12h12', max: 'M7 7h10v10H7z', restore: 'M7 9.500h7.500V17H7zM9.500 9.500V7H17v7.500h-2.500',
+  drag: 'M12 4v16M4 12h16', shelf: 'M4 6h16v8H4zM7 18h10',
   chat: 'M5 5.500h14v10H11l-4 4v-4H5z', brush: 'M14 4l6 6-8 8H6v-6zM12 6l6 6', bolt: 'M13 3L5 13.500h6L10 21l8-10.500h-6z', key: 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', eye: 'M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', power: 'M12 4v8M7.500 6.500a7 7 0 1 0 9 0',
 };
 function icon(name) {
@@ -51,28 +55,23 @@ function icon(name) {
 }
 const iconBtn = (name, label, act, more) => h('button.icon', { title: label, 'aria-label': label, onclick: act, ...more }, icon(name));
 
-/** The kinglet itself. `set('think')` and friends pick what it is doing. */
-function bird(size) {
-  const t = document.createElement('div');
-  t.innerHTML = `<svg class="bird" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><g class="all">
-    <path d="M25 58v-7M35 58v-7" stroke="#4a3b2c" stroke-width="2" stroke-linecap="round"/>
-    <path d="M14 45L3 53l2 3 14-5z" fill="#4c5a35"/>
-    <path d="M13 38c0-13 8-20 18-20 11 0 18 8 18 18 0 11-7 17-17 17-11 0-19-5-19-15z" fill="#8c9c55"/>
-    <path d="M27 52c-1-9 5-16 21-17 0 12-6 18-16 18z" fill="#f0ead2"/>
-    <g class="wing"><path d="M14 35c8-2 15 3 16 12-8 3-15-2-16-12z" fill="#4c5a35"/><path d="M17 40c4 0 8 2 11 5" stroke="#f0ead2" stroke-width="2" fill="none" stroke-linecap="round"/></g>
-    <g class="head">
-      <g class="f f1"><path d="M31 18C24 15 21 10 21 4c6 2 10 7 11 13z" fill="#e8590c"/></g>
-      <g class="f f3"><path d="M31 18c1-7 5-11 11-13 0 6-3 11-9 14z" fill="#ffb11a"/></g>
-      <g class="f f2"><path d="M28 18c-1-7 1-12 4-16 3 4 4 10 2 16z" fill="#ff7a1f"/></g>
-      <circle cx="33" cy="26" r="13" fill="#9cad62"/>
-      <path d="M22 19c5-5 16-6 22-1" stroke="#1d211b" stroke-width="2.600" fill="none" stroke-linecap="round"/>
-      <path class="low" d="M45 27.500l8 1-7.500 2.300z" fill="#5a4a37"/><path d="M45 25l9.500 3.200L45 29z" fill="#2c2620"/>
-      <circle cx="40" cy="25" r="5" fill="#f6f2e2"/><circle cx="40.600" cy="25" r="3.300" fill="#161a14"/><circle cx="41.900" cy="23.700" r="1.100" fill="#fff"/>
-      <ellipse class="lid" cx="40" cy="25" rx="5.200" ry="5.200" fill="#9cad62"/>
-    </g></g></svg>`;
+/** The assistant: a drop of glass with a light inside. `set('think')` and friends pick what it does. */
+let drops = 0;
+function drop(size) {
+  const t = document.createElement('div'), n = 'd' + drops++;
+  t.innerHTML = `<svg class="drop" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs>
+    <radialGradient id="${n}b" cx=".36" cy=".26" r=".86"><stop stop-color="#7fa3b1"/><stop offset=".42" stop-color="#22363f"/><stop offset=".82" stop-color="#0a1216"/><stop offset="1" stop-color="#1c2f38"/></radialGradient>
+    <radialGradient id="${n}c"><stop stop-color="#ffd3a0"/><stop offset=".5" stop-color="#ff9a4d" stop-opacity=".55"/><stop offset="1" stop-color="#ff9a4d" stop-opacity="0"/></radialGradient>
+    <linearGradient id="${n}r" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3fdff"/><stop offset=".45" stop-color="#9fd0e0" stop-opacity=".25"/><stop offset="1" stop-color="#ffc58a"/></linearGradient></defs>
+    <circle class="ring" cx="32" cy="34" r="25" fill="none" stroke="#ffb169" stroke-width="2"/>
+    <g class="body"><path d="M32 7c9 6 25 14 25 29a25 23 0 0 1-50 0C7 21 23 13 32 7z" fill="url(#${n}b)" stroke="url(#${n}r)" stroke-width="1.800"/>
+      <ellipse class="core" cx="32" cy="47" rx="17" ry="11" fill="url(#${n}c)" opacity=".75"/>
+      <g class="shine"><path d="M14 33c1-8 7-13 13-16" stroke="#fff" stroke-opacity=".85" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="33" cy="14.500" r="1.500" fill="#fff" opacity=".8"/></g>
+      <g class="eyes"><g class="eye"><rect x="22" y="28" width="6" height="10" rx="3" fill="#fff"/><rect x="36" y="28" width="6" height="10" rx="3" fill="#fff"/></g></g>
+    </g></svg>`;
   const e = t.firstChild;
   let mood = '';
-  e.set = (m) => { if (m === mood) return; mood = m; e.setAttribute('class', 'bird ' + m); };
+  e.set = (m) => { if (m === mood) return; mood = m; e.setAttribute('class', 'drop ' + m); };
   const blink = () => {
     if (!document.hidden && document.documentElement.classList.contains('moves')) {
       e.classList.add('blink'); setTimeout(() => e.classList.remove('blink'), 130);
@@ -103,10 +102,23 @@ let look = {};
 function dress() {
   const r = document.documentElement, t = look['look.theme'];
   r.dataset.theme = t === 'dark' || (t !== 'light' && dark.matches) ? 'dark' : 'light';
-  r.dataset.accent = look['look.accent'] || 'flame';
+  r.dataset.accent = look['look.accent'] || 'lamp';
   r.classList.toggle('moves', look['look.motion'] !== 'false' && !matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+/** Draws this surface's share of the window art. `side` says which corner of the window it sits in. */
+function paint(m, side, small) {
+  let a = $('.art');
+  if (!a) document.body.prepend(a = h('div.art'));
+  const name = m.look['look.art'] || 'tide', url = name === 'plain' ? 'none' : `url(/art/${name}${small ? '-small' : ''}.webp)`;
+  if (a._url !== url) a.style.backgroundImage = a._url = url;
+  a.style.width = m.win_w + 'px'; a.style.height = m.win_h + 'px';
+  if (side.includes('bottom')) a.style.bottom = 0; else a.style.top = 0;
+  if (side.includes('right')) a.style.right = 0; else a.style.left = 0;
 }
 dark.addEventListener('change', dress);
 dress();
 on('state', (m) => { look = m.look; dress(); });
 addEventListener('contextmenu', (e) => { if (!/INPUT|TEXTAREA/.test(e.target.tagName) && !getSelection().toString()) e.preventDefault(); });
+
+// Who made it: a small mark on the new tab page and under the settings menu.
+const madeBy = () => h('button.made', { title: 'github.com/OpenReleaseGit', onclick: () => send('open', { url: 'https://github.com/OpenReleaseGit' }) }, 'Made by', h('img', { src: '/brand/openrelease.png', alt: 'OpenRelease', draggable: false }));

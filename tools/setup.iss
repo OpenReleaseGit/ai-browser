@@ -65,14 +65,15 @@ begin
   { Still open after half a minute: leave it alone and try again next time. }
   Result := not (Updating and CheckForMutexes('LumeRunning,GlasstideRunning'));
 end;
-{ The old browser's last helper processes can hold its files a moment longer than the browser itself. }
+{ The old browser's last helper processes can hold its files a moment longer than the browser itself.
+  An empty folder may stay behind; Lume removes that when it starts. }
 procedure CurStepChanged(CurStep: TSetupStep);
 var I: Integer; Old: String;
 begin
   if CurStep <> ssPostInstall then Exit;
   Old := ExpandConstant('{localappdata}\Programs\Glasstide');
   I := 0;
-  while DirExists(Old) and (I < 40) do begin
+  while DirExists(Old) and (I < 12) do begin
     if DelTree(Old, True, True, True) then Log('Removed the old program folder');
     if DirExists(Old) then Sleep(250);
     I := I + 1;

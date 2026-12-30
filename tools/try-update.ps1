@@ -33,11 +33,12 @@ try {
   Wait-For "Glasstide downloaded Lume" 60 { Test-Path "$oldData\update\ready.json" }
   Start-Sleep 2; $p.Refresh(); Write-Host "asked it to close: $($p.CloseMainWindow())"
   Wait-For "Glasstide closed" 30 { $p.HasExited }
-  Wait-For "Glasstide replaced by Lume" 120 { (Test-Path "$app\lume.exe") -and !(Test-Path $old) -and (Test-Path "$link\Lume.lnk") -and !(Test-Path "$link\Glasstide.lnk") }
+  Wait-For "Glasstide replaced by Lume" 120 { (Test-Path "$app\lume.exe") -and !(Get-ChildItem $old -ErrorAction SilentlyContinue) -and (Test-Path "$link\Lume.lnk") -and !(Test-Path "$link\Glasstide.lnk") }
   Wait-For "first installer finished" 60 { !(Get-Process GlasstideSetup* -ErrorAction SilentlyContinue) }
   Set-Content "$app\ui\version.txt" "0.0.1" -NoNewline
   $p = Start-Process "$app\lume.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "settings carried over from Glasstide" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }
+  Wait-For "old program folder gone" 20 { !(Test-Path $old) }
   Wait-For "update downloaded and its SHA-256 checked" 60 { Test-Path "$data\update\ready.json" }
   $p.Refresh(); $p.CloseMainWindow() | Out-Null
   Wait-For "browser closed" 20 { $p.HasExited }

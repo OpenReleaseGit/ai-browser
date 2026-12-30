@@ -8,6 +8,9 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Test) {
   for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { Write-Host "ok: $What"; return }; Start-Sleep -Milliseconds 500 }
   Get-Content "$data\update.json", "build\web.log" -ErrorAction SilentlyContinue | Write-Host
   Get-ChildItem $data, "$data\update" -ErrorAction SilentlyContinue | Format-Table FullName, Length | Out-String | Write-Host
+  Get-Process lume*, glasstide* -ErrorAction SilentlyContinue | Format-Table Id, Name, StartTime, MainWindowHandle | Out-String | Write-Host
+  Get-ChildItem $old, $app, $oldData, $link -ErrorAction SilentlyContinue | Format-Table FullName, Length | Out-String | Write-Host
+  Get-ChildItem $env:TEMP -Filter "Setup Log*" | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 60 | Write-Host
   throw "did not happen: $What"
 }
 # The last release with the old name, as people have it today.
@@ -28,7 +31,8 @@ try {
   Wait-For "test release is up" 30 { try { (Invoke-WebRequest http://localhost:8099/latest.json).StatusCode -eq 200 } catch { $false } }
   $p = Start-Process "$old\glasstide.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "Glasstide downloaded Lume" 60 { Test-Path "$oldData\update\ready.json" }
-  $p.Refresh(); $p.CloseMainWindow() | Out-Null
+  Start-Sleep 2; $p.Refresh(); Write-Host "asked it to close: $($p.CloseMainWindow())"
+  Wait-For "Glasstide closed" 30 { $p.HasExited }
   Wait-For "Glasstide replaced by Lume" 120 { (Test-Path "$app\lume.exe") -and !(Test-Path $old) -and (Test-Path "$link\Lume.lnk") -and !(Test-Path "$link\Glasstide.lnk") }
   Wait-For "first installer finished" 60 { !(Get-Process GlasstideSetup* -ErrorAction SilentlyContinue) }
   Set-Content "$app\ui\version.txt" "0.0.1" -NoNewline

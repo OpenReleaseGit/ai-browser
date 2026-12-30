@@ -19,7 +19,7 @@ foreach ($name in $pages.Keys) {
   Write-Host "  session: $(Get-Content "$prof\session.json" -Raw -ErrorAction SilentlyContinue)"
   Get-Content "$prof\engine\chrome_debug.log", "$Dir\debug.log" -ErrorAction SilentlyContinue | Select-Object -Last 6
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)  # no see-through black
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
   $b.Save("$Shots\$name.png")
   if (!$open) { $bad++ }
@@ -31,7 +31,7 @@ foreach ($name in $pages.Keys) {
 # Tabs, worked the way a person does: open, type, switch, look at them all, close.
 function Snap($name) {
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)  # no see-through black
   $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
   $b.Save("$Shots\$name.png")
 }

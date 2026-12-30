@@ -41,4 +41,4 @@ def render(colors, peak, w=1920, h=1200):
     return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
 
 for name, (colors, peak) in SCENES.items():
-    render(colors, peak).save(f'{sys.argv[1]}/{name}.webp', lossless=True, quality=100, method=6)  # lossy near-black shows white specks on some software renderers
+    render(colors, peak).save(f'{sys.argv[1]}/{name}.webp', lossless=True, quality=100, method=6)  # lossy blocks show in the dark

@@ -34,7 +34,7 @@ pub struct Tab {
     pub blocked: u64 = 0
     pub zoom: i64 = 0
     pub risk: glasstide.threat.Risk = glasstide.threat.Risk {}
-    /// The execution context of Glasstide's own script in the page.
+    /// The execution context of Lume's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
 }
@@ -167,7 +167,7 @@ pub fn wall_s() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1_000_000_
 
 pub fn to_page(where: str, json: str) needs { glasstide.bridge.Host } { glasstide.bridge.send(["ui", where.clone(), json.clone()]) }
 
-/// Sends `json` to the bar, the panel and every open Glasstide page.
+/// Sends `json` to the bar, the panel and every open Lume page.
 pub fn App.to_all(a: App, json: str) needs { glasstide.bridge.Host } {
     to_page("bar", json)
     if a.panel { to_page("panel", json) }
@@ -247,7 +247,7 @@ pub fn App.close(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clo
     a.save_session = true
 }
 
-/// Loads `url` in a tab. Glasstide pages and addresses the person typed both come through here.
+/// Loads `url` in a tab. Lume pages and addresses the person typed both come through here.
 pub fn App.go(mut a: App, id: u64, url: str) needs { glasstide.bridge.Host, std.sys.Clock } {
     if url.is_empty() { return }
     let low = std.text.ascii_lower_str(url)
@@ -302,7 +302,7 @@ pub fn App.cdp(mut a: App, tab: u64, method: str, params: str) -> u64 needs { gl
     id
 }
 
-/// Runs an expression in Glasstide's own corner of the page, which the page's scripts cannot see.
+/// Runs an expression in Lume's own corner of the page, which the page's scripts cannot see.
 pub fn App.ask_page(mut a: App, tab: u64, code: str) -> u64 needs { glasstide.bridge.Host } {
     let .Some(i) = a.at(tab) else { return 0 }
     if a.tabs[i].world.is_empty() { return 0 }

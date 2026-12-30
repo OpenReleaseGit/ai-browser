@@ -1,6 +1,6 @@
 # Building
 
-Glasstide needs Blood 0.0.26, clang with C++20, and CEF 152.0.6 (Chromium 152.0.7977.83).
+Lume needs Blood 0.0.26, clang with C++20, and CEF 152.0.6 (Chromium 152.0.7977.83).
 
 ## Linux
 
@@ -27,4 +27,4 @@ To build it yourself, open a Visual Studio 2022 x64 developer prompt with lld-li
 
     pwsh tools/build-windows.ps1 -Cef path\to\cef
 
-CEF's `bootstrap.exe` ships as `glasstide.exe`. It loads `glasstide.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.
+CEF's `bootstrap.exe` ships as `lume.exe`. It loads `lume.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.

@@ -77,6 +77,8 @@ pub fn is_google(host: str) -> bool {
 pub fn from_input(text: str, engine: str) -> str {
     let t = text.trim()
     if t.is_empty() { return "" }
+    // The browser was called Glasstide first, and its own pages still use that name inside.
+    if std.text.ascii_lower_str(t).starts_with("lume://") { return "glasstide://${t[7..t.len()]}" }
     for s in ["http://", "https://", "glasstide://", "file://", "about:blank", "chrome://", "view-source:", "chrome-extension://"] {
         if std.text.ascii_lower_str(t).starts_with(s) { return t }
     }
@@ -161,6 +163,7 @@ test "typed text becomes an address or a search" {
     assert from_input("glasstide", g) == "https://www.google.com/search?q=glasstide"
     assert from_input("  ", g) == ""
     let find = "https://www.google.com/search?q="
+    assert from_input("lume://settings/", g) == "glasstide://settings/" && from_input("Lume://history", g) == "glasstide://history"
     assert from_input("node.js", g) == "${find}node.js" && from_input("index.html", g) == "${find}index.html"
     assert from_input("node.js:3000", g) == "https://node.js:3000" && from_input("www.anything.zzz", g) == "https://www.anything.zzz"
     assert from_input("example.com?a=1/2", g) == "https://example.com?a=1/2" && from_input("Example.COM#top", g) == "https://Example.COM#top"

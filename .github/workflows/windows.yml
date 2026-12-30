@@ -15,7 +15,7 @@ env:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 100
     defaults:
       run:
         shell: pwsh
@@ -69,24 +69,26 @@ jobs:
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc /Q "/DVersion=0.1.$env:GITHUB_RUN_NUMBER" tools\setup.iss
           if ($LASTEXITCODE) { throw "the installer did not build" }
-          Compress-Archive build\windows\* build\Glasstide-portable.zip
+          # Copies from before the rename only accept an installer under the old name. Same file, two names.
+          Copy-Item build\LumeSetup.exe build\GlasstideSetup.exe
+          Compress-Archive build\windows\* build\Lume-portable.zip
           Compress-Archive build\shots\* build\pictures.zip
-          Get-Item build\GlasstideSetup.exe, build\Glasstide-portable.zip | Format-Table Name, Length
+          Get-Item build\LumeSetup.exe, build\Lume-portable.zip | Format-Table Name, Length
       - name: Let it update itself
-        timeout-minutes: 6
-        run: tools\try-update.ps1 -Setup build\GlasstideSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
+        timeout-minutes: 10
+        run: tools\try-update.ps1 -Setup build\LumeSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Publish
         if: github.ref == 'refs/heads/main'  # started by hand on another branch, this only tests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = "0.1.$env:GITHUB_RUN_NUMBER"; $tag = "v$v"
-          $sha = (Get-FileHash build\GlasstideSetup.exe -Algorithm SHA256).Hash.ToLower()
+          $sha = (Get-FileHash build\LumeSetup.exe -Algorithm SHA256).Hash.ToLower()
           $url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/GlasstideSetup.exe"
-          [ordered]@{ version = $v; sha256 = $sha; size = (Get-Item build\GlasstideSetup.exe).Length; url = $url } | ConvertTo-Json | Set-Content build\latest.json
-          $notes = "Early build for 64-bit Windows 10 and 11. Run GlasstideSetup.exe to install, or unpack the zip and open glasstide.exe. The files are not signed, so Windows SmartScreen shows a warning. Installed copies update themselves.`n`nSHA-256 of GlasstideSetup.exe: ``$sha``"
+          [ordered]@{ version = $v; sha256 = $sha; size = (Get-Item build\LumeSetup.exe).Length; url = $url } | ConvertTo-Json | Set-Content build\latest.json
+          $notes = "Early build for 64-bit Windows 10 and 11. Run LumeSetup.exe to install, or unpack the zip and open lume.exe. The files are not signed, so Windows SmartScreen shows a warning. Installed copies update themselves. GlasstideSetup.exe is the same file under the old name.`n`nSHA-256 of LumeSetup.exe: ``$sha``"
           # Everything is uploaded to a draft first, so that no browser sees half a release.
-          gh release create $tag build\GlasstideSetup.exe build\Glasstide-portable.zip build\latest.json build\pictures.zip --target $env:GITHUB_SHA --draft --title "Glasstide $tag" --notes $notes
+          gh release create $tag build\LumeSetup.exe build\GlasstideSetup.exe build\Lume-portable.zip build\latest.json build\pictures.zip --target $env:GITHUB_SHA --draft --title "Lume $tag" --notes $notes
           if ($LASTEXITCODE) { throw "publishing failed" }
           gh release edit $tag --draft=false --latest
           if ($LASTEXITCODE) { throw "publishing failed" }

@@ -17,13 +17,13 @@ SetupIconFile={#Root}\assets\lume.ico
 UninstallDisplayIcon={app}\lume.ico
 Compression=lzma2/normal
 SolidCompression=yes
+SetupLogging=yes
 WizardStyle=modern
 CloseApplications=yes
 UsePreviousAppDir=no
 UsePreviousGroup=no
 [InstallDelete]
 ; Earlier builds were called Glasstide, and Kinglet before that, and lived in their own folders.
-Type: filesandordirs; Name: "{localappdata}\Programs\Glasstide"
 Type: files; Name: "{autoprograms}\Glasstide.lnk"
 Type: files; Name: "{autodesktop}\Glasstide.lnk"
 Type: filesandordirs; Name: "{localappdata}\Programs\Kinglet"
@@ -64,4 +64,17 @@ begin
   end;
   { Still open after half a minute: leave it alone and try again next time. }
   Result := not (Updating and CheckForMutexes('LumeRunning,GlasstideRunning'));
+end;
+{ The old browser's last helper processes can hold its files a moment longer than the browser itself. }
+procedure CurStepChanged(CurStep: TSetupStep);
+var I: Integer; Old: String;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Old := ExpandConstant('{localappdata}\Programs\Glasstide');
+  I := 0;
+  while DirExists(Old) and (I < 40) do begin
+    if DelTree(Old, True, True, True) then Log('Removed the old program folder');
+    if DirExists(Old) then Sleep(250);
+    I := I + 1;
+  end;
 end;

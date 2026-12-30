@@ -223,7 +223,7 @@ priv fn next_call(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let args = glasstide.json.flat(told(item, "arguments"))
     let tab = glasstide.app.id_of(told(args, "tab"))
     if tab == 0 { tab = a.active }
-    a.ai.step = glasstide.agent.Step { call: told(item, "call_id"), name: told(item, "name"), args, tab, point: Map.new() }
+    a.ai.step = glasstide.agent.Step { call: told(item, "call_id"), name: glasstide.agent.bare(told(item, "name")), args, tab, point: Map.new() }
     begin(mut a)
 }
 

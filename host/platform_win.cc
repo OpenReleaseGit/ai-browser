@@ -58,7 +58,12 @@ std::string DataDir() {
   }();
   return dir;
 }
-void MarkRunning() { CreateMutexW(nullptr, FALSE, L"LumeRunning"); }  // held until the process ends
+void MarkRunning() {
+  CreateMutexW(nullptr, FALSE, L"LumeRunning");  // held until the process ends
+  // The installer Glasstide started could empty its program folder but not remove it, because it was
+  // running from there. This only ever removes an empty folder.
+  RemoveDirectoryW(W(Known(FOLDERID_LocalAppData) + "/Programs/Glasstide").c_str());
+}
 bool HoldFile(const std::string& path) {
   // Nobody else can open it, and Windows removes it when this process ends, however that happens.
   for (int i = 0; i < 5; i++) {
@@ -92,9 +97,12 @@ void RunInstaller(const std::string& path, bool reopen) {
   std::wstring file = W(path);
   for (auto& c : file) if (c == L'/') c = L'\\';
   std::wstring line = L"\"" + file + L"\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1" + (reopen ? L" /REOPEN=1" : L"");
+  // Started from the temporary folder, so that it does not hold on to the one it replaces.
+  wchar_t temp[MAX_PATH + 1] = L"";
+  GetTempPathW(MAX_PATH + 1, temp);
   STARTUPINFOW si = {sizeof si};
   PROCESS_INFORMATION pi = {};
-  if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, nullptr, &si, &pi)) {
+  if (CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr, temp[0] ? temp : nullptr, &si, &pi)) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
   }

@@ -22,6 +22,7 @@
 #include "include/cef_browser.h"
 #include "include/cef_client.h"
 #include "include/cef_command_line.h"
+#include "include/cef_image.h"
 #include "include/cef_parser.h"
 #include "include/cef_urlrequest.h"
 #include "include/views/cef_box_layout.h"
@@ -572,11 +573,21 @@ CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefReque
   return CefBrowserView::CreateBrowserView(new Client(id), url, s, nullptr, ctx, new ViewDelegate(id));
 }
 
+CefRefPtr<CefImage> Picture(const string& name) {
+  std::ifstream f(FsPath(g.ui_dir + name), std::ios::binary);
+  string png((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  auto i = CefImage::CreateImage();
+  return !png.empty() && i->AddPNG(1.0f, png.data(), png.size()) ? i : nullptr;
+}
+
 class WindowDelegate : public CefWindowDelegate {
  public:
   void OnWindowCreated(CefRefPtr<CefWindow> w) override {
     g.window = w;
     w->SetTitle("Glasstide");
+    // glasstide.exe is CEF's own starter with Chromium's icon, so the window brings ours.
+    if (auto i = Picture("/brand/glasstide-32.png")) w->SetWindowIcon(i);
+    if (auto i = Picture("/brand/glasstide.png")) w->SetWindowAppIcon(i);
     w->SetBackgroundColor(g.bg);
     CefBoxLayoutSettings v;
     v.horizontal = false;

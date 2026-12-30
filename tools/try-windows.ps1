@@ -43,8 +43,10 @@ function Ask($js) {
   $ws = New-Object Net.WebSockets.ClientWebSocket; $none = [Threading.CancellationToken]::None
   $ws.ConnectAsync($page.webSocketDebuggerUrl, $none).Wait()
   $out = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Compress))
-  $ws.SendAsync($out, "Text", $true, $none).Wait()
-  $in = New-Object byte[] 65536; $n = $ws.ReceiveAsync($in, $none).Result.Count; $ws.Dispose()
+  $ws.SendAsync([ArraySegment[byte]]::new($out), [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).Wait()
+  $in = New-Object byte[] 65536; $got = $ws.ReceiveAsync([ArraySegment[byte]]::new($in), $none)
+  if (!$got.Wait(10000)) { throw "the page did not answer" }
+  $n = $got.Result.Count; $ws.Dispose()
   ([Text.Encoding]::UTF8.GetString($in, 0, $n) | ConvertFrom-Json).result.result.value
 }
 try {

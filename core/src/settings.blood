@@ -50,6 +50,18 @@ pub fn all() -> Vec<Def> {
         words("shield.rules", "Shield", "My blocked sites", "One domain per line. EasyList domain rules work too.", "lines", ""),
         words("shield.lists", "Shield", "Filter list addresses", "Downloaded once a day.", "lines", "https://easylist.to/easylist/easylist.txt\nhttps://easylist.to/easylist/easyprivacy.txt\nhttps://urlhaus.abuse.ch/downloads/hostfile/"),
 
+        choice("mask.when", "Mask", "Wear a mask", "A masked tab hides your network address and machine, and forgets everything when it closes. Signing in to a site still tells it who you are.", "list", "list=On the sites below|all=Everywhere, except the sites I leave out"),
+        words("mask.sites", "Mask", "Always masked", "One site per line. They open in a masked tab by themselves, even from a link.", "lines", ""),
+        words("mask.except", "Mask", "Never masked", "Used with Everywhere. These keep your sign-ins.", "lines", "accounts.google.com\nmyaccount.google.com\nmail.google.com\ndocs.google.com\ndrive.google.com\ncalendar.google.com\nmeet.google.com\nchat.google.com\nauth.openai.com\nchatgpt.com"),
+        choice("mask.route", "Mask", "Hide my network address with", "Tor is free, built in and slower, and some sites turn it away. A proxy can be one that your VPN service gives you.", "tor", "tor=Tor|proxy=My own proxy|none=Nothing, I use a VPN for the whole computer"),
+        words("mask.proxy", "Mask", "Proxy address", "Like socks5://127.0.0.1:1080 or http://proxy.example:8080. Proxies that ask for a password do not work yet.", "text", ""),
+        choice("mask.place", "Mask", "Appear to be in", "Sets the location, time zone and, with Tor, the country you come out in. Nowhere in particular hides you best.", "none", glasstide.mask.PLACES),
+        words("mask.spot", "Mask", "Exact spot", "Latitude and longitude, like 48.8584, 2.2945. For testing sites that use your location.", "text", ""),
+        choice("mask.language", "Mask", "Language sites see", "", "en", "en=English (United States), the most common|place=The language of the place"),
+        choice("mask.machine", "Mask", "Appear to use", "", "windows", "windows=An ordinary Windows computer|mac=A Mac"),
+        toggle("mask.blur", "Mask", "Blur fingerprints", "Changes drawings and sounds that sites use to recognize this computer, too little to notice.", true),
+        toggle("mask.onion", "Mask", "Use Reddit's address inside Tor", "Reddit often turns away visitors it cannot place. Its own Tor address is made for them.", true),
+
         toggle("guard.sites", "Threat monitor", "Stop look-alike sites", "Checks every address for misspelled and disguised names before it loads. Works offline.", true),
         toggle("guard.clipboard", "Threat monitor", "Stop pages that plant commands", "Blocks a page from copying a harmful command for you to paste.", true),
         toggle("guard.password", "Threat monitor", "Warn when a password is reused", "Warns when a password you use on one site is typed on another. Only a short scrambled print is kept, on this computer.", true),

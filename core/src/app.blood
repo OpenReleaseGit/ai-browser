@@ -37,6 +37,8 @@ pub struct Tab {
     /// The execution context of Lume's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
+    /// The identity of a masked tab, or 0. Masked tabs are sealed as well.
+    pub who: u64 = 0
 }
 
 @derive(std.Json)
@@ -145,6 +147,7 @@ pub struct App {
     pub next_cdp: u64 = 1
     pub ai: glasstide.agent.Agent
     pub login: glasstide.signin.Login
+    pub mask: glasstide.mask.Route = glasstide.mask.Route {}
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
 }
@@ -181,6 +184,14 @@ pub fn App.current(a: App) -> str {
 }
 
 pub fn App.open(mut a: App, url: str, show: bool, sealed: bool, opener: u64) -> u64 needs { glasstide.bridge.Host, std.sys.Clock } {
+    // What a masked tab opens stays behind the same mask.
+    let who = if sealed && a.at(opener) is .Some(i) { a.tabs[i].who } else { 0u64 }
+    a.open_as(url, show, sealed, opener, who)
+}
+
+pub fn App.tabs_masked(a: App) -> bool { a.tabs.find_index({ t => t.who > 0 }).is_some() }
+
+pub fn App.open_as(mut a: App, url: str, show: bool, sealed: bool, opener: u64, who: u64) -> u64 needs { glasstide.bridge.Host, std.sys.Clock } {
     let id = a.next_id
     a.next_id += 1
     let where = a.tabs.len()
@@ -188,9 +199,9 @@ pub fn App.open(mut a: App, url: str, show: bool, sealed: bool, opener: u64) -> 
         where = i + 1
         while where < a.tabs.len() && a.tabs[where].opener == opener { where += 1 }
     }
-    let t = Tab { id, url: url.clone(), title: "", sealed, opener, seen: now_ms() }
+    let t = Tab { id, url: url.clone(), title: "", sealed, opener, who, seen: now_ms() }
     a.tabs.insert(where, move t) catch { NotFound => {} }
-    glasstide.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }])
+    glasstide.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }, n(who)])
     if show { a.show(id) }
     a.changed = true
     a.save_session = true
@@ -254,6 +265,10 @@ pub fn App.go(mut a: App, id: u64, url: str) needs { glasstide.bridge.Host, std.
     if low.starts_with("chrome://") { glasstide.bridge.send(["chrome_page", url.clone()]); return }
     let .Some(i) = a.at(id) else { let _ = a.open(url, true, false, 0); return }
     if a.tabs[i].asleep { a.tabs[i].url = url.clone(); a.show(id); return }
+    if a.tabs[i].who > 0 {
+        let to = glasstide.mask.waiting(a, url)
+        if to != url { glasstide.bridge.send(["nav", n(id), to]); return }
+    }
     a.tabs[i].loading = true
     if low.starts_with("http") { a.tabs[i].going = url.clone() }
     glasstide.bridge.send(["nav", n(id), url.clone()])
@@ -468,6 +483,7 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }
     for s in a.accepted { glasstide.bridge.send(["filter", "accept", s.clone()]) }
     glasstide.bridge.send(["filter", "list", "u", a.settings.get("shield.rules")])
+    glasstide.bridge.send(["filter", "mask", a.settings.get("mask.when"), a.settings.get("mask.sites"), a.settings.get("mask.except"), if a.settings.on("mask.onion") && a.settings.get("mask.route") == "tor" { "1" } else { "0" }])
 }
 
 // ---- layout ----

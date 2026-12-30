@@ -68,6 +68,25 @@ Check "opened and closed six quickly" 4
 Snap "after"
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Masked tabs on the real Tor network. Trouble on the way there is reported, not held against the build.
+$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-mask"
+$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
+Start-Sleep 9
+Keys "^+k" 2500; Snap "mask-new"
+if (!(Get-Process tor -ErrorAction SilentlyContinue)) { Write-Host "Tor did not start"; $bad++ }
+Keys "^l" 500; Keys "check.torproject.org" 500; Keys "{ENTER}" 1500; Snap "mask-connecting"
+for ($i = 0; $i -lt 90 -and "$(Get-Content "$prof\tor\log.txt" -Raw -ErrorAction SilentlyContinue)" -notlike "*100%*"; $i++) { Start-Sleep 1 }
+Write-Host "Tor after $i s:"; Get-Content "$prof\tor\log.txt" -ErrorAction SilentlyContinue | Select-Object -Last 8
+Start-Sleep 25; Snap "mask-check"
+$p.Refresh(); Write-Host "  title: $($p.MainWindowTitle)"
+Keys "^l" 500; Keys "www.reddit.com" 500; Keys "{ENTER}" 40000; Snap "mask-reddit"
+$p.Refresh(); Write-Host "  title: $($p.MainWindowTitle)"
+if ("$(Get-Content "$prof\session.json", "$prof\history*" -Raw -ErrorAction SilentlyContinue)" -match "torproject|reddit") { Write-Host "a masked tab was written down"; $bad++ }
+if ($p.HasExited) { Write-Host "masked tabs closed the browser"; $bad++ }
+else { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
+Start-Sleep 3
+if (Get-Process tor -ErrorAction SilentlyContinue) { Write-Host "Tor was left running"; $bad++ }
+Get-Process lume, tor -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
 if ($bad -and (Test-Path $cdb)) {
   # Where it fell over.

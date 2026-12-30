@@ -1,6 +1,7 @@
 # Builds Lume for Windows into build\windows. Needs cl, lld-link, cmake and ninja in a Visual Studio
-# x64 developer prompt, and Blood on PATH. -Cef is an unpacked CEF binary distribution.
-param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows", [string]$Version = "")
+# x64 developer prompt, and Blood on PATH. -Cef is an unpacked CEF binary distribution, -Tor an unpacked Tor
+# Expert Bundle; without it masked tabs need a proxy or a VPN.
+param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows", [string]$Version = "", [string]$Tor = "")
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location "$PSScriptRoot\.."
@@ -36,4 +37,9 @@ if ($Version) { Set-Content "$Out\ui\version.txt" $Version -NoNewline }
 Copy-Item assets\lume.ico $Out -Force
 Copy-Item "$Cef\LICENSE.txt" "$Out\LICENSE.chromium-embedded.txt" -Force
 if (Test-Path "$Cef\CREDITS.html") { Copy-Item "$Cef\CREDITS.html" $Out -Force }
+if ($Tor) {
+  New-Item -ItemType Directory -Force "$Out\tor" | Out-Null
+  Copy-Item "$Tor\tor\tor.exe", "$Tor\data\geoip", "$Tor\data\geoip6" "$Out\tor" -Force
+  Get-ChildItem "$Tor\docs" -Filter *.txt -ErrorAction SilentlyContinue | Copy-Item -Destination "$Out\tor" -Force
+}
 Get-ChildItem $Out | Format-Table Name, Length

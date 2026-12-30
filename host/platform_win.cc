@@ -8,6 +8,7 @@
 #include <shlobj.h>
 #include <mutex>
 #include <string>
+#include <thread>
 #include "include/cef_app.h"
 #include "include/cef_sandbox_win.h"
 #include "platform.h"
@@ -109,6 +110,36 @@ void OpenInFiles(const std::string& path) {
   std::wstring w = W(path);
   for (auto& c : w) if (c == L'/') c = L'\\';
   ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + w + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+}
+static std::mutex tor_mu;
+static HANDLE tor = nullptr;
+void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended) {
+  StopTor();
+  std::wstring line = L"\"" + W(exe) + L"\" -f \"" + W(settings) + L"\" --__OwningControllerProcess " + std::to_wstring(GetCurrentProcessId());
+  STARTUPINFOW si = {sizeof si};
+  PROCESS_INFORMATION pi = {};
+  if (!CreateProcessW(W(exe).c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) { ended(); return; }
+  CloseHandle(pi.hThread);
+  HANDLE wait = nullptr;
+  DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &wait, SYNCHRONIZE, FALSE, 0);
+  { std::lock_guard<std::mutex> l(tor_mu); tor = pi.hProcess; }
+  std::thread([wait, ended, mine = pi.hProcess] {
+    WaitForSingleObject(wait, INFINITE);
+    CloseHandle(wait);
+    { std::lock_guard<std::mutex> l(tor_mu); if (tor != mine) return; CloseHandle(tor); tor = nullptr; }
+    ended();
+  }).detach();
+}
+void StopTor() {
+  std::lock_guard<std::mutex> l(tor_mu);
+  if (!tor) return;
+  TerminateProcess(tor, 0);
+  WaitForSingleObject(tor, 3000);  // it holds its folder until it is gone
+  CloseHandle(tor);
+  tor = nullptr;
+}
+void OpenSystemPage(const std::string& name) {
+  if (name == "wifi") ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);
 }
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
   DATA_BLOB i{static_cast<DWORD>(n), const_cast<BYTE*>(in)}, o{};

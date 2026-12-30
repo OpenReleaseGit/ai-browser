@@ -27,6 +27,7 @@ pub fn core_thread() {
 
 priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
     let w = glasstide.helper.wait_ms(a)
+    if a.mask.state == "starting" { return std.num.min(w, 300) }
     if a.shot_due > 0 { return std.num.min(w, 750) }
     if a.save_session || a.save_visits { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
 }
@@ -38,6 +39,12 @@ pub fn filter_thread() {
         let r = glasstide.filter.Rules.new()
         let accepted: Map<str, bool> = Map.new()
         let sites = true
+        // Tabs that already wear a mask, and which sites may only open in one.
+        let masked: Map<str, bool> = Map.new()
+        let when = "list"
+        let behind = ""
+        let never = ""
+        let onion = false
         while glasstide.bridge.next_request(60000) is .Some(m) {
             if m.len() < 2 { continue }
             match m[0] {
@@ -51,6 +58,17 @@ pub fn filter_thread() {
                             glasstide.bridge.Host.verdict(id, 2, "lookalike")
                             continue
                         }
+                    }
+                    if nav && !masked.contains(m[2]) {
+                        let host = glasstide.addr.host_of(m[3])
+                        if !host.is_empty() && !glasstide.addr.is_local(host) && (glasstide.mask.listed(behind, host) || (when == "all" && !glasstide.mask.listed(never, host))) {
+                            glasstide.bridge.Host.verdict(id, 2, "mask")
+                            continue
+                        }
+                    }
+                    if nav && onion && masked.contains(m[2]) {
+                        let to = glasstide.filter.onion_of(m[3])
+                        if to != m[3] { glasstide.bridge.Host.verdict(id, 3, to); continue }
                     }
                     match r.decide(m[3], m[4], nav) {
                         .Allow => glasstide.bridge.Host.verdict(id, 0, [])
@@ -76,6 +94,8 @@ pub fn filter_thread() {
                         _ => {}
                     }
                 }
+                "masked" => masked.insert(m[1].clone(), true)
+                "mask" => { when = m[1].clone(); behind = m[2].clone(); never = m[3].clone(); onion = m[4] == "1" }
                 "trust" => if m[2] == "1" { r.trusted.insert(m[1].clone(), true) } else { let _ = r.trusted.remove(m[1]) }
                 "accept" => accepted.insert(m[1].clone(), true)
                 "plain" => r.plain_ok.insert(m[1].clone(), true)

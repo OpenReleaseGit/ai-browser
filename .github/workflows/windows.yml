@@ -7,11 +7,13 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: windows
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 env:
   BLOOD: 0.0.26
   CEF: 152.0.6
+  TOR: 16.0.4
+  TOR_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9
 jobs:
   build:
     runs-on: windows-2022
@@ -48,13 +50,25 @@ jobs:
           if ($LASTEXITCODE) { throw "unpacking failed" }
           Move-Item build\unpacked\*\* build\sdk
           Get-ChildItem build\sdk, build\sdk\Release | Format-Table Name, Length
+      - name: Get Tor
+        run: |
+          $name = "tor-expert-bundle-windows-x86_64-$env:TOR.tar.gz"
+          foreach ($from in "https://dist.torproject.org/torbrowser", "https://archive.torproject.org/tor-package-archive/torbrowser") {
+            try { Invoke-WebRequest "$from/$env:TOR/$name" -OutFile tor.tar.gz; Write-Host "from $from"; break } catch { Write-Host "$from`: $_" }
+          }
+          $hash = (Get-FileHash tor.tar.gz -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:TOR_SHA256) { throw "Tor does not match its checksum: $hash" }
+          New-Item -ItemType Directory build\tor | Out-Null
+          tar -xzf tor.tar.gz -C build\tor
+          if ($LASTEXITCODE) { throw "unpacking failed" }
+          Get-ChildItem build\tor -Recurse -File | Format-Table FullName, Length
       - name: Build
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
           Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
           blood --version
-          tools\build-windows.ps1 -Cef build\sdk -Version "0.1.$env:GITHUB_RUN_NUMBER"
+          tools\build-windows.ps1 -Cef build\sdk -Tor build\tor -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Open it on a few pages
         run: tools\try-windows.ps1
       - name: Keep the pictures
@@ -78,6 +92,7 @@ jobs:
         timeout-minutes: 10
         run: tools\try-update.ps1 -Setup build\LumeSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Publish
+        if: github.ref == 'refs/heads/main'  # started by hand on another branch, this only tests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

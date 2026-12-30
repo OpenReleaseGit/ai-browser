@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['mask', 'Masked tabs', 'veil'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Mask: 'veil', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -46,6 +46,8 @@ function updates() {
 on('update', (m) => { up = m; $('#update')?.replaceWith(updates()); });
 const EXTRAS = {
   Updates: () => { send('update'); return [updates()]; },
+  Mask: () => [extra('Try it', 'Opens a tab as someone else. Ctrl+Shift+K does the same.', h('button.btn.main', { onclick: () => send('mask_new') }, 'New masked tab')),
+    extra('Hardware (MAC) address', 'Websites never see it, only the Wi-Fi you are on. Windows can use a new random one for every network: turn on Random hardware addresses.', h('button.btn', { onclick: () => send('system', { page: 'wifi' }) }, 'Open Wi-Fi settings'))],
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
   Assistant: () => {
     const plan = ai.plan ? extra('Signed in with ChatGPT', `${ai.who ? ai.who + '. ' : ''}The assistant runs on your ChatGPT plan.`, h('button.btn', { onclick: () => send('open', { url: 'https://chatgpt.com/settings/usage' }) }, 'Manage usage'), h('button.btn.bad', { onclick: () => send('ai_logout') }, 'Sign out'))
@@ -137,11 +139,46 @@ const DRAW = {
     });
     send('judge', { url: u });
   },
+  mask() {
+    // What a website reads here is what it reads everywhere in this tab: the same engine answers.
+    const to = q.get('url'), b = orb(84);
+    if (to) {
+      document.body.className = 'error'; b.set('think'); document.title = 'Connecting';
+      on('mask', (m) => {
+        const bad = m.state === 'failed' || m.state === 'missing' || m.state === 'off';
+        b.set(bad ? 'ask' : 'think');
+        const [title, words] = m.state === 'missing' ? ['This copy of Lume has no Tor', 'Choose your own proxy or a VPN under Settings, Mask.'] : m.route === 'proxy' && bad ? ['Your proxy address is not complete', 'Lume needs something like socks5://127.0.0.1:1080.'] : bad ? ['No hidden route yet', m.why || 'Tor is not running.'] : ['Finding a hidden route', m.why || 'Tor is passing you through three computers around the world. The first time takes longest.'];
+        main.replaceChildren(h('div.stop', null, b, h('h2', null, title), h('p', null, h('b', null, hostOf(to) || to)), h('p', { role: 'status' }, words), !bad && h('div.bar', { style: 'max-width:320px;margin:18px auto' }, h('i', { style: `width:${m.percent || 2}%` })),
+          h('p.faint', null, 'Nothing has been sent to the site.'), h('div.acts', null, bad && h('button.btn.main', { onclick: () => { send('mask_retry'); send('go', { text: to }); } }, 'Try again'), h('button.btn', { onclick: () => send('open', { url: 'glasstide://settings/#Mask' }) }, 'Mask settings'))));
+      });
+      send('mask_state');
+      return;
+    }
+    const row = (k, v) => h('div.set', { style: 'min-height:44px;padding:8px 16px' }, h('div.grow', null, k), h('div.soft', { style: 'text-align:right;overflow-wrap:anywhere;max-width:60%' }, v));
+    let mine = false, last = {};
+    const draw = async () => {
+      const n = navigator, i = Intl.DateTimeFormat().resolvedOptions(), g = document.createElement('canvas').getContext('webgl'), x = g && g.getExtension('WEBGL_debug_renderer_info');
+      const m = await n.userAgentData.getHighEntropyValues(['platformVersion', 'architecture']);
+      const at = !mine ? 'The real one, if you allow it' : last.spot || 'Not available';
+      // Windows 11 calls itself 13 and up here.
+      const major = parseInt(m.platformVersion, 10), system = m.platform === 'Windows' ? `Windows ${major >= 13 ? 11 : 10}` : `${m.platform} ${m.platformVersion}`;
+      const way = { tor: { ready: 'Through Tor', starting: `Connecting to Tor, ${last.percent}%`, missing: 'Tor is missing, so nothing loads', failed: 'Tor stopped, so nothing loads', off: 'Through Tor, once a site opens' }[last.state], proxy: 'Through your proxy', none: 'Not hidden by Lume' }[last.route];
+      main.replaceChildren(h('div.head', null, h('h2', null, 'What sites see'), mine && h('button.btn', { onclick: () => send('mask_fresh') }, 'Become someone new'), h('button.btn.main', { onclick: () => send('mask_new') }, 'New masked tab')),
+        h('p.soft', { style: 'margin-bottom:16px' }, mine ? 'This tab wears a mask. These are the answers websites get in it.' : 'This is an ordinary tab, so these are the real answers. Open a masked tab to compare.'),
+        h('div.card', null, row('Network address', mine ? way : 'Your own'), row('Computer', `${system}, ${m.architecture}`), row('Browser', n.userAgent), row('Graphics', x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : 'None'), row('Processor and memory', `${n.hardwareConcurrency} cores, ${n.deviceMemory} GB`), row('Screen', `${screen.width} × ${screen.height}`), row('Time zone', i.timeZone), row('Languages', n.languages.join(', ')), row('Location', at)),
+        h('h3', null, 'What a mask cannot do'), h('div.card', null, h('div.it', { style: 'padding:14px 16px' }, h('div.soft', null, 'If you sign in, the site knows it is you. The size of the window, your fonts and the way you write can still give hints. Video calls do not work in masked tabs, because they would show your address.'))),
+        mine && h('p', { style: 'margin-top:16px' }, h('button.btn', { onclick: () => send('go', { text: 'https://check.torproject.org/' }) }, 'Check my address with the Tor Project')));
+    };
+    on('mask', (v) => { last = v; draw(); });
+    on('state', (v) => { const was = mine; mine = !!v.tabs.find((t) => t.id === v.active && t.masked && t.url.startsWith('glasstide://mask/')); if (was !== mine || !main.children.length) draw(); });
+    send('mask_state');
+  },
   error() {
     const u = q.get('url') || '', code = q.get('code'), n = -Number(code), host = hostOf(u) || u;
     const cert = n >= 200 && n < 300;
-    const [title, words] = code === 'crash' ? ['This page stopped working', 'The page crashed. Your other tabs are fine.'] : cert ? ['This site could not prove who it is', 'Its security certificate is not valid. Someone may be trying to read what you send, or the site is set up wrong.'] : n === 105 ? ['There is no site at this address', 'Check the spelling of the address.'] : n === 106 ? ['You are offline', 'Check your network, then try again.'] : n === 118 || n === 7 ? ['The site took too long to answer', 'It may be busy or down.'] : ['The site did not answer', 'It may be down, or something on the network is in the way.'];
-    const plain = u.startsWith('https://') && !cert && code !== 'crash' && n !== 106 && n !== 105;
+    const [title, words] = code === 'crash' ? ['This page stopped working', 'The page crashed. Your other tabs are fine.'] : cert ? ['This site could not prove who it is', 'Its security certificate is not valid. Someone may be trying to read what you send, or the site is set up wrong.'] : [111, 120, 121, 130].includes(n) ? ['The hidden route did not get there', 'This tab hides your address, and the way out is closed or the site turned it away. Nothing was sent around it.'] : n === 105 ? ['There is no site at this address', 'Check the spelling of the address.'] : n === 106 ? ['You are offline', 'Check your network, then try again.'] : n === 118 || n === 7 ? ['The site took too long to answer', 'It may be busy or down.'] : ['The site did not answer', 'It may be down, or something on the network is in the way.'];
+    const way = [111, 120, 121, 130].includes(n);
+    const plain = u.startsWith('https://') && !way && !cert && code !== 'crash' && n !== 106 && n !== 105;
     main.append(h('div.stop', null, orb(84), h('h2', null, title), h('p', null, h('b', null, host)), h('p', null, words), h('div.acts', null, h('button.btn.main', { onclick: () => send('go', { text: u }) }, 'Try again'), h('button.btn', { onclick: () => send('leave') }, 'Go back')),
       plain && h('details', null, h('summary', null, 'The site may not support secure connections'), h('p', null, 'You can open it without encryption. Others on the network could read or change it.'), h('button.btn', { onclick: () => send('plain', { url: u }) }, 'Open without encryption')), h('p.faint', null, code === 'crash' ? '' : 'Error ' + code)));
   },

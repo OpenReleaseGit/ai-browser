@@ -35,6 +35,27 @@ const TRACKERS: str = "google-analytics.com googletagmanager.com googletagservic
 const MINERS: str = "coinhive.com coin-hive.com cryptoloot.pro crypto-loot.com jsecoin.com webminepool.com minero.cc coinimp.com monerominer.rocks minr.pw webmr.com"
 const TAGS: str = " utm_source utm_medium utm_campaign utm_term utm_content utm_id utm_name utm_cid fbclid gclid gclsrc dclid gbraid wbraid msclkid twclid ttclid li_fat_id igshid igsh mc_cid mc_eid yclid _openstat vero_id vero_conv oly_enc_id oly_anon_id wickedid rb_clickid s_cid mkt_tok "
 
+/// Reddit's own reporting addresses, from EasyPrivacy. Reddit calls them from its own pages too, where
+/// the lists above would let them through as part of the site.
+const REPORTS: str = "alb.reddit.com events.reddit.com events.redditmedia.com w3-reporting.reddit.com w3-reporting-nel.reddit.com"
+
+pub fn is_report(url: str, host: str) -> bool {
+    if !host.contains("reddit") { return false }
+    if " $REPORTS ".contains(" $host ") { return true }
+    if glasstide.addr.under(host, "redditstatic.com") { return url.contains("/ads/pixel.js") || url.contains("/sentry-") || url.contains("/accountmanager/sentry.") }
+    glasstide.addr.under(host, "reddit.com") && (url.contains("/timings/") || url.contains("/static/pixel.png") || url.contains("/shreddit/perfMetrics"))
+}
+
+/// Reddit's address inside Tor. There the visit never leaves the network, so no exit is there to be turned away.
+const REDDIT_ONION: str = "www.reddittorjg6rue252oqsxryoxengawnmo46qy4kyii5wtqnwfj4ooad.onion"
+
+pub fn onion_of(url: str) -> str {
+    for h in ["https://www.reddit.com/", "https://reddit.com/", "http://www.reddit.com/", "http://reddit.com/"] {
+        if url.starts_with(h) { return "https://$REDDIT_ONION/${url[h.len()..url.len()]}" }
+    }
+    url.clone()
+}
+
 pub fn Rules.new() -> Rules {
     let r = Rules {
         names: Map.new(), own: Map.new(), exceptions: Map.new(),
@@ -121,7 +142,7 @@ pub fn Rules.decide(r: Rules, url: str, top: str, nav: bool) -> Verdict {
         return .Block { why: if kind == "m" { "miner" } else { "threat" } }
     }
     if nav {
-        if r.https && url.starts_with("http://") && !glasstide.addr.is_local(host) && !glasstide.addr.is_ip(host) && !r.plain_ok.contains(host) {
+        if r.https && url.starts_with("http://") && !glasstide.addr.is_local(host) && !glasstide.addr.is_ip(host) && !r.plain_ok.contains(host) && !host.ends_with(".onion") {
             return .Instead { url: "https://${url[7..url.len()]}" }
         }
         if r.strip {
@@ -134,6 +155,7 @@ pub fn Rules.decide(r: Rules, url: str, top: str, nav: bool) -> Verdict {
     let site = glasstide.addr.site_of(page)
     // Google's own apps are never touched, so Gmail, Docs, Meet and the rest behave as in Chrome.
     let off = !r.on || r.trusted.contains(site) || glasstide.addr.is_google(page) || glasstide.addr.site_of(host) == site
+    if r.on && r.trackers && !r.trusted.contains(site) && is_report(url, host) { return .Block { why: "tracker" } }
     if !off && kind != "" {
         if kind == "a" && r.ads { return .Block { why: "ad" } }
         if kind == "t" && r.trackers { return .Block { why: "tracker" } }
@@ -177,6 +199,16 @@ test "google apps and trusted sites are never filtered" {
     assert r.decide("https://www.googletagmanager.com/gtm.js", "https://docs.google.com/document", false) == .AllowSignal
     r.trusted.insert("news.example", true)
     assert r.decide("https://ad.doubleclick.net/x", "https://m.news.example/", false) == .AllowSignal
+}
+
+test "reddit's reporting is stopped, on reddit and elsewhere, and reddit itself is not" {
+    let r = Rules.new()
+    for page in ["https://www.reddit.com/r/all", "https://shop.example/"] {
+        for u in ["https://alb.reddit.com/rp.gif?x", "https://www.redditstatic.com/ads/pixel.js", "https://www.reddit.com/svc/shreddit/perfMetrics", "https://w3-reporting-nel.reddit.com/reports"] { assert r.decide(u, page, false) == .Block { why: "tracker" } }
+        for u in ["https://www.redditstatic.com/shreddit/app.js", "https://www.reddit.com/svc/shreddit/feeds/home", "https://preview.redd.it/a.png"] { assert r.decide(u, page, false) == .AllowSignal }
+    }
+    assert onion_of("https://www.reddit.com/r/a?b=1") == "https://$REDDIT_ONION/r/a?b=1" && onion_of("https://old.reddit.com/") == "https://old.reddit.com/"
+    assert r.decide("http://abc.onion/", "", true) == .AllowSignal
 }
 
 test "pages move to https, except where that cannot work" {

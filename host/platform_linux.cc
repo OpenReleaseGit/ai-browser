@@ -69,6 +69,23 @@ void OpenInFiles(const std::string& path) {
   auto dir = std::filesystem::path(path).parent_path().string();
   std::thread([dir] { if (pid_t p = Start({"xdg-open", dir})) waitpid(p, nullptr, 0); }).detach();
 }
+static pid_t tor = 0;
+void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended) {
+  StopTor();
+  std::lock_guard<std::mutex> l(mu);
+  pid_t p = tor = Start({exe, "-f", settings, "--__OwningControllerProcess", std::to_string(getpid())});
+  std::thread([=] {
+    if (p) waitpid(p, nullptr, 0);
+    { std::lock_guard<std::mutex> l(mu); if (tor != p) return; tor = 0; }
+    ended();
+  }).detach();
+}
+void StopTor() {
+  std::lock_guard<std::mutex> l(mu);
+  if (tor > 0) { kill(tor, SIGTERM); for (int i = 0; i < 150 && kill(tor, 0) == 0; i++) usleep(20000); }  // it holds its folder until it is gone
+  tor = 0;
+}
+void OpenSystemPage(const std::string&) {}
 // No key store is guaranteed on Linux: the core keeps the file readable by its owner only.
 int64_t Protect(int32_t, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
   if (n > cap) return -1;

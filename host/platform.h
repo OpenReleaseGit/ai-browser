@@ -1,6 +1,7 @@
 // The few things that differ per operating system.
 #pragma once
 #include <filesystem>
+#include <functional>
 #include <string>
 #include "bridge.h"
 class CefMainArgs;
@@ -15,6 +16,10 @@ void Speak(const std::string& text, int rate, int volume);  // rate -10..10, vol
 void Hush();
 void MarkRunning();  // lets the installer see that a copy is open
 void RunInstaller(const std::string& path, bool reopen);
+// One Tor process at a time. It also ends when this process does. `ended` comes from another thread.
+void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended);
+void StopTor();
+void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address
 void CopyText(const std::string& text);
 void OpenInFiles(const std::string& path);
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

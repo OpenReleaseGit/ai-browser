@@ -14,7 +14,7 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 .tab .x { width: 22px; height: 22px; border-radius: 50%; flex: none; display: none; place-items: center; margin-right: -4px; color: var(--soft); } .tab .x svg { width: 13px; height: 13px; }
 .tab:hover .x { display: grid; } .tab .x:hover { background: var(--press); color: var(--ink); }
 .tab.pinned { flex: 0 0 auto; width: 40px; } .tab.pinned .name, .tab.pinned .x { display: none !important; }
-.tab.asleep { opacity: .55; } .tab.sealed .pic { color: var(--accent); }
+.tab.asleep { opacity: .55; } .tab.sealed .pic { color: var(--accent); } .tab.masked .pic, .tab.masked .site { color: #c3b0ff; }
 .tab.tight .name { display: none; } .tab.tight { padding: 0; justify-content: center; } .tab.tight .x { display: none !important; }
 #tabs .tab.drag { z-index: 5; background: #1b1e28; color: var(--ink); box-shadow: 0 8px 22px #000a; transition: none !important; }
 .moves #tabs.sorting .tab { transition: transform .16s ease-out; }

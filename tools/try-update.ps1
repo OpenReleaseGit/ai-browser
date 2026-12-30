@@ -39,8 +39,9 @@ try {
   $p = Start-Process "$app\lume.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "settings carried over from Glasstide" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }
   Wait-For "old program folder gone" 20 { !(Test-Path $old) }
-  Wait-For "update downloaded and its SHA-256 checked" 60 { Test-Path "$data\update\ready.json" }
-  # The download can be done before the window is up, and a request to close is lost without one.
+  # Not ready.json: the one Glasstide left behind is there for a moment, until Lume throws it away.
+  Wait-For "update downloaded and its SHA-256 checked" 60 { "$(Get-Content "$data\update.json" -Raw -ErrorAction SilentlyContinue)" -match '"mine":"0\.0\.1","state":"ready"' }
+  # A request to close is lost while there is no window.
   Wait-For "window is up" 30 { $p.Refresh(); $p.MainWindowHandle -ne 0 }
   Write-Host "asked it to close: $($p.CloseMainWindow())"
   Wait-For "browser closed" 20 { $p.HasExited }

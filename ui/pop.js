@@ -40,8 +40,8 @@ const DRAW = {
     const z = s.zoom || 0, pct = Math.round(Math.pow(1.2, z * 0.5) * 100);
     show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
-      row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
-      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), sep(),
+      row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this form', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
+      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('key', 'Your details', act('you_page')), sep(),
       row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
@@ -78,6 +78,26 @@ const DRAW = {
       h('div.acts', null, h('button.btn.main', { onclick: yes(true) }, 'Look it over'), h('button.btn', { onclick: yes(false) }, 'Just summarize')),
       h('button.quiet', { onclick: () => send('terms_never') }, 'Never on this site')), iconBtn('x', 'Not now', close)));
     timer = setTimeout(close, 30000);
+  },
+  // Everything about the person's own details: offers, results and what was learned.
+  you(m) {
+    const list = (a) => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a.at(-1), few = (a) => list(a.length > 7 ? [...a.slice(0, 6), `${a.length - 6} more`] : a);
+    const pic = (name) => h('div.badge', null, icon(name)), lines = (icn, title, words, ...more) => show('', h('div.al', null, pic(icn), h('div.grow', null, h('h3', null, title), words && h('p', null, words), ...more), iconBtn('x', 'Dismiss', m.card === 'learned' ? () => send(m.ask || !n ? 'you_undo' : 'you_keep') : close)));
+    const n = (m.names || []).length, say = (t, more) => () => send(t, more), acts = (...b) => h('div.acts', null, ...b), main = (w, t) => h('button.btn.main', { onclick: say(t) }, w), btn = (w, t) => h('button.btn', { onclick: say(t) }, w);
+    let stay = 15000;
+    if (m.card === 'offer') { lines('key', 'Want me to fill this in?', `${few(m.names)}.${m.locked && m.hello ? ' Windows will ask that it is you.' : ''}`, acts(main(m.locked ? 'Unlock and fill in' : 'Fill it in', 'you_go'), btn('Not now', 'pop_close'))); stay = 20000; }
+    else if (m.card === 'pdf') { lines('doc', 'Is this a form?', 'I can open it so that you can type into it, and fill in what I know about you.', acts(main('Fill it in', 'you_pdf'), btn('Not now', 'pop_close'))); stay = 20000; }
+    else if (m.card === 'filled') {
+      lines('check', m.count ? `Filled in ${m.count} ${m.count === 1 ? 'field' : 'fields'}` : 'The rest is private', 'Look it over before you send it.', ...(m.left.length && !m.plain ? [h('p', null, `I also have your ${few(m.left).toLowerCase()}, and left ${m.left.length === 1 ? 'it' : 'them'} out.`), acts(btn('Fill in the private ones too', 'you_secrets'))] : []));
+      stay = m.left.length ? 20000 : 6000;
+    } else if (m.card === 'first') { lines('key', 'Want me to remember this for next time?', `${few(m.names)}. I keep it encrypted on this PC${m.hello ? ', opened with Windows Hello' : ''}, and fill in the next form for you.`, acts(main('Remember it', 'you_make'), btn('Not now', 'you_later')), h('button.quiet', { onclick: say('you_no') }, 'Never')); stay = 30000; }
+    else if (m.card === 'learned') {
+      const s = m.secrets.length;
+      lines('key', n ? (m.ask ? 'Remember this?' : 'I will remember this') : 'Keep this too?', n ? `${few(m.names)}.` : `${few(m.secrets)}. This is private, so I only keep it if you say so.`, n > 0 && s > 0 && h('p', null, `${few(m.secrets)} ${s === 1 ? 'is' : 'are'} private, so I left ${s === 1 ? 'it' : 'them'} out.`),
+        acts(...(n ? (m.ask ? [main('Remember', 'you_keep'), btn('No', 'you_undo')] : [btn('Undo', 'you_undo')]) : []), s > 0 && btn(n ? 'Keep the private ones too' : 'Keep it', 'you_keep_secret'), !n && btn('No', 'you_undo')));
+      stay = m.ask || s ? 20000 : 11000;
+    } else lines('key', m.text, '');
+    timer = setTimeout(close, stay);
   },
   downloads(m) {
     const live = m.files.slice(0, 6);
@@ -150,7 +170,7 @@ const pictures = new Map();
 on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
-  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'terms' && m.kind !== 'peek') catching = false;
+  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'peek') catching = false;
   if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
   at = m.id || 0; kind = m.kind;
   document.body.className = 'glass ' + (kind === 'command' ? 'command' : kind === 'grid' ? 'grid' : 'menu');

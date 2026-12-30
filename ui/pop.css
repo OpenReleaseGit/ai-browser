@@ -26,6 +26,7 @@ body:not(.command) #cmd { position: fixed; left: -3000px; top: 0; width: 600px; 
 .sw { width: 36px; height: 20px; border-radius: 10px; background: var(--faint); position: relative; flex: none; } .sw::after { content: ""; position: absolute; width: 16px; height: 16px; left: 2px; top: 2px; border-radius: 50%; background: #fff; transition: left .14s; }
 .sw[aria-checked=true] { background: var(--accent); } .sw[aria-checked=true]::after { left: 18px; }
 .al { display: flex; gap: 12px; padding: 12px; align-items: flex-start; } .al   .orb { flex: none; }
+.badge { width: 40px; height: 40px; border-radius: 14px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex: none; }
 .al h3 { font: 600 14px/1.35 var(--display); } .al p { color: var(--soft); margin-top: 3px; overflow-wrap: anywhere; }
 #in.danger::before { background: linear-gradient(100deg, var(--bad), #ff8f8633 40%, var(--bad)); } #in.danger { background: linear-gradient(180deg, #ff6f6530, transparent 110px), #170f10fa; } #in.warning { background: linear-gradient(180deg, #ffc56b26, transparent 110px), #15130ffa; }
 .f { padding: 8px 10px; border-radius: 9px; display: flex; gap: 11px; align-items: center; } .f:hover { background: var(--hover); }

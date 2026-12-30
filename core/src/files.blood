@@ -51,6 +51,22 @@ priv fn free_path(dir: str, name: str) -> str needs { std.sys.Fs } {
     "$dir/$name"
 }
 
+/// Keeps a file the browser made itself, beside the downloads. Returns where, or nothing if it failed.
+pub fn add_own(mut a: glasstide.app.App, name: str, data: Vec<u8>) -> str needs { glasstide.app.Live } {
+    let dir = a.settings.get("files.folder")
+    if dir.trim().is_empty() { dir = a.downloads.clone() }
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let path = free_path(dir, safe_name(name))
+    let size = data.len().to_i64()
+    let wrote = try std.sys.Fs.write(path, data)
+    if wrote.is_err() { return "" }
+    let at = glasstide.app.wall_s()
+    a.files.push(glasstide.app.File { id: 2_000_000_000 + at.to_u64(), name: leaf(path), url: "", path: path.clone(), state: "done", got: size, size, at })
+    a.save_files()
+    tell_all(a)
+    path
+}
+
 priv fn update(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
     let id = glasstide.app.id_of(m[1])
     let .Some(i) = a.files.find_index({ f => f.id == id && (f.state == "active" || f.state == "paused") }) else { return }

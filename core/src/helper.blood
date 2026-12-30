@@ -261,6 +261,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
         where = glasstide.addr.host_of(a.tabs[i].url)
         if a.tabs[i].sealed { reply(mut a, "Tab $tab is sealed. Sealed tabs are private from the assistant."); return }
+        if glasstide.you.is_private(a.tabs[i].url) && s.name != "switch_tab" { reply(mut a, "Tab $tab shows the person's own saved details. They are private from the assistant."); return }
         if page_tool {
             if a.tabs[i].asleep { a.show(tab) }
             a.thaw(tab)

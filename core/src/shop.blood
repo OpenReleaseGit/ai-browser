@@ -501,7 +501,7 @@ pub fn own(mut a: glasstide.app.App, m: Vec<str>) -> bool needs { glasstide.app.
             let _ = a.cdp(id, "Runtime.enable", "{}")
             let _ = a.cdp(id, "Runtime.addBinding", "{\"name\":\"glasstide\",\"executionContextName\":\"glasstide\"}")
             // Out of sight a page has no size, and shops hide things on tiny screens.
-            let _ = a.cdp(id, "Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")
+            size(mut a, id)
             // The words are enough. Pictures, films and fonts stay where they are.
             let _ = a.cdp(id, "Network.enable", "{}")
             let _ = a.cdp(id, "Network.setBlockedURLs", "{\"urls\":[\"*.jpg*\",\"*.jpeg*\",\"*.png*\",\"*.webp*\",\"*.avif*\",\"*.gif*\",\"*.mp4*\",\"*.webm*\",\"*.m3u8*\",\"*.woff*\",\"*.ttf*\"]}")
@@ -512,7 +512,8 @@ pub fn own(mut a: glasstide.app.App, m: Vec<str>) -> bool needs { glasstide.app.
             let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", o.end())
             glasstide.bridge.send(["mute", glasstide.app.n(id), "1"])
         }
-        "loading" => if m[2] == "0" && a.shop.stage == "load" { stage(mut a, "settle", 1800) }
+        // Each page that loads forgets the size it was given.
+        "loading" => if m[2] == "0" && a.shop.stage == "load" { size(mut a, id); stage(mut a, "settle", 1800) }
         "load_error" | "cert" | "crashed" => failed(mut a, "The page did not open.")
         "blocked" => if m.len() > 4 && m[4] == "1" { failed(mut a, "The threat monitor stopped this page.") }
         "tab_done" | "tab_closed" => failed(mut a, "The page closed itself.")
@@ -533,6 +534,10 @@ pub fn own(mut a: glasstide.app.App, m: Vec<str>) -> bool needs { glasstide.app.
         _ => {}
     }
     true
+}
+
+priv fn size(mut a: glasstide.app.App, id: u64) needs { glasstide.bridge.Host } {
+    let _ = a.cdp(id, "Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")
 }
 
 priv fn stage(mut a: glasstide.app.App, name: str, ms: u64) needs { std.sys.Clock } {

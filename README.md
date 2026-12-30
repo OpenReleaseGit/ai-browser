@@ -1,6 +1,6 @@
-# Glasstide
+# Lume
 
-**The web in clear water.**
+**The web, lighter.**
 
 A light desktop browser with one slim strip, a ChatGPT assistant and a threat monitor that speaks up. Pages are drawn by Chromium. Everything the browser decides is written in [Blood](https://github.com/anomalyco/blood).
 
@@ -50,7 +50,7 @@ See [docs/building.md](docs/building.md) to build it.
 
 The SHA-256 is published next to the installer, so it catches a damaged or swapped download but not someone who takes over this GitHub account. That needs a code-signing certificate, which the files do not have yet.
 
-Gmail, Google Drive and the other product icons are trademarks of Google LLC and are used only as links to those products. Glasstide is not made or endorsed by Google or OpenAI.
+Gmail, Google Drive and the other product icons are trademarks of Google LLC and are used only as links to those products. Lume is not made or endorsed by Google or OpenAI.
 
 The typeface is Instrument Sans, under the [SIL Open Font License](ui/font/OFL.txt).
 

@@ -52,7 +52,7 @@ const DRAW = {
       row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
   },
   site(m) {
-    if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Glasstide page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
+    if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Lume page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
     const bad = m.risk.score >= 70, warn = m.risk.score >= 40, fact = (pic, words, cls) => h('div' + (cls ? '.' + cls : ''), null, icon(pic), h('span', null, words));
     show('', h('div.p', null, h('h3', null, m.host), h('div.facts', null,
       m.secure ? fact('lock', 'The connection is encrypted') : fact('open', 'Not encrypted. Others on the network can read this page', 'warn'),

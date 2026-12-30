@@ -1,4 +1,4 @@
-// Built as glasstide.dll. CEF's signed-off bootstrap.exe (shipped as glasstide.exe) loads it and sets up
+// Built as lume.dll. CEF's signed-off bootstrap.exe (shipped as lume.exe) loads it and sets up
 // Chromium's sandbox before any of this runs.
 #include <windows.h>
 #include <dpapi.h>
@@ -11,7 +11,7 @@
 #include "include/cef_app.h"
 #include "include/cef_sandbox_win.h"
 #include "platform.h"
-int GlasstideRun(const CefMainArgs& args, void* sandbox);
+int LumeRun(const CefMainArgs& args, void* sandbox);
 const char kPlatform[] = "windows";
 static std::wstring W(const std::string& s) {
   int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
@@ -41,15 +41,24 @@ std::string ExeDir() {
 }
 std::string DataDir() {
   static const std::string dir = [] {
-    std::string base = Known(FOLDERID_LocalAppData), now = base + "/Glasstide", old = base + "/Kinglet";
-    // The first builds were called Kinglet. Bring that data along once.
-    if (GetFileAttributesW(W(now).c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW(W(old + "/engine").c_str()) != INVALID_FILE_ATTRIBUTES)
-      MoveFileW(W(old).c_str(), W(now).c_str());
+    std::string base = Known(FOLDERID_LocalAppData), now = base + "/Lume";
+    if (GetFileAttributesW(W(now).c_str()) != INVALID_FILE_ATTRIBUTES) return now;
+    // Earlier builds were called Glasstide, and Kinglet before that. Bring everything along once.
+    for (const char* name : {"/Glasstide", "/Kinglet"}) {
+      const std::string old = base + name;
+      if (GetFileAttributesW(W(old + "/engine").c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+      // The installer that just updated us runs from inside the old folder and needs a moment to end.
+      for (int i = 0; i < 50; i++) {
+        if (MoveFileW(W(old).c_str(), W(now).c_str())) return now;
+        Sleep(200);
+      }
+      return old;  // still in use: better the old name than a browser that seems to have lost everything
+    }
     return now;
   }();
   return dir;
 }
-void MarkRunning() { CreateMutexW(nullptr, FALSE, L"GlasstideRunning"); }  // held until the process ends
+void MarkRunning() { CreateMutexW(nullptr, FALSE, L"LumeRunning"); }  // held until the process ends
 void RunInstaller(const std::string& path, bool reopen) {
   std::wstring file = W(path);
   for (auto& c : file) if (c == L'/') c = L'\\';
@@ -64,7 +73,7 @@ void RunInstaller(const std::string& path, bool reopen) {
 std::string DownloadsDir() { return Known(FOLDERID_Downloads); }
 std::filesystem::path FsPath(const std::string& s) { return W(s); }
 void* CoreSymbol(const char* name) {
-  static HMODULE lib = LoadLibraryW(W(ExeDir() + "/glasstide_core.dll").c_str());
+  static HMODULE lib = LoadLibraryW(W(ExeDir() + "/lume_core.dll").c_str());
   return lib ? reinterpret_cast<void*>(GetProcAddress(lib, name)) : nullptr;
 }
 bool NoSandboxWanted(bool) { return false; }  // no way to run unsandboxed on Windows
@@ -103,7 +112,7 @@ void OpenInFiles(const std::string& path) {
 }
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
   DATA_BLOB i{static_cast<DWORD>(n), const_cast<BYTE*>(in)}, o{};
-  BOOL ok = seal ? CryptProtectData(&i, L"Glasstide", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &o)
+  BOOL ok = seal ? CryptProtectData(&i, L"Lume", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &o)
                  : CryptUnprotectData(&i, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &o);
   if (!ok) return -1;
   int64_t r = o.cbData <= cap ? static_cast<int64_t>(o.cbData) : -1;
@@ -112,5 +121,5 @@ int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t 
   return r;
 }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance, LPTSTR, int, void* sandbox, cef_version_info_t*) {
-  return GlasstideRun(CefMainArgs(instance), sandbox);
+  return LumeRun(CefMainArgs(instance), sandbox);
 }

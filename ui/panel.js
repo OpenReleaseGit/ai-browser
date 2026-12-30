@@ -20,11 +20,11 @@ function clear() {
       h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
       ai.problem && h('div.err', null, ai.problem),
       h('button.btn.main.gpt', { onclick: () => send('ai_login') }, ai.signing ? 'Finish signing in, in the tab' : 'Continue with ChatGPT'),
-      h('p.small', null, 'You sign in on OpenAI\'s own page. Glasstide never sees your password. Needs ChatGPT Plus or Pro.'),
+      h('p.small', null, 'You sign in on OpenAI\'s own page. Lume never sees your password. Needs ChatGPT Plus or Pro.'),
       h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }
-  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Glasstide use less memory'];
+  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Lume use less memory'];
   talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'I can read your tabs, downloads and settings, and work a page for you. I ask before anything risky.'),
     ...tries.map((t) => h('button.try', { onclick: () => ask(t) }, t))));
 }

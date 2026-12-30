@@ -57,7 +57,7 @@ const DRAW = {
       warn ? m.risk.reasons.map((r) => fact('alert', r, bad ? 'bad' : 'warn')) : fact('check', 'The address has no signs of a fake site'),
       m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : '')),
       !m.google && h('div.r', { style: 'padding:4px 0;margin-top:8px' }, h('span.grow', null, 'Block ads and trackers here'), flip(!m.trusted, (on) => { send('trust', { site: m.site, on: !on }); close(); }))),
-      sep(), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
+      sep(), row('net', 'See what this page talks to', act('open', { url: `glasstide://network/?tab=${s.active}` })), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
   },
   permission(m) {
     const say = (ok) => () => send('permission', { id: m.id, ok });

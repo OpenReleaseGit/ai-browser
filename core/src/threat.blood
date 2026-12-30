@@ -134,8 +134,10 @@ pub fn judge_url(url: str) -> Risk {
     let look = skeleton(shown)
     let foreign = shown != label
     let hit = false
+    // One company's site may carry another of its names, as in outlook.office365.com.
+    for b in brands() { if b.sites.contains(" $site ") { return r } }
     for b in brands() {
-        if hit || b.sites.contains(" $site ") { continue }
+        if hit { continue }
         // The same name under a country ending, such as amazon.de, is almost always the real one.
         let own_ending = label == b.label && is_country(site)
         if own_ending { continue }
@@ -254,7 +256,7 @@ pub fn judge_file(name: str, head: [u8], source: str) -> Risk {
 }
 
 test "real sites are left alone" {
-    for u in ["https://www.google.com/", "https://accounts.google.co.uk/x", "https://www.amazon.de/", "https://github.com/a/b", "https://user.github.io/", "https://news.ycombinator.com", "http://192.168.1.1/", "https://www.apple.com", "https://purchase.com/", "https://pineapple.com", "https://chasebank-history.org/", "https://discord.gg/x", "https://en.wikipedia.org/wiki/PayPal", "https://goggle.io.example.org"] {
+    for u in ["https://www.google.com/", "https://accounts.google.co.uk/x", "https://www.amazon.de/", "https://github.com/a/b", "https://user.github.io/", "https://news.ycombinator.com", "http://192.168.1.1/", "https://www.apple.com", "https://purchase.com/", "https://pineapple.com", "https://chasebank-history.org/", "https://discord.gg/x", "https://outlook.office365.com/mail/", "https://en.wikipedia.org/wiki/PayPal", "https://goggle.io.example.org"] {
         let r = judge_url(u)
         assert r.score < STOP
     }

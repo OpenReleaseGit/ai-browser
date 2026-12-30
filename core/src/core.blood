@@ -26,7 +26,10 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
+    if kind == "network" { glasstide.app.to_page(at(m, 1), at(m, 2)); return }
+
     let id = glasstide.app.id_of(at(m, 1))
+    if kind == "finding" { a.alert(at(m, 2), at(m, 3), at(m, 4), at(m, 5), at(m, 6)); return }
     if kind == "perm" { permission(mut a, m); return }
     if kind == "tab_adopted" {
         // A pop-up the engine made itself, such as a Google sign-in window.
@@ -104,6 +107,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     glasstide.signin.load(mut a)
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
+    a.dock()
     glasstide.update.start(mut a, at(m, 6))
     let mode = a.settings.get("start.open")
     let rows = glasstide.json.items(a.read("session.json"))
@@ -180,7 +184,11 @@ priv fn blocked(mut a: glasstide.app.App, i: u64, url: str, why: str, nav: bool)
     a.blocked_total += 1
     let n = a.blocked_kinds.get_cloned(why) ?? 0
     a.blocked_kinds.insert(why.clone(), n + 1)
-    if nav {
+    if nav && why == "risk" {
+        // The watch has already said what was wrong.
+        a.tabs[i].loading = false
+        a.go(id, "glasstide://blocked/?why=risk&url=${encoded(url)}")
+    } else if nav {
         a.tabs[i].loading = false
         let r = glasstide.threat.judge_url(url)
         let detail = if why == "lookalike" { std.text.join(r.reasons, " ") } else { "$host is on a list of sites known to spread malware." }
@@ -225,9 +233,15 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
             a.alert("danger", "clipboard", "This page tried to plant a command", "Do not paste anything it tells you to. ${std.text.join(r.reasons, " ")}", host)
         }
         "terms" => terms(mut a, id, host, glasstide.json.get(m, "link"), glasstide.json.get(m, "name"))
-        "password" => password(mut a, id, host, glasstide.json.get(m, "value"))
+        "card" => secret(a, id, "card", glasstide.json.get(m, "value"))
+        "password" => { secret(a, id, "password", glasstide.json.get(m, "value")); password(mut a, id, host, glasstide.json.get(m, "value")) }
         _ => {}
     }
+}
+
+/// Lets the network watch recognize what was typed if the page sends it away. It stays in memory.
+priv fn secret(a: glasstide.app.App, id: u64, kind: str, value: str) needs { glasstide.bridge.Host } {
+    if a.settings.on("guard.network") { glasstide.bridge.send(["filter", "typed", glasstide.app.n(id), kind.clone(), value.clone()]) }
 }
 
 /// Offers to read legal text, once per document and only when the assistant could do it.
@@ -322,7 +336,9 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+O" => { let _ = a.open("glasstide://bookmarks/", true, false, 0) }
         "CS+B" => { let on = a.settings.on("look.bookmarks"); let _ = a.settings.set("look.bookmarks", if on { "false" } else { "true" }); settings_changed(mut a, "look.bookmarks") }
         "C+P" => glasstide.bridge.send(["print", glasstide.app.n(id)])
-        "F12" | "CS+I" => glasstide.bridge.send(["devtools", glasstide.app.n(id)])
+        "F12" | "CS+I" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "toggle", ""])
+        "CS+J" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "open", "console"])
+        "CS+C" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "open", "inspect"])
         "F11" => glasstide.bridge.send(["win", "full"])
         "A+Left" => glasstide.bridge.send(["back", glasstide.app.n(id)])
         "A+Right" => glasstide.bridge.send(["forward", glasstide.app.n(id)])
@@ -442,6 +458,7 @@ pub fn settings_changed(mut a: glasstide.app.App, key: str) needs { glasstide.ap
     a.save_settings()
     if key.starts_with("shield.") || key.starts_with("guard.") { a.tell_filter() }
     if key == "shield.lists" { a.lists_at = 0 }
+    if key.starts_with("dev.") { a.dock() }
     if key.starts_with("look.") || key.starts_with("ai.") { a.layout() }
     if key == "voice.on" && !a.settings.on("voice.on") { glasstide.bridge.send(["hush"]) }
     a.changed = true
@@ -570,6 +587,14 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "download" => glasstide.files.act(mut a, glasstide.json.get(m, "op"), id)
 
         "shield" => shield(a, who)
+        "dev_size" => glasstide.bridge.send(["dev_dock", a.settings.get("dev.dock"), "${std.num.clamp(glasstide.json.int(m, "size"), 260, 1400)}"])
+        "network" => glasstide.bridge.send(["filter", "report", glasstide.app.n(id), who.clone()])
+        "dev" => {
+            let panel = glasstide.json.get(m, "panel")
+            if a.at(id).is_none() || !"|network|console|elements||".contains("|$panel|") { return }
+            a.show(id)
+            glasstide.bridge.send(["devtools", glasstide.app.n(id), if glasstide.json.yes(m, "close") { "close" } else { "open" }, panel])
+        }
         "trust" => {
             let s = glasstide.json.get(m, "site")
             let on = glasstide.json.yes(m, "on")
@@ -624,6 +649,7 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
 
 /// The first message to a page: how to look, and the state it draws.
 priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
+    if who == "dev" { a.tools = true }
     glasstide.app.to_page(who, state(a))
         if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
         if a.pop == "alert" || a.pop == "terms" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }

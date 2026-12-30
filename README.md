@@ -16,6 +16,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. It can read tabs, downloads, history and settings, and click and type in pages. It asks before risky steps
+- Chromium's full developer tools, beside the page, under it or in their own window: F12, Ctrl+Shift+J for the console, Ctrl+Shift+C to pick an element
 - About 45 settings, and a page that says what each installed extension is able to do
 
 The threat monitor is on by default, and so is its voice:
@@ -24,6 +25,7 @@ The threat monitor is on by default, and so is its voice:
 - Stops pages that copy a harmful command for you to paste
 - Warns when a password is reused, or a Google password is typed somewhere else
 - Checks what a download really is and holds back disguised programs
+- Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI
 

@@ -56,6 +56,8 @@ pub fn all() -> Vec<Def> {
         toggle("guard.files", "Threat monitor", "Inspect downloads", "Checks what a file really is and holds back disguised programs.", true),
         toggle("guard.malware", "Threat monitor", "Block known malware and mining sites", "", true),
 
+        toggle("guard.network", "Threat monitor", "Watch network activity", "Follows what each page sends and fetches. Warns when a password or card number you typed goes to another site, when a page searches your home network, and cuts off look-alike servers. Nothing leaves this computer.", true),
+
         toggle("voice.on", "Voice", "Speak warnings out loud", "", true),
         choice("voice.level", "Voice", "Speak about", "", "warnings", "danger=Dangers only|warnings=Dangers and warnings|all=Everything the monitor notices"),
         number("voice.rate", "Voice", "Speed", "", "0", "-5|8|1|"),
@@ -75,6 +77,9 @@ pub fn all() -> Vec<Def> {
 
         words("files.folder", "Downloads", "Save files to", "Empty means the computer's Downloads folder.", "text", ""),
         toggle("files.ask", "Downloads", "Ask where to save each file", "", false),
+
+        choice("dev.dock", "Developer tools", "Open them", "F12 opens and closes them.", "right", "right=Beside the page|bottom=Under the page|window=In their own window"),
+        number("dev.size", "Developer tools", "Room they take", "You can also drag their top bar.", "520", "260|1400|10|pixels"),
 
         toggle("update.auto", "Updates", "Update by itself", "Downloads new versions in the background and installs them when you quit. Every download must match its published SHA-256.", true),
         number("update.every", "Updates", "Check every", "", "1", "1|24|1|hours"),

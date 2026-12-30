@@ -1,0 +1,411 @@
+/// Follows what each page sends and fetches, and speaks up when it looks wrong. It runs in the
+/// filter thread, which sees every request anyway, so watching costs no extra trip. Everything here
+/// stays in memory and is forgotten when the tab moves on.
+namespace glasstide.watch
+
+/// Something worth telling the person. `level` is `danger` or `warning`.
+@derive(Eq, Show)
+pub struct Finding { pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str, pub stop: bool = false }
+
+/// One request. `page` is the address in the tab, `frame` the part of the page that asked.
+pub struct Call {
+    pub tab: str
+    pub url: str
+    pub page: str
+    pub frame: str = ""
+    /// Chromium's resource type: 0 page, 1 frame, 3 script, 4 image, 8 media, 9 and 10 workers, 13 fetch.
+    pub kind: u64 = 13
+    pub sent: u64 = 0
+    /// The start of what it sends.
+    pub body: str = ""
+}
+
+/// A site the page talked to.
+pub struct Row {
+    pub host: str
+    pub count: u64 = 0
+    pub blocked: u64 = 0
+    pub sent: u64 = 0
+    /// `ad`, `tracker`, `miner`, `threat`, `lookalike` or `user` once something was blocked.
+    pub what: str = ""
+    /// 0 fine, 1 unusual, 2 risky.
+    pub level: u64 = 0
+    pub why: str = ""
+}
+
+struct Secret { kind: str, forms: Vec<str> }
+struct Sent { from: str, to: str, open: bool, text: str }
+
+struct Page {
+    host: str = ""
+    rows: Vec<Row> = []
+    row_at: Map<str, u64>
+    /// Addresses on the person's own network the page reached for.
+    inside: Vec<str> = []
+    secrets: Vec<Secret> = []
+    /// The last things sent to other sites. A page can send a password a moment before we hear of it.
+    recent: Vec<Sent> = []
+    /// What was already said, so that nothing is said twice.
+    said: Vec<str> = []
+}
+
+pub struct Watch {
+    pub on: bool = true
+    priv pages: Map<str, Page>
+    /// Verdicts on host names, which are slow to reach and never change.
+    priv judged: Map<str, glasstide.threat.Risk>
+}
+
+pub fn Watch.new() -> Watch { Watch { pages: Map.new(), judged: Map.new() } }
+
+pub fn Watch.forget(mut w: Watch, tab: str) { let _ = w.pages.remove(tab) }
+
+/// Where sites send passwords on purpose: sign-in services.
+const SIGN_IN: str = " googleapis.com auth0.com okta.com oktapreview.com amazoncognito.com microsoftonline.com b2clogin.com live.com accounts.dev clerk.com stytch.com supabase.co descope.com onelogin.com frontegg.com workos.com "
+/// Where shops send card numbers on purpose: payment companies.
+const PAYMENT: str = " stripe.com stripe.network braintreegateway.com braintree-api.com adyen.com adyenpayments.com paypal.com squareup.com authorize.net checkout.com worldpay.com cybersource.com klarna.com recurly.com chargebee.com spreedly.com mollie.com razorpay.com payu.com paddle.com shopifycs.com shopify.com shopifyinc.com basistheory.com verygoodvault.com bluesnap.com firstdata.com payeezy.com fiservapis.com cardpointe.com cardconnect.com globalpay.com heartlandportico.com nmi.com tokenex.com convergepay.com ogone.com opayo.co.uk sagepay.com evervault.com moneris.com bambora.com paytrace.com visa.com mastercard.com americanexpress.com amazon.com apple.com affirm.com afterpay.com "
+
+/// Two hosts that belong together as far as we can tell.
+priv fn same(a: str, b: str) -> bool {
+    glasstide.addr.site_of(a) == glasstide.addr.site_of(b) || (glasstide.addr.is_google(a) && glasstide.addr.is_google(b))
+}
+
+priv fn expected(kind: str, host: str) -> bool {
+    let site = glasstide.addr.site_of(host)
+    if kind == "card" { return PAYMENT.contains(" $site ") || glasstide.addr.is_google(host) }
+    SIGN_IN.contains(" $site ") || host.starts_with("cognito-idp.")
+}
+
+/// Looks at a request before it leaves. `stop` in the answer means it must not.
+pub fn Watch.see(mut w: Watch, c: Call) -> Option<Finding> {
+    let host = glasstide.addr.host_of(c.url)
+    if !w.on || host.is_empty() { return .None }
+    let from = glasstide.addr.host_of(c.page)
+    let p = w.pages.remove(c.tab) ?? Page { row_at: Map.new() }
+    if c.kind == 0 {
+        // A form can carry a secret straight to another site, so judge the page that sends it first.
+        let found: Option<Finding> = if from.is_empty() { .None } else { outgoing(mut p, c, from, host) }
+        let last = std.mem.take(mut p.recent)
+        p = Page { host: host.clone(), row_at: Map.new(), recent: move last }
+        let _ = p.row(host)
+        w.pages.insert(c.tab.clone(), move p)
+        return found
+    }
+    if p.host != from { p = Page { host: from.clone(), row_at: Map.new() } }
+    let i = p.row(host)
+    p.rows[i].count += 1
+    p.rows[i].sent += c.sent
+    let found: Option<Finding> = .None
+    if !from.is_empty() && !same(host, from) {
+        found = w.place(mut p, c, from, host, i)
+        if found.is_none() { found = outgoing(mut p, c, from, host) }
+    }
+    w.pages.insert(c.tab.clone(), move p)
+    found
+}
+
+/// Tells the watch that the request was blocked, and as what.
+pub fn Watch.blocked(mut w: Watch, tab: str, url: str, why: str) {
+    let host = glasstide.addr.host_of(url)
+    let _ = w.pages.modify(tab) { mut p =>
+        let i = p.row(host)
+        p.rows[i].blocked += 1
+        p.rows[i].what = why.clone()
+        if why == "threat" { flag(mut p.rows[i], 2, "On a list of addresses that spread malware.") }
+        if why == "miner" { flag(mut p.rows[i], 2, "Uses your processor to mine coins.") }
+    }
+}
+
+priv fn flag(mut r: Row, level: u64, why: str) { if level > r.level { r.level = level; r.why = why.clone() } }
+
+priv fn Page.row(mut p: Page, host: str) -> u64 {
+    if p.row_at.get_cloned(host) is .Some(i) { return i }
+    // A page that talks to endless hosts gets one shared line after the first few hundred.
+    let name = if p.rows.len() >= 400 { "…" } else { host.clone() }
+    if name != host { if p.row_at.get_cloned(name) is .Some(i) { return i } }
+    let i = p.rows.len()
+    p.row_at.insert(name.clone(), i)
+    p.rows.push(Row { host: name })
+    i
+}
+
+priv fn Page.once(mut p: Page, key: str) -> bool {
+    if p.said.contains(key) { return false }
+    p.said.push(key.clone())
+    true
+}
+
+/// Is the place it goes to wrong in itself?
+priv fn Watch.place(mut w: Watch, mut p: Page, c: Call, from: str, host: str, i: u64) -> Option<Finding> {
+    if glasstide.addr.is_local(host) {
+        if glasstide.addr.is_local(from) { return .None }
+        flag(mut p.rows[i], 1, "A device on your own network.")
+        let end = c.url.find_from("/", 8) ?? c.url.len()
+        let door = c.url[0..end].clone()
+        if !p.inside.contains(door) { p.inside.push(door) }
+        // One address is how a site talks to its own desktop app. Several is a search.
+        if p.inside.len() < 4 { return .None }
+        flag(mut p.rows[i], 2, "Part of a search through your own network.")
+        if !p.once("inside") { return .None }
+        return .Some(Finding { level: "warning", kind: "network", title: "This site is searching your network", detail: "$from is trying addresses inside your home or office network. Websites have little reason to do that.", site: from.clone() })
+    }
+    let runs = c.kind == 3 || c.kind == 9 || c.kind == 10
+    if glasstide.addr.is_ip(host) {
+        flag(mut p.rows[i], 1, "A bare number, not a name anyone registered.")
+        if !runs || !p.once("ip$host") { return .None }
+        flag(mut p.rows[i], 2, "Runs code from a server with no name.")
+        return .Some(Finding { level: "warning", kind: "network", title: "This page runs code from a nameless server", detail: "$from loads a program from $host. Real sites almost always use a name.", site: from.clone() })
+    }
+    if !w.judged.contains(host) {
+        if w.judged.len() > 5000 { w.judged = Map.new() }
+        w.judged.insert(host.clone(), glasstide.threat.judge_url("https://$host/"))
+    }
+    let r = w.judged.get_cloned(host) ?? glasstide.threat.Risk {}
+    if r.score < glasstide.threat.STOP { return .None }
+    let why = r.reasons[0].clone()
+    flag(mut p.rows[i], 2, why)
+    // Pictures do no harm by themselves.
+    if c.kind == 4 || c.kind == 8 { return .None }
+    if !p.once("fake$host") { return .Some(quiet(from)) }
+    .Some(Finding { level: "danger", kind: "network", title: "I cut off a look-alike address", detail: "$from tried to use $host. $why", site: from.clone(), stop: true })
+}
+
+/// Stops a request again without repeating the warning.
+priv fn quiet(from: str) -> Finding { Finding { level: "", kind: "network", title: "", detail: "", site: from.clone(), stop: true } }
+
+/// Does it carry something the person typed?
+priv fn outgoing(mut p: Page, c: Call, from: str, host: str) -> Option<Finding> {
+    if same(host, from) { return .None }
+    // A payment or sign-in box from another company reports to its own company.
+    if c.kind != 0 && !c.frame.is_empty() && same(glasstide.addr.host_of(c.frame), host) { return .None }
+    let q = c.url.find("?") ?? c.url.len()
+    if c.body.is_empty() && c.url.len() - q < 9 { return .None }
+    let text = c.url[q..c.url.len()].clone()
+    text.push("\n")
+    text.push(c.body)
+    let s = Sent { from: from.clone(), to: host.clone(), open: c.url.starts_with("http://"), text }
+    for k in p.secrets.clone() { if carries(s, k) { return leak(mut p, s, k.kind) } }
+    p.recent.push(move s)
+    if p.recent.len() > 16 { p.recent.drop_front(1) }
+    .None
+}
+
+/// The person typed a password or a card number in this tab.
+pub fn Watch.typed(mut w: Watch, tab: str, kind: str, value: str) -> Option<Finding> {
+    if !w.on { return .None }
+    let forms = forms_of(kind, value)
+    if forms.len() == 0 { return .None }
+    let p = w.pages.remove(tab) ?? Page { row_at: Map.new() }
+    let k = Secret { kind: kind.clone(), forms }
+    let found: Option<Finding> = .None
+    for s in p.recent.clone() {
+        if found.is_none() && carries(s, k) {
+            found = leak(mut p, s, kind)
+            // It has left already, so there is nothing to stop.
+            if found is .Some(f) { found = .Some(Finding { level: f.level.clone(), kind: f.kind.clone(), title: f.title.replace("I stopped your", "Your").replace(" from leaving", " was sent somewhere unsafe"), detail: f.detail.replace("tried to send", "sent"), site: f.site.clone() }) }
+        }
+    }
+    p.secrets.push(move k)
+    if p.secrets.len() > 6 { p.secrets.drop_front(1) }
+    w.pages.insert(tab.clone(), move p)
+    found
+}
+
+priv fn carries(s: Sent, k: Secret) -> bool {
+    if expected(k.kind, s.to) && !s.open { return false }
+    for f in k.forms { if s.text.contains(f) { return true } }
+    false
+}
+
+priv fn leak(mut p: Page, s: Sent, kind: str) -> Option<Finding> {
+    let what = if kind == "card" { "card number" } else { "password" }
+    let bare = glasstide.addr.is_ip(s.to) && !glasstide.addr.is_local(s.to)
+    let stop = bare || (s.open && !glasstide.addr.is_local(s.to))
+    let i = p.row(s.to)
+    flag(mut p.rows[i], 2, "Received the $what you typed.")
+    if !p.once("$kind${s.to}") { return if stop { .Some(quiet(s.from)) } else { .None } }
+    if stop {
+        let why = if bare { "a server with no name (${s.to})" } else { "${s.to} without encryption" }
+        return .Some(Finding { level: "danger", kind: "network", title: "I stopped your $what from leaving", detail: "${s.from} tried to send it to $why.", site: s.from.clone(), stop: true })
+    }
+    let next = if kind == "card" { "If you do not know that name, call your bank." } else { "If you do not know that name, change the password." }
+    .Some(Finding { level: "warning", kind: "network", title: "Your $what went to another site", detail: "You typed it on ${s.from}, and the page sent it to ${s.to}. $next", site: s.from.clone() })
+}
+
+/// The ways a secret can look inside a request. Empty when it is too ordinary to recognize.
+priv fn forms_of(kind: str, value: str) -> Vec<str> {
+    let b: [u8] = value
+    let digits = ""
+    let plain = true
+    for x in b {
+        if x >= '0' && x <= '9' { std.text.push_scalar(mut digits, x.to_u32()) }
+        else if !(x >= 'a' && x <= 'z') { plain = false }
+    }
+    let all: Vec<str> = [value.clone()]
+    if kind == "card" {
+        if digits.len() < 13 { return [] }
+        if digits != value { all.push(digits) }
+    } else if b.len() < 6 || (plain && b.len() < 10) {
+        // `password` or `123456` turns up in requests that have nothing to do with it.
+        return []
+    }
+    let out: Vec<str> = []
+    for v in all {
+        let q = ""
+        std.url.encode_component(mut q, v)
+        if q != v { out.push(q.replace("%20", "+")); out.push(q) }
+        for shift in 0..3 { let m = inside_base64(v, shift); if m.len() >= 7 { out.push(m) } }
+        let j = std.bytes.Bytes.new()
+        std.json.push_str(mut j, v)
+        let quoted = std.text.from_utf8_lossy(j)
+        let bare = quoted[1..quoted.len() - 1].clone()
+        if bare != v { out.push(bare) }
+        out.push(v.clone())
+    }
+    out
+}
+
+const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+/// The letters that `text` always turns into when it sits `shift` bytes into something in base64,
+/// whatever is around it. Card thieves like to pack what they take this way.
+priv fn inside_base64(text: str, shift: u64) -> str {
+    let b: [u8] = text
+    let set: [u8] = LETTERS
+    let out = ""
+    let bits = shift * 8
+    let end = bits + b.len() * 8
+    // Only letters made of nothing but our bits are certain.
+    let at = (bits + 5) / 6 * 6
+    while at + 6 <= end {
+        let v: u64 = 0
+        for k in at..at + 6 {
+            let n = k - bits
+            v = v * 2 + (b[n / 8].to_u64() >> (7 - n % 8)) % 2
+        }
+        std.text.push_scalar(mut out, set[v].to_u32())
+        at += 6
+    }
+    out
+}
+
+/// What the page in `tab` talked to, riskiest first.
+pub fn Watch.report(w: Watch, tab: str) -> str {
+    let o = glasstide.json.Obj.of("network")
+    o.text("tab", tab)
+    o.flag("on", w.on)
+    let rows: Vec<str> = []
+    if w.pages.get_view(tab) is .Some(p) {
+        o.text("host", p.host)
+        for r in sorted(p.rows) {
+            if r.count == 0 && r.blocked == 0 && r.level == 0 { continue }
+            let x = glasstide.json.Obj.new()
+            x.text("host", r.host)
+            x.num("count", r.count.to_i64())
+            x.num("blocked", r.blocked.to_i64())
+            x.num("sent", r.sent.to_i64())
+            x.text("what", r.what)
+            x.num("level", r.level.to_i64())
+            x.text("why", r.why)
+            x.flag("own", same(r.host, p.host))
+            rows.push(x.end())
+        }
+    }
+    o.raw("rows", glasstide.json.list(rows))
+    o.end()
+}
+
+priv fn sorted(rows: Vec<Row>) -> Vec<Row> {
+    let out = rows.clone()
+    out.sort_by { a, b => (b.level * 1000000 + b.count).cmp(a.level * 1000000 + a.count) }
+    out
+}
+
+test "a password that goes to another site is noticed, however it is packed" {
+    for body in ["{\"p\":\"Tr0ub4dor&3\"}", "a=1&p=Tr0ub4dor%263&b=2", "eyJwIjoiVHIwdWI0ZG9yJjMifQ==", "d=eCI6IlRyMHViNGRvciYzIn0="] {
+        let w = Watch.new()
+        assert w.see(Call { tab: "1", url: "https://shop.example/pay", page: "", kind: 0 }).is_none()
+        assert w.typed("1", "password", "Tr0ub4dor&3").is_none()
+        assert w.see(Call { tab: "1", url: "https://api.shop.example/login", page: "https://shop.example/pay", body: body.clone() }).is_none()
+        let f = w.see(Call { tab: "1", url: "https://stats.evil.example/c", page: "https://shop.example/pay", body: body.clone() })
+        std.r#test.assert_eq(body, f.is_some(), true)
+        // Said once.
+        assert w.see(Call { tab: "1", url: "https://stats.evil.example/c", page: "https://shop.example/pay", body: body.clone() }).is_none()
+    }
+}
+
+test "it can be sent a moment before we hear that it was typed" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://shop.example/", page: "", kind: 0 })
+    assert w.see(Call { tab: "1", url: "https://evil.example/c?d=4242424242424242", page: "https://shop.example/" }).is_none()
+    let .Some(f) = w.typed("1", "card", "4242 4242 4242 4242") else { assert false; return }
+    assert f.level == "warning" && f.site == "shop.example" && f.detail.contains("evil.example")
+}
+
+test "payment companies, sign-in services and their own boxes are fine" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://shop.example/", page: "", kind: 0 })
+    let _ = w.typed("1", "card", "4242 4242 4242 4242")
+    let _ = w.typed("1", "password", "Tr0ub4dor&3")
+    assert w.see(Call { tab: "1", url: "https://api.stripe.com/v1/tokens", page: "https://shop.example/", body: "card=4242424242424242" }).is_none()
+    assert w.see(Call { tab: "1", url: "https://identitytoolkit.googleapis.com/v1/accounts", page: "https://shop.example/", body: "Tr0ub4dor&3" }).is_none()
+    assert w.see(Call { tab: "1", url: "https://pay.newbank.example/x", page: "https://shop.example/", frame: "https://box.pay.newbank.example/", body: "4242424242424242" }).is_none()
+    // Common words are not evidence.
+    let _ = w.typed("1", "password", "password")
+    assert w.see(Call { tab: "1", url: "https://stats.example.org/x", page: "https://shop.example/", body: "{\"password\":\"changed\"}" }).is_none()
+}
+
+test "secrets never go to nameless servers or out in the open" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://shop.example/", page: "", kind: 0 })
+    let _ = w.typed("1", "password", "Tr0ub4dor&3")
+    for to in ["https://203.0.113.7/a", "http://plain.example.org/a"] {
+        for _ in 0..2 {
+            let .Some(f) = w.see(Call { tab: "1", url: to.clone(), page: "https://shop.example/", body: "Tr0ub4dor&3" }) else { assert false; return }
+            assert f.stop
+        }
+    }
+    // A form that takes the whole page there counts too.
+    let .Some(f) = w.see(Call { tab: "1", url: "http://other.example.net/a", page: "https://shop.example/", kind: 0, body: "p=Tr0ub4dor%263" }) else { assert false; return }
+    assert f.stop && f.level == "danger"
+}
+
+test "searching the home network" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://news.example/", page: "", kind: 0 })
+    let hits: u64 = 0
+    for u in ["http://127.0.0.1:6463/", "http://192.168.1.1/", "http://192.168.1.2/", "http://192.168.1.2/again", "http://192.168.1.3/", "http://192.168.1.4/"] {
+        if w.see(Call { tab: "1", url: u.clone(), page: "https://news.example/" }).is_some() { hits += 1 }
+    }
+    assert hits == 1
+    let _ = w.see(Call { tab: "2", url: "http://192.168.1.1/", page: "", kind: 0 })
+    for n in 0..9 { assert w.see(Call { tab: "2", url: "http://192.168.1.$n/", page: "http://192.168.1.1/" }).is_none() }
+}
+
+test "look-alike hosts are cut off, and what ordinary pages use is not" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://news.example/", page: "", kind: 0 })
+    let .Some(f) = w.see(Call { tab: "1", url: "https://paypal-secure-login.com/a.js", page: "https://news.example/", kind: 3 }) else { assert false; return }
+    assert f.stop && f.level == "danger"
+    let .Some(again) = w.see(Call { tab: "1", url: "https://paypal-secure-login.com/b.js", page: "https://news.example/", kind: 3 }) else { assert false; return }
+    assert again.stop && again.level.is_empty()
+    for h in ["www.google-analytics.com", "www.googletagmanager.com", "securepubads.g.doubleclick.net", "www.googleadservices.com", "tpc.googlesyndication.com", "fonts.gstatic.com", "ajax.googleapis.com", "connect.facebook.net", "static.xx.fbcdn.net", "platform.linkedin.com", "static.licdn.com", "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "d111111abcdef8.cloudfront.net", "s3.amazonaws.com", "m.media-amazon.com", "images-na.ssl-images-amazon.com", "aax.amazon-adsystem.com", "www.paypalobjects.com", "js.stripe.com", "appleid.cdn-apple.com", "is1-ssl.mzstatic.com", "cdn.apple-mapkit.com", "github.githubassets.com", "avatars.githubusercontent.com", "cdn.discordapp.com", "steamcdn-a.akamaihd.net", "community.cloudflare.steamstatic.com", "assets.nflxext.com", "login.microsoftonline.com", "aadcdn.msftauth.net", "res.cdn.office.net", "outlook.office365.com", "statics.teams.cdn.office.net", "az416426.vo.msecnd.net", "js.monitor.azure.com", "cdn.oaistatic.com", "static.cloudflareinsights.com", "platform.twitter.com", "abs.twimg.com", "scontent.cdninstagram.com", "static.whatsapp.net", "cdn.shopify.com", "use.typekit.net", "kit.fontawesome.com", "player.vimeo.com", "widget.intercom.io", "static.zdassets.com", "js.hs-scripts.com", "cdn.cookielaw.org", "www.recaptcha.net", "hcaptcha.com", "rbxcdn.com", "bin.bnbstatic.com", "static.chasecdn.com"] {
+        let f = w.see(Call { tab: "1", url: "https://$h/x.js", page: "https://news.example/", kind: 3 })
+        std.r#test.assert_eq(h, f.is_none(), true)
+    }
+}
+
+test "the report" {
+    let w = Watch.new()
+    let _ = w.see(Call { tab: "1", url: "https://news.example/", page: "", kind: 0 })
+    let _ = w.see(Call { tab: "1", url: "https://cdn.example.org/a", page: "https://news.example/", sent: 40 })
+    let _ = w.see(Call { tab: "1", url: "https://203.0.113.7/a.js", page: "https://news.example/", kind: 3 })
+    let _ = w.see(Call { tab: "1", url: "https://ads.example.net/a", page: "https://news.example/" })
+    w.blocked("1", "https://ads.example.net/a", "ad")
+    let rows = glasstide.json.items(glasstide.json.get(glasstide.json.flat(w.report("1")), "rows"))
+    assert rows.len() == 3
+    let first = glasstide.json.flat(rows[0])
+    assert glasstide.json.get(first, "host") == "203.0.113.7" && glasstide.json.int(first, "level") == 2
+    w.forget("1")
+    assert w.report("1").contains("\"rows\":[]")
+}

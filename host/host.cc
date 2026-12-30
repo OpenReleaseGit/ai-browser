@@ -378,7 +378,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
             (!r->GetReferrerURL().empty() && !Internal(r->GetReferrerURL().ToString())));
   }
   bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& u,
-                        WindowOpenDisposition, bool) override {
+                        cef_window_open_disposition_t, bool) override {
     Emit({"open", S(id_), u.ToString(), "1"});
     return true;
   }

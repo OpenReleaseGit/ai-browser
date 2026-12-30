@@ -73,6 +73,12 @@ pub fn all() -> Vec<Def> {
         number("ai.steps", "Assistant", "Most steps per request", "", "25", "5|80|5|steps"),
         words("ai.extra", "Assistant", "Always tell it", "Anything it should know or how it should answer.", "lines", ""),
 
+        toggle("shop.on", "Shopping", "Shopping", "Shows a shopping button on product pages and watches the products you pick. Off stops every check.", true),
+        number("shop.every", "Shopping", "Check watched products every", "Only while the browser is open, one page at a time.", "30", "15|720|15|minutes"),
+        toggle("shop.voice", "Shopping", "Say it out loud when something is back or cheaper", "Needs spoken warnings to be on.", true),
+        words("shop.place", "Shopping", "Where I shop", "A country, city or postal code for comparing delivery costs. It is sent to OpenAI when you ask for the cheapest place.", "text", ""),
+        words("shop.skip", "Shopping", "Stores to leave out", "One per line.", "lines", ""),
+
         words("files.folder", "Downloads", "Save files to", "Empty means the computer's Downloads folder.", "text", ""),
         toggle("files.ask", "Downloads", "Ask where to save each file", "", false),
 

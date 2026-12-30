@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -81,6 +81,7 @@ function days(rows) {
 const holder = h('div');
 const head = (title, ...right) => h('div.head', null, h('h2', null, title), ...right);
 const DRAW = {
+  shopping() { shopping(); },
   settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
   history() {
     const box = h('input.q', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: () => { clearTimeout(timer); timer = setTimeout(() => send('history', { words: box.value }), 90); } });

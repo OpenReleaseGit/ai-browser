@@ -37,6 +37,8 @@ pub struct Tab {
     /// The execution context of Glasstide's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
+    /// The page sells something.
+    pub product: bool = false
 }
 
 @derive(std.Json)
@@ -145,6 +147,7 @@ pub struct App {
     pub next_cdp: u64 = 1
     pub ai: glasstide.agent.Agent
     pub login: glasstide.signin.Login
+    pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
 }

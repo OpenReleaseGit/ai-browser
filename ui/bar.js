@@ -20,10 +20,12 @@ $('#plus').append(icon('plus')); $('#plus').onclick = () => send('tab_new');
 const grid = iconBtn('grid', 'All tabs (Ctrl+Shift+A)', () => { unpeek(); send('grid'); });
 const shieldN = h('span.n', { hidden: true }), dlN = h('span.n', { hidden: true });
 const shield = iconBtn('shield', 'Protection on this page', pop('site', 330)), dl = iconBtn('down', 'Downloads (Ctrl+J)', pop('downloads', 370), { hidden: true });
+const bag = iconBtn('bag', 'Shopping', (e) => s.shop ? pop('shop', 350)(e) : send('open', { url: 'glasstide://shopping/' }), { hidden: true }), bagN = h('span.n', { hidden: true });
+bag.append(bagN);
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
 ext.classList.add('extra'); shield.append(shieldN); dl.append(dlN);
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
-$('#right').append(grid, shield, dl, ext, bot);
+$('#right').append(bag, grid, shield, dl, ext, bot);
 const max = h('button', { 'aria-label': 'Maximize', onclick: () => send('win', { op: 'max' }) }, icon('max'));
 $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('win', { op: 'min' }) }, icon('min')), max, h('button', { 'aria-label': 'Close', onclick: () => send('win', { op: 'close' }) }, icon('x')));
 
@@ -160,6 +162,8 @@ on('state', (m) => {
   menu.classList.toggle('fresh', !!s.update); menu.title = s.update ? 'Menu (an update is ready)' : 'Menu';
   shieldN.hidden = !s.blocked; shieldN.textContent = s.blocked > 99 ? '99+' : s.blocked;
   shield.classList.toggle('hot', s.risk >= 40);
+  bag.hidden = !s.shop && !s.shop_news; bag.classList.toggle('kept', s.shop === 'listed');
+  bagN.hidden = !s.shop_news; bagN.textContent = s.shop_news;
   if (s.downloading) dl.hidden = false;
   dlN.hidden = !s.downloading; dlN.textContent = s.downloading;
   dl.classList.toggle('busy', !!s.downloading);

@@ -175,8 +175,20 @@
       if (near.length < 700 && AGREE.test(near)) { told = true; send({ t: 'terms', name: m[0].toLowerCase(), link: a.href }); return; }
     }
   };
+  // Whether this page sells something, so that the strip can offer the shopping button.
+  const SELLS = /"@type"\s*:\s*\[?\s*"(https?:\/\/schema\.org\/)?(Product|ProductGroup)"/;
+  let sells = false, soon = 0;
+  const product = () => {
+    const is = !!document.querySelector('[itemtype$="schema.org/Product"],meta[property="product:price:amount"],meta[property="og:price:amount"],meta[property="og:type"][content="product"]') ||
+      [...document.querySelectorAll('script[type="application/ld+json"]')].some((s) => SELLS.test(s.textContent));
+    if (is || sells) send({ t: 'product', on: is });
+    sells = is;
+  };
+  const productSoon = (ms) => { clearTimeout(soon); soon = setTimeout(product, ms); };
   if (top) {
-    addEventListener('load', () => setTimeout(legal, 900), { once: true });
+    addEventListener('load', () => { setTimeout(legal, 900); productSoon(1200); }, { once: true });
+    // Shops that change page without loading one.
+    if (globalThis.navigation) navigation.addEventListener('navigatesuccess', () => { if (document.readyState === 'complete') productSoon(1500); });
     // Sign-up boxes often appear later. Looking when the person starts using one costs nothing while they read.
     let looks = 0;
     document.addEventListener('focusin', () => { if (!told && looks++ < 6) setTimeout(legal, 400); }, true);

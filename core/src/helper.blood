@@ -315,6 +315,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             for x in a.alerts { if x.site == where || last.len() < 5 { last.push("${x.level}: ${x.title}. ${x.detail}") } }
             reply(mut a, "Site: $where\nEncrypted: ${a.tabs[i].url.starts_with("https://")}\nRisk score: ${a.tabs[i].risk.score} of 100\nReasons: ${std.text.join(a.tabs[i].risk.reasons, " ")}\nAds and trackers blocked on this page: ${a.tabs[i].blocked}\nRecent alerts:\n${std.text.join(last, "\n")}")
         }
+        "shopping_list" => { doing(a, "Reading your shopping list"); reply(mut a, glasstide.guard.fence("shopping list", glasstide.shop.describe(a))) }
         "list_settings" => { doing(a, "Reading your settings"); reply(mut a, a.settings.describe()) }
         "list_bookmarks" => {
             doing(a, "Reading your bookmarks")
@@ -407,6 +408,8 @@ priv fn describe(a: glasstide.app.App, s: glasstide.agent.Step) -> str {
         "close_tabs" => "Close tabs ${told(s.args, "tabs")}"
         "change_setting" => "Change the setting ${told(s.args, "key")} to \"${told(s.args, "value")}\""
         "add_bookmark" => "Bookmark this page"
+        "add_to_shopping_list" => "Put \"${told(s.args, "name")}\" on your shopping list"
+        "save_offers" => "Save the prices it found"
         _ => s.name.clone()
     }
 }
@@ -482,7 +485,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             else { reply(mut a, "That setting or value does not exist. Use list_settings.") }
         }
         "add_bookmark" => { glasstide.memory.bookmark(mut a, tab); reply(mut a, "Done.") }
-        _ => reply(mut a, "There is no tool called ${s.name}.")
+        _ => reply(mut a, glasstide.shop.act(mut a, s.name, s.args) ?? "There is no tool called ${s.name}.")
     }
 }
 

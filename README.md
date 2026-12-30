@@ -16,7 +16,9 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. It can read tabs, downloads, history and settings, and click and type in pages. It asks before risky steps
-- About 45 settings, and a page that says what each installed extension is able to do
+- Shopping: a list with the best price and stock for each thing. On a product page, press the bag in the strip and point at the stock level, and the browser tells you when it is back, nearly gone or cheaper. It reads watched pages one at a time in the background, every 30 minutes by default and only while it is open
+- Find cheapest: the assistant compares stores, then the browser opens each page itself to check the price and stock. Look-alike stores are left out
+- About 50 settings, and a page that says what each installed extension is able to do
 
 The threat monitor is on by default, and so is its voice:
 
@@ -43,6 +45,7 @@ See [docs/building.md](docs/building.md) to build it.
 - Signing in to Gmail, Docs, Meet and other Google sites, and working in them
 - Continue with ChatGPT with a real account, and the assistant against the real OpenAI service. Both have only talked to a stand-in. Using a plan in other apps is an OpenAI preview, so it may change
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
+- Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens
 - Long sessions, many tabs, several screens
 
 The SHA-256 is published next to the installer, so it catches a damaged or swapped download but not someone who takes over this GitHub account. That needs a code-signing certificate, which the files do not have yet.

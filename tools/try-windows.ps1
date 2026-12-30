@@ -79,7 +79,7 @@ $p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\',
 # What a tab says, read through the engine's own port, which only this test opens.
 function Page($like, $js) {
   try {
-    $t = Invoke-RestMethod http://127.0.0.1:9333/json -TimeoutSec 5 | Where-Object { $_.type -eq "page" -and $_.url -like $like } | Select-Object -First 1
+    $t = (Invoke-RestMethod http://127.0.0.1:9333/json -TimeoutSec 5) | Where-Object { $_.type -eq "page" -and $_.url -like $like } | Select-Object -First 1
     if (!$t) { return "" }
     $w = [Net.WebSockets.ClientWebSocket]::new(); $cut = [Threading.CancellationTokenSource]::new(8000).Token
     $w.ConnectAsync($t.webSocketDebuggerUrl, $cut).Wait()

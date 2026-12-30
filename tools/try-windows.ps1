@@ -83,12 +83,13 @@ function Page($like, $js) {
     if (!$t) { return "" }
     $w = [Net.WebSockets.ClientWebSocket]::new(); $cut = [Threading.CancellationTokenSource]::new(8000).Token
     $w.ConnectAsync($t.webSocketDebuggerUrl, $cut).Wait()
-    $w.SendAsync([Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json)), "Text", $true, $cut).Wait()
+    $ask = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json))
+    $w.SendAsync([ArraySegment[byte]]::new($ask), [Net.WebSockets.WebSocketMessageType]::Text, $true, $cut).Wait()
     $buf = [byte[]]::new(65536); $n = 0
     do { $r = $w.ReceiveAsync([ArraySegment[byte]]::new($buf, $n, $buf.Length - $n), $cut).Result; $n += $r.Count } until ($r.EndOfMessage)
     $w.Dispose()
     ([Text.Encoding]::UTF8.GetString($buf, 0, $n) | ConvertFrom-Json).result.result.value
-  } catch { "could not read: $_" }
+  } catch { "could not read: $_ ($($t.title) | $($t.url))" }
 }
 $say = "document.title + ' | ' + location.href + ' | ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 400)"
 Start-Sleep 9

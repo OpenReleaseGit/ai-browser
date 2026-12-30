@@ -7,7 +7,12 @@ priv fn told(m: Map<str, str>, k: str) -> str { glasstide.json.get(m, k) }
 pub fn ai_state(a: glasstide.app.App) needs { glasstide.bridge.Host } {
     let o = glasstide.json.Obj.of("ai")
     o.flag("busy", a.ai.busy)
-    o.flag("key", !a.ai.key.is_empty())
+    o.flag("key", a.can_ask())
+    o.flag("own_key", !a.ai.key.is_empty())
+    o.flag("plan", a.login.on())
+    o.text("who", a.login.who)
+    o.flag("signing", a.login.renewing && !a.login.on() || !a.login.state.is_empty())
+    o.text("problem", a.login.problem)
     o.flag("tainted", a.ai.tainted)
     o.text("model", a.settings.get("ai.model"))
     o.raw("models", std.json.encode(a.ai.models))
@@ -36,12 +41,13 @@ pub fn set_key(mut a: glasstide.app.App, key: str) needs { glasstide.bridge.Host
 }
 
 pub fn check_key(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
+    if a.login.on() { let _ = a.fetch("models", "GET", "${glasstide.signin.api(a)}/models", "Authorization: Bearer ${a.login.access}\n", ""); return }
     let _ = a.fetch("models", "GET", "${server(a)}/models", "Authorization: Bearer ${a.ai.key}\n", "")
 }
 
 pub fn ask(mut a: glasstide.app.App, text: str) needs { glasstide.app.Live } {
     if a.ai.busy || text.trim().is_empty() || !a.settings.on("ai.on") { return }
-    if a.ai.key.is_empty() { ai_state(a); return }
+    if !a.can_ask() { ai_state(a); return }
     a.ai.tainted = false
     a.ai.allowed_all = false
     a.ai.steps = 0
@@ -107,15 +113,26 @@ priv fn clean(mut a: glasstide.app.App, text: str) -> str {
     r.text.clone()
 }
 
-priv fn send(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
+/// Carries on once the sign-in was renewed.
+pub fn send_again(mut a: glasstide.app.App) needs { glasstide.app.Live } { if a.ai.busy { send(mut a) } }
+
+pub fn give_up(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    a.ai.busy = false
+    note(a, "error", why)
+    ai_state(a)
+}
+
+priv fn send(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     a.ai.busy = true
     a.ai.text = ""
     a.ai.buffer = ""
     a.ai.calls = []
     a.ai.step = glasstide.agent.Step.none()
     a.ai.trim()
-    let body = a.ai.request(a.settings)
-    a.ai.net = a.fetch("ai", "POST", "${server(a)}/responses", "Authorization: Bearer ${a.ai.key}\nContent-Type: application/json\nAccept: text/event-stream\n", body)
+    let plan = a.login.on()
+    if plan && !glasstide.signin.fresh(a) { a.login.waiting = true; glasstide.signin.renew(mut a); ai_state(a); return }
+    let body = a.ai.request(a.settings, plan)
+    a.ai.net = a.fetch("ai", "POST", "${if plan { glasstide.signin.api(a) } else { server(a) }}/responses", "Authorization: Bearer ${if plan { a.login.access.clone() } else { a.ai.key.clone() }}\nContent-Type: application/json\nAccept: text/event-stream\n", body)
     ai_state(a)
 }
 
@@ -127,6 +144,7 @@ pub fn stop(mut a: glasstide.app.App) needs { glasstide.bridge.Host } {
         a.ai.answer(call, "The person stopped this.")
     }
     a.ai.net = ""
+    a.login.waiting = false
     a.ai.step = glasstide.agent.Step.none()
     a.ai.busy = false
     a.ai.calls = []
@@ -158,8 +176,16 @@ pub fn finished(mut a: glasstide.app.App, status: i64, error: i64) needs { glass
     a.ai.net = ""
     if !a.ai.busy { return }
     if status != 200 || !a.ai.error.is_empty() {
-        let said = glasstide.json.get(glasstide.json.flat(glasstide.json.get(glasstide.json.flat(a.ai.buffer), "error")), "message")
+        let bad = glasstide.json.flat(glasstide.json.get(glasstide.json.flat(a.ai.buffer), "error"))
+        let said = glasstide.json.get(bad, "message")
+        let code = glasstide.json.get(bad, "code")
+        let plan = a.login.on()
+        if plan && status == 401 { a.login.access = "" }
         let why = if !a.ai.error.is_empty() { a.ai.error.clone() }
+            else if code.ends_with("usage_limit_exceeded") { "You have used up your ChatGPT plan's allowance for now. Press Manage usage below to see when it refills." }
+            else if code.ends_with("not_eligible") { "OpenAI does not let this ChatGPT account use its plan in other apps. This needs Plus or Pro. You can use an API key instead, in the assistant's settings." }
+            else if code.ends_with("usage_unavailable") { "ChatGPT is busy at the moment. Please try again shortly." }
+            else if plan && status == 401 { "ChatGPT wanted a fresh sign-in. Please ask again." }
             else if status == 401 { "OpenAI did not accept the API key. Check it in the assistant's settings." }
             else if status == 429 { "OpenAI says this key is out of credit or sending too fast. $said" }
             else if status == 0 { "Could not reach OpenAI (network error $error)." }

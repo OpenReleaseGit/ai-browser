@@ -42,6 +42,8 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     let .Some(i) = a.at(id) else { return }
     match kind {
         "tab_ready" => { a.tabs[i].ready = true; prepare(mut a, id); push(a) }
+        "signed_in" => glasstide.signin.returned(mut a, id, at(m, 2))
+        "tab_done" => a.close(id)
         "tab_closed" => { if !a.tabs[i].asleep { a.close(id) } }
         "url" => arrived(mut a, i, at(m, 2))
         "title" => { a.tabs[i].title = at(m, 2); if !a.tabs[i].sealed { let u = a.tabs[i].url.clone(); glasstide.memory.retitle(mut a, u, at(m, 2)) }; a.changed = true }
@@ -63,14 +65,14 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
         "ask" => { a.panel = true; a.layout(); let o = glasstide.json.Obj.of("quote"); o.text("text", at(m, 2)); a.ai.heard = o.end(); glasstide.app.to_page("panel", a.ai.heard) }
         "popup_blocked" => { let o = glasstide.json.Obj.of("popup_blocked"); o.text("url", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
         "external" => { let o = glasstide.json.Obj.of("external"); o.text("url", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
-        "find" => { let o = glasstide.json.Obj.of("found"); o.num("at", glasstide_int(at(m, 2))); o.num("of", glasstide_int(at(m, 3))); glasstide.app.to_page("bar", o.end()) }
+        "find" => { let o = glasstide.json.Obj.of("found"); o.num("at", glasstide_int(at(m, 2))); o.num("of", glasstide_int(at(m, 3))); glasstide.app.to_page("pop", o.end()) }
         "status" => { let o = glasstide.json.Obj.of("status"); o.text("text", at(m, 2)); glasstide.app.to_page("bar", o.end()) }
         "crashed" => { a.tabs[i].loading = false; a.go(id, "glasstide://error/?code=crash&url=${encoded(a.tabs[i].url)}") }
         "cdp_result" => {
             let call = glasstide.app.id_of(at(m, 2))
             if a.shots.get_cloned(call) is .Some(_) {
                 let _ = a.shots.remove(call)
-                // The dock's page makes the picture small and sends it back as `thumb`.
+                // The strip's page makes the picture small and sends it back as `thumb`.
                 if at(m, 3) == "1" {
                     let o = glasstide.json.Obj.of("shot")
                     o.num("id", id.to_i64())
@@ -99,7 +101,8 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     glasstide.lists.load(mut a)
     a.terms_never = std.json.decode<Vec<str>>(a.read("terms.json")) ?? []
     a.ai.key = std.text.from_utf8_lossy(a.unseal("openai.key"))
-    if !a.ai.key.is_empty() { glasstide.helper.check_key(mut a) }
+    glasstide.signin.load(mut a)
+    if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
     glasstide.update.start(mut a, at(m, 6))
     let mode = a.settings.get("start.open")
@@ -229,7 +232,7 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
 
 /// Offers to read legal text, once per document and only when the assistant could do it.
 priv fn terms(mut a: glasstide.app.App, id: u64, host: str, link: str, name: str) needs { glasstide.app.Live } {
-    if !a.settings.on("ai.on") || !a.settings.on("ai.terms") || a.ai.key.is_empty() || a.ai.busy || id != a.active { return }
+    if !a.settings.on("ai.on") || !a.settings.on("ai.terms") || !a.can_ask() || a.ai.busy || id != a.active { return }
     let .Some(i) = a.at(id) else { return }
     let site = glasstide.addr.site_of(host)
     if a.tabs[i].sealed || a.terms_never.contains(site) || (!link.is_empty() && !link.starts_with("https://")) { return }
@@ -240,7 +243,7 @@ priv fn terms(mut a: glasstide.app.App, id: u64, host: str, link: str, name: str
     a.terms_tab = id
     a.terms_link = link.clone()
     a.terms_name = name.clone()
-    open_pop(mut a, "terms", a.window_w - 420, 16, 404, false)
+    open_pop(mut a, "terms", a.window_w - 436, -1, 424, false)
     let o = glasstide.json.Obj.of("pop")
     o.text("kind", "terms")
     o.text("name", name)
@@ -292,7 +295,7 @@ priv fn show_ask(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     o.num("id", q.id.to_i64())
     o.text("site", q.site)
     o.text("what", q.what)
-    open_pop(mut a, "permission", (a.window_w - 360) / 2, -1, 360, true)
+    open_pop(mut a, "permission", (a.window_w - 384) / 2, -1, 384, true)
     glasstide.app.to_page("pop", o.end())
 }
 
@@ -305,12 +308,13 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+N" => new_tab(mut a, true)
         "C+W" => a.close(id)
         "CS+T" => reopen(mut a)
-        "C+L" | "F6" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"focus_address\"}") }
-        "C+E" | "CS+A" => toggle_panel(mut a)
-        "C+K" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"tab_search\"}") }
+        "C+L" | "F6" => command(mut a, true)
+        "C+E" => toggle_panel(mut a)
+        "C+K" => command(mut a, false)
+        "CS+A" => all_tabs(mut a)
         "C+R" | "F5" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
-        "C+F" => { glasstide.bridge.send(["focus_ui", "bar"]); glasstide.app.to_page("bar", "{\"t\":\"find\"}") }
+        "C+F" => find(mut a)
         "C+D" => toggle_mark(mut a)
         "C+H" => { let _ = a.open("glasstide://history/", true, false, 0) }
         "C+J" => { let _ = a.open("glasstide://downloads/", true, false, 0) }
@@ -339,11 +343,50 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
     }
 }
 
-/// A new tab opens with the cursor in the address bar.
+/// The command bar: one box in the middle of the window for addresses, searches, tabs and actions.
+priv fn command(mut a: glasstide.app.App, address: bool) needs { glasstide.app.Live } {
+    if a.pop == "command" { a.close_pop(); return }
+    let w = std.num.min(724, a.window_w - 24)
+    open_pop(mut a, "command", (a.window_w - w) / 2, std.num.clamp(a.window_h / 9, 8, 120), w, true)
+    a.pop_h = 90
+    place_pop(a, false)
+    glasstide.app.to_page("pop", state(a))
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "command")
+    o.flag("url", address)
+    let u = a.current()
+    o.text("address", if u.starts_with("glasstide://newtab") { "" } else { u })
+    glasstide.app.to_page("pop", o.end())
+}
+
+/// Every tab as a picture, over the whole page.
+priv fn all_tabs(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.pop == "grid" { a.close_pop(); return }
+    if a.pop_last == "grid" && glasstide.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
+    take_shot(mut a, a.active)
+    a.pop = "grid"
+    a.pop_x = 0
+    a.pop_y = a.bar_h
+    a.pop_w = a.window_w
+    a.pop_h = std.num.max(a.window_h - a.bar_h, 60)
+    place_pop(a, true)
+    pop_content(mut a, "grid", a.active)
+}
+
+priv fn find(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let w = std.num.min(430, a.window_w - 16)
+    let side = if a.panel { a.panel_w } else { 0i64 }
+    open_pop(mut a, "find", a.window_w - side - w - 14, -1, w, true)
+    pop_content(mut a, "find", a.active)
+}
+
+/// A new tab opens with the cursor in its box. Keys pressed before the page is there are kept.
 priv fn new_tab(mut a: glasstide.app.App, sealed: bool) needs { glasstide.app.Live } {
+    a.close_pop()
     let _ = a.open("glasstide://newtab/", true, sealed, 0)
-    glasstide.bridge.send(["focus_ui", "bar"])
-    glasstide.app.to_page("bar", "{\"t\":\"focus_address\"}")
+    a.catching = true
+    glasstide.bridge.send(["focus_ui", "pop"])
+    glasstide.app.to_page("pop", "{\"t\":\"catch\"}")
 }
 
 priv fn step_tab(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
@@ -391,7 +434,7 @@ priv fn open_pop(mut a: glasstide.app.App, kind: str, x: i64, y: i64, w: i64, fo
 }
 
 priv fn place_pop(a: glasstide.app.App, focus: bool) needs { glasstide.app.Live } {
-    let y = if a.pop_y >= 0 { a.pop_y } else { std.num.max(a.window_h - a.bar_h - a.pop_h + 4, 8) }
+    let y = if a.pop_y >= 0 { a.pop_y } else { a.bar_h }
     glasstide.bridge.send(["pop", "${a.pop_x}", "$y", "${a.pop_w}", "${a.pop_h}", if focus { "1" } else { "0" }])
 }
 
@@ -415,20 +458,26 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
     let id = if m.contains("id") { glasstide.json.int(m, "id").to_u64() } else { a.active }
     let tab = if who.starts_with("tab:") { glasstide.app.id_of(who[4..who.len()]) } else { a.active }
     match glasstide.json.get(m, "t") {
-        "ready" => { greet(mut a, who); if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
+        "ready" => { greet(mut a, who); if a.catching && who.starts_with("tab:") && tab == a.active { a.catching = false; glasstide.app.to_page("pop", "{\"t\":\"let_go\"}") }; if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
         "open" => { let u = glasstide.addr.from_input(g, glasstide.memory.engine(a)); let _ = a.open(u, !glasstide.json.yes(m, "background"), glasstide.json.yes(m, "sealed"), 0) }
         "go" => { a.close_pop(); let u = glasstide.addr.from_input(glasstide.json.get(m, "text"), glasstide.memory.engine(a)); a.go(tab, u); glasstide.bridge.send(["focus", glasstide.app.n(tab)]) }
         "focus_page" => glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
         "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
-        "type" => {
-            glasstide.bridge.send(["focus_ui", "bar"])
-            let o = glasstide.json.Obj.of("type")
+        "caught_all" => if a.current().starts_with("glasstide://newtab") {
+            glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
+            let o = glasstide.json.Obj.of("caught")
             o.text("text", glasstide.json.get(m, "text"))
-            glasstide.app.to_page("bar", o.end())
+            glasstide.app.to_page("tab:${a.active}", o.end())
         }
-        "shelf_in" => a.held = true
-        "shelf_out" => { a.held = false; if a.pop == "shelf" { a.close_pop() } }
-        "shelf_left" => if a.pop == "shelf" && !a.held { a.close_pop() }
+        "command" => command(mut a, glasstide.json.yes(m, "url"))
+        "grid" => all_tabs(mut a)
+        "peek" => if (a.pop.is_empty() || a.pop == "peek") && a.at(id) is .Some(i) {
+            if a.pop.is_empty() { open_pop(mut a, "peek", glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), false) }
+            else { a.pop_x = std.num.max(std.num.min(glasstide.json.int(m, "x"), a.window_w - a.pop_w - 8), 8) }
+            glasstide.app.to_page("pop", state(a))
+            if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) }
+            pop_content(mut a, "peek", id)
+        }
         "tab_show" => a.show(id)
         "tab_close" => a.close(id)
         "tab_others" => { for t in a.tabs.clone() { if t.id != id && !t.pinned { a.close(t.id) } } }
@@ -458,36 +507,33 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
 
         "suggest" => {
             a.typed = glasstide.json.get(m, "text")
-            if a.typed.trim().is_empty() { a.close_pop(); return }
-            if a.pop != "suggest" { open_pop(mut a, "suggest", glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), false) }
+            a.typed_in = who.clone()
+            if a.typed.trim().is_empty() { return }
             send_suggestions(a, [])
             let sealed = if a.at(a.active) is .Some(i) { a.tabs[i].sealed } else { false }
             if a.settings.on("search.suggest") && !sealed && !a.typed.contains("://") && a.typed.len() < 200 && glasstide.guard.redact(a.typed).count == 0 {
                 let _ = a.fetch("suggest:${a.typed}", "GET", "https://suggestqueries.google.com/complete/search?client=firefox&q=${encoded(a.typed)}", "", "")
             }
         }
-        "suggest_key" => glasstide.app.to_page("pop", body)
-        "suggest_pick" => glasstide.app.to_page("bar", body)
         "pop" => {
             let kind = glasstide.json.get(m, "kind")
             if a.pop == kind { a.close_pop(); return }
             // Clicking the same button again means "close", and the click itself already did that.
             if a.pop_last == kind && glasstide.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
-            open_pop(mut a, kind, glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), kind != "shelf")
-            if kind == "shelf" { take_shot(mut a, a.active) }
+            open_pop(mut a, kind, glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), true)
             pop_content(mut a, kind, id)
         }
-        "pop_size" => if !a.pop.is_empty() { a.pop_h = std.num.clamp(glasstide.json.int(m, "h"), 20, std.num.max(a.window_h - a.bar_h - 16, 60)); place_pop(a, false) }
+        "pop_size" => if !a.pop.is_empty() && a.pop != "grid" { a.pop_h = std.num.clamp(glasstide.json.int(m, "h"), 20, std.num.max(a.window_h - a.bar_h - 16, 60)); place_pop(a, false) }
         "thumb" => if a.at(id) is .Some(i) {
             let data = glasstide.json.get(m, "data")
             if who == "bar" && data.starts_with("data:image/") && data.len() < 60000 {
                 a.tabs[i].thumb = data
-                if a.pop == "shelf" { glasstide.app.to_page("pop", thumb(a, i)) }
+                if a.pop == "grid" { glasstide.app.to_page("pop", thumb(a, i)) }
             }
         }
         "pop_close" => a.close_pop()
         "pop_close_if" => if a.pop == glasstide.json.get(m, "kind") { a.close_pop() }
-        "pop_blur" => if !a.pop.is_empty() && a.pop != "suggest" && a.pop != "alert" && a.pop != "permission" && a.pop != "shelf" && a.pop != "terms" {
+        "pop_blur" => if !a.pop.is_empty() && a.pop != "find" && a.pop != "alert" && a.pop != "permission" && a.pop != "peek" && a.pop != "terms" {
             a.pop_last = a.pop.clone()
             a.pop_last_at = glasstide.app.now_ms()
             a.close_pop()
@@ -553,6 +599,9 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
         "chrome_page" => { let p = glasstide.json.get(m, "page"); if p == "extensions" || p == "gpu" || p == "version" { glasstide.bridge.send(["chrome_page", "chrome://$p/"]) } }
         "extension_open" => { let _ = a.open("chrome-extension://${glasstide.json.get(m, "ext")}/${glasstide.json.get(m, "page")}", true, false, 0) }
 
+        "ai_login" => glasstide.signin.begin(mut a)
+        "ai_logout" => glasstide.signin.leave(mut a)
+        "ask_ai" => { let w = glasstide.json.get(m, "text"); glasstide.helper.ask_for(mut a, w, w) }
         "ai_key" => glasstide.helper.set_key(mut a, glasstide.json.get(m, "key"))
         "ai_ask" => glasstide.helper.ask(mut a, glasstide.json.get(m, "text"))
         "terms_read" => { a.close_pop(); glasstide.helper.read_terms(mut a, glasstide.json.yes(m, "mark")) }
@@ -573,9 +622,8 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
 /// The first message to a page: how to look, and the state it draws.
 priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
     glasstide.app.to_page(who, state(a))
-    if who == "bar" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("bar", thumb(a, i)) } } }
-    if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
-        if a.pop == "suggest" { send_suggestions(a, []) } else if a.pop == "alert" || a.pop == "terms" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
+        if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
+        if a.pop == "alert" || a.pop == "terms" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
     }
 }
 
@@ -590,10 +638,10 @@ priv fn send_suggestions(a: glasstide.app.App, web: Vec<str>) needs { glasstide.
             rows.push(o.end())
         }
     }
-    let o = glasstide.json.Obj.of("pop")
-    o.text("kind", "suggest")
+    let o = glasstide.json.Obj.of("rows")
+    o.text("text", a.typed)
     o.raw("rows", glasstide.json.list(rows))
-    glasstide.app.to_page("pop", o.end())
+    glasstide.app.to_page(a.typed_in, o.end())
 }
 
 priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasstide.app.Live } {
@@ -614,9 +662,9 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
         }
     }
     if kind == "extensions" { o.raw("list", glasstide.plugins.list(a)) }
-    if kind == "menu" || kind == "tabs" || kind == "shelf" || kind == "tab" || kind == "site" { glasstide.app.to_page("pop", state(a)) }
+    if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "site" { glasstide.app.to_page("pop", state(a)) }
+    if kind == "grid" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
     glasstide.app.to_page("pop", o.end())
-    if kind == "shelf" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
 }
 
 pub fn shield(a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
@@ -690,7 +738,9 @@ priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) nee
     if why == "update" { glasstide.update.arrived(mut a, status, text); return }
     if why == "update_file" { glasstide.update.landed(mut a, if error == 0 { status } else { 0 }); return }
     if why == "ai" { if id == a.ai.net { glasstide.helper.finished(mut a, status, error) }; return }
+    if why == "login" || why == "login_renew" { glasstide.signin.traded(mut a, why == "login", if error == 0 { status } else { 0 }, text); return }
     if why == "models" {
+        if status == 401 && a.login.on() { return }
         if status == 401 { a.ai.models = []; glasstide.app.to_page("panel", "{\"t\":\"ai_error\",\"text\":\"OpenAI did not accept this key.\"}"); return }
         if status != 200 { return }
         let names: Vec<str> = []
@@ -699,6 +749,12 @@ priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) nee
             if n.starts_with("gpt-") && !n.contains("audio") && !n.contains("realtime") && !n.contains("image") && !n.contains("transcribe") && !n.contains("tts") && !n.contains("live") { names.push(n) }
         }
         names.sort_by { x, y => y.cmp(x) }
+        // On a ChatGPT plan the list looks different, and comes with the best model first.
+        for r in glasstide.json.items(glasstide.json.get(glasstide.json.flat(text), "models")) {
+            let v = glasstide.json.flat(r)
+            let show = glasstide.json.get(v, "visibility")
+            if show.is_empty() || show == "list" { names.push(glasstide.json.get(v, "slug")) }
+        }
         a.ai.models = names
         // A key that cannot use the chosen model gets one it can.
         if names_lack(a) { let first = a.ai.models[0].clone(); let _ = a.settings.set("ai.model", first); a.save_settings() }
@@ -706,7 +762,7 @@ priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) nee
         return
     }
     if why.starts_with("suggest:") {
-        if a.pop != "suggest" || why[8..why.len()].clone() != a.typed || status != 200 { return }
+        if why[8..why.len()].clone() != a.typed || status != 200 { return }
         let parts = glasstide.json.items(text)
         if parts.len() < 2 { return }
         send_suggestions(a, std.json.decode<Vec<str>>(parts[1]) ?? [])
@@ -739,11 +795,11 @@ priv fn listen(mut a: glasstide.app.App, audio: str, kind: str) needs { glasstid
 pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if !a.started { return }
     glasstide.helper.tick(mut a)
-    if a.bar_h != a.dock_height() { a.layout(); a.changed = true }
+    if a.bar_h != a.strip_height() { a.layout(); a.changed = true }
     if a.changed { a.changed = false; push(a) }
     if a.shot_due > 0 && glasstide.app.now_ms() >= a.shot_due { a.shot_due = 0; take_shot(mut a, a.active) }
-    if !a.toast.is_empty() && (a.pop.is_empty() || a.pop == "alert" || a.pop == "suggest") {
-        open_pop(mut a, "alert", a.window_w - 400, 16, 384, false)
+    if !a.toast.is_empty() && (a.pop.is_empty() || a.pop == "alert" || a.pop == "peek") {
+        open_pop(mut a, "alert", a.window_w - 420, -1, 408, false)
         a.pop_says = a.toast.clone()
         glasstide.app.to_page("pop", a.toast)
         a.toast = ""

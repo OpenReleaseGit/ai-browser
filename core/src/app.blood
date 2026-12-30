@@ -94,7 +94,7 @@ pub struct App {
     pub panel_w: i64 = 380
     pub pop: str = ""
     pub pop_x: i64 = 0
-    /// Distance from the top, or -1 for a pop-over that stands on the dock.
+    /// Distance from the top, or -1 for just under the strip.
     pub pop_y: i64 = 0
     pub pop_h: i64 = 60
     /// What the pop-over shows, for a pop-over page that starts late.
@@ -108,8 +108,6 @@ pub struct App {
     pub terms_name: str = ""
     pub terms_seen: Vec<str> = []
     pub terms_never: Vec<str> = []
-    /// The pointer rests on the shelf of tab pictures.
-    pub held: bool = false
     pub pop_w: i64 = 0
     /// The pop-over that just closed because the person clicked elsewhere, and when.
     pub pop_last: str = ""
@@ -135,14 +133,19 @@ pub struct App {
     pub nets: Map<str, str>
     pub net_data: Map<str, str>
     pub typed: str = ""
+    /// Which page is waiting for suggestions: the command bar or a new tab.
+    pub typed_in: str = ""
     pub next_cdp: u64 = 1
     pub ai: glasstide.agent.Agent
+    pub login: glasstide.signin.Login
+    /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
+    pub catching: bool = false
 }
 
 pub fn App.new() -> App {
     App {
         settings: glasstide.settings.Store.load("{}"), visit_at: Map.new(), prints: Map.new(),
-        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(),
+        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(), login: glasstide.signin.Login {},
     }
 }
 
@@ -199,6 +202,7 @@ pub fn App.show(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Cloc
     a.thaw(id)
     a.active = id
     a.tabs[i].seen = now_ms()
+    if a.tabs[i].thumb.is_empty() { a.shot_due = now_ms() + 350 }
     glasstide.bridge.send(["tab_show", n(id), if a.tabs[i].url == "glasstide://newtab/" { "0" } else { "1" }])
     if was != id { a.close_pop() }
     a.changed = true
@@ -460,16 +464,14 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
 
 // ---- layout ----
 
-/// The dock is tall, with a picture of every tab, on the new tab page. On a website it shrinks to
-/// one row so that the page gets the room.
-pub fn App.dock_height(a: App) -> i64 {
-    let marks: i64 = if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 32 } else { 0 }
-    let tall = a.current().starts_with("glasstide://newtab") && a.window_h > 520
-    marks + if tall { 238i64 } else { 64i64 }
-}
+/// One strip, the same height on every page, plus a row for bookmarks if the person wants them.
+pub fn App.strip_height(a: App) -> i64 { if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 88i64 } else { 56i64 } }
+
+/// Whether the assistant has a way to reach OpenAI.
+pub fn App.can_ask(a: App) -> bool { a.login.on() || !a.ai.key.is_empty() }
 
 pub fn App.layout(mut a: App) needs { glasstide.bridge.Host } {
-    let bar = a.dock_height()
+    let bar = a.strip_height()
     a.bar_h = bar
     glasstide.bridge.send(["layout", "$bar", "${if a.panel && a.settings.on("ai.on") { a.panel_w } else { 0i64 }}", ""])
 }

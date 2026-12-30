@@ -131,8 +131,8 @@ struct App {
   string install;    // an update to put in place on the way out
   bool reopen = false;
   int focused = 0;   // the page that last took the keyboard
-  int bar_h = 226, panel_w = 0;
-  uint32_t bg = 0xFF0C1418;
+  int bar_h = 56, panel_w = 0;
+  uint32_t bg = 0xFF06070A;
   int next_adopted = 1000001;
   std::vector<CefDraggableRegion> drag_bar;
   std::map<int, std::vector<CefDraggableRegion>> drag_page;
@@ -154,14 +154,13 @@ CefRefPtr<CefBrowser> TabBrowser(const string& id) {
   return it == g.tabs.end() ? nullptr : it->second.browser;
 }
 
-// The dock sits at the bottom, so its regions move down with it. Our own pages can be dragged too.
+// The strip is at the top; our own pages start below it and can be dragged too.
 void ApplyDrag() {
   if (!g.window) return;
   std::vector<CefDraggableRegion> all;
-  int top = g.window->GetClientAreaBoundsInScreen().height - g.bar_h;
-  for (auto d : g.drag_bar) { d.bounds.y += top; all.push_back(d); }
+  for (auto d : g.drag_bar) all.push_back(d);
   auto it = g.drag_page.find(g.active);
-  if (it != g.drag_page.end()) all.insert(all.end(), it->second.begin(), it->second.end());
+  if (it != g.drag_page.end()) for (auto d : it->second) { d.bounds.y += g.bar_h; all.push_back(d); }
   // Buttons win over the glass they lie on, whatever order the page lists them in.
   std::stable_partition(all.begin(), all.end(), [](const CefDraggableRegion& d) { return d.draggable; });
   g.window->SetDraggableRegions(all);
@@ -271,6 +270,7 @@ class Cdp : public CefDevToolsMessageObserver {
 
 // ---- one client for every browser: UI surfaces have negative ids, tabs positive ones ---------
 
+const char kSignInBack[] = "http://127.0.0.1:1455/auth/callback";
 enum Surface { kBar = -1, kPanel = -2, kPop = -3 };
 const char* SurfaceName(int id) { return id == kBar ? "bar" : id == kPanel ? "panel" : "pop"; }
 
@@ -311,6 +311,12 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     t.browser = b;
     t.cdp = b->GetHost()->AddDevToolsMessageObserver(new Cdp(id_));
     Emit({"tab_ready", S(id_), t.sealed ? "1" : "0"});
+  }
+  // A page that closes itself takes its tab with it, never the window.
+  bool DoClose(CefRefPtr<CefBrowser>) override {
+    if (!tab() || g.closing) return false;
+    Emit({"tab_done", S(id_)});
+    return true;
   }
   void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
     if (tab()) {
@@ -372,6 +378,11 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   // requests
   bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r, bool,
                       bool redirect) override {
+    // The end of "Continue with ChatGPT". The answer stays inside the browser; nothing listens on a port.
+    if (tab() && f->IsMain() && r->GetURL().ToString().rfind(kSignInBack, 0) == 0) {
+      Emit({"signed_in", S(id_), r->GetURL().ToString()});
+      return true;
+    }
     // A website may not send a tab to a Glasstide page.
     string from = f->GetURL().ToString();
     return Internal(r->GetURL().ToString()) &&
@@ -388,7 +399,8 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     Emit({"cert", S(id_), S(e), u.ToString()});
     return false;
   }
-  void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus s, int, const CefString&) override {
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> b, TerminationStatus s, int, const CefString&) override {
+    if (!tab()) { b->Reload(); return; }  // the browser's own surfaces come straight back
     Emit({"crashed", tab() ? S(id_) : SurfaceName(id_), S(s)});
   }
   CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -603,11 +615,11 @@ class WindowDelegate : public CefWindowDelegate {
     g.content->SetBackgroundColor(g.bg);
     g.row->AddChildView(g.content);
     row->SetFlexForView(g.content, 1);
-    w->AddChildView(g.row);
-    layout->SetFlexForView(g.row, 1);
     g.bar = MakeView(kBar, "glasstide://bar/");
     g.bar->SetBackgroundColor(g.bg);
     w->AddChildView(g.bar);
+    w->AddChildView(g.row);
+    layout->SetFlexForView(g.row, 1);
     w->Show();
     g.pop = MakeView(kPop, "glasstide://pop/");
     g.pop->SetBackgroundColor(0);
@@ -770,11 +782,11 @@ void Run(Msg m) {
   } else if (c == "tab_close") {
     auto it = g.tabs.find(static_cast<int>(N(arg(1))));
     if (it == g.tabs.end()) return;
+    // Letting go of the view is what closes a tab. CloseBrowser() would close the whole window.
     auto view = it->second.view;
-    auto br = it->second.browser;
-    if (br) br->GetHost()->CloseBrowser(true);
-    if (g.content && view) { view->SetVisible(false); g.content->RemoveChildView(view); }
     it->second.view = nullptr;
+    if (g.active == it->first) g.active = 0;
+    if (view) { view->SetVisible(false); if (g.content) g.content->RemoveChildView(view); }
   } else if (c == "nav") {
     if (b) b->GetMainFrame()->LoadURL(arg(2));
   } else if (c == "back") { if (b) b->GoBack();

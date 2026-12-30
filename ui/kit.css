@@ -1,29 +1,31 @@
-/* Shared by every Glasstide surface. The neutrals carry a trace of sea glass. */
+/* Shared by every Glasstide surface. Near-black, one white, and light that splits into ice and ember. */
+@font-face { font-family: Sans; src: url(/font/sans.woff2); font-weight: 400 700; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: Sans; src: url(/font/sans-ext.woff2); font-weight: 400 700; unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+1E00-1E9F, U+1EF2-1EFF, U+2C60-2C7F, U+A720-A7FF; }
 :root {
-  --strip: #dfe6e8; --tool: #f5f8f9; --page: #f5f8f9; --card: #fff; --hover: #10222b0f; --press: #10222b1c;
-  --ink: #10191e; --soft: #51626b; --faint: #82929a; --line: #d7e0e3;
-  --accent: #b3540a; --accent-soft: #fdeedd; --on-accent: #fff;
-  --good: #1f7a55; --warn: #965a00; --bad: #c22727; --bad-soft: #fdecec; --warn-soft: #fdf3e0; --good-soft: #e2f4ec;
-  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, "Noto Sans", sans-serif;
-  --display: "Segoe UI Variable Display", "Segoe UI", system-ui, "Noto Sans", sans-serif;
+  --page: #f3f4f7; --card: #fff; --hover: #0b0d140d; --press: #0b0d141a;
+  --ink: #0d0f16; --soft: #565b6b; --faint: #868c9c; --line: #0b0d1417;
+  --accent: #0b6f94; --accent-soft: #0b6f9414; --main: #0d0f16; --on-main: #fff;
+  --good: #1b7a55; --warn: #8f5a00; --bad: #c4262e; --bad-soft: #c4262e12; --warn-soft: #8f5a0014; --good-soft: #1b7a5514;
+  --font: Sans, system-ui, "Segoe UI", "Noto Sans", sans-serif; --display: var(--font);
+  --ice: #6fd3ff; --ember: #ff6a3d;
   color-scheme: light;
 }
-/* Dark is the house style. The dock, menus and assistant are dark glass in either theme. */
+/* Dark is the house style. The strip, menus and assistant are dark in either theme. */
 :root[data-theme=dark], .glass {
-  --strip: #0c1418; --tool: #101a1f; --page: #0d1519; --card: #142026; --hover: #d9f3ff14; --press: #d9f3ff24;
-  --ink: #eef6f8; --soft: #a6b8bf; --faint: #7a8c94; --line: #d9f3ff1c;
-  --accent: #ffb169; --accent-soft: #ffb16924; --on-accent: #201004;
-  --good: #7fdcb0; --warn: #ffc56b; --bad: #ff8f86; --bad-soft: #ff8f8622; --warn-soft: #ffc56b20; --good-soft: #7fdcb01f;
+  --page: #07080c; --card: #0f1118; --hover: #ffffff12; --press: #ffffff20;
+  --ink: #f4f5fa; --soft: #a4a9b8; --faint: #747a8b; --line: #ffffff14;
+  --accent: #8fdcff; --accent-soft: #8fdcff1c; --main: #f4f5fa; --on-main: #07080c;
+  --good: #7fe0b4; --warn: #ffc56b; --bad: #ff857d; --bad-soft: #ff857d1f; --warn-soft: #ffc56b1c; --good-soft: #7fe0b41a;
   color-scheme: dark;
 }
-[data-accent=blue] { --accent: #1a66d6; --accent-soft: #e8f0fc; }
-[data-accent=green] { --accent: #1f7a4d; --accent-soft: #e4f3ea; }
-[data-accent=violet] { --accent: #6b45c9; --accent-soft: #efe9fb; }
-[data-accent=slate] { --accent: #41505c; --accent-soft: #e8ecef; }
-[data-theme=dark][data-accent=blue], [data-accent=blue] .glass { --accent: #8cc4ff; --accent-soft: #8cc4ff24; --on-accent: #06131c; }
-[data-theme=dark][data-accent=green], [data-accent=green] .glass { --accent: #7fdcb0; --accent-soft: #7fdcb024; --on-accent: #06131c; }
-[data-theme=dark][data-accent=violet], [data-accent=violet] .glass { --accent: #c3b0ff; --accent-soft: #c3b0ff24; --on-accent: #06131c; }
-[data-theme=dark][data-accent=slate], [data-accent=slate] .glass { --accent: #c6d6de; --accent-soft: #c6d6de24; --on-accent: #06131c; }
+[data-accent=ember] { --accent: #b8441b; --accent-soft: #b8441b14; }
+[data-accent=green] { --accent: #1b7a55; --accent-soft: #1b7a5514; }
+[data-accent=violet] { --accent: #6b45c9; --accent-soft: #6b45c914; }
+[data-accent=white] { --accent: #0d0f16; --accent-soft: #0d0f1412; }
+[data-theme=dark][data-accent=ember], [data-accent=ember] .glass { --accent: #ff9468; --accent-soft: #ff94681f; }
+[data-theme=dark][data-accent=green], [data-accent=green] .glass { --accent: #7fe0b4; --accent-soft: #7fe0b41c; }
+[data-theme=dark][data-accent=violet], [data-accent=violet] .glass { --accent: #c3b0ff; --accent-soft: #c3b0ff1f; }
+[data-theme=dark][data-accent=white], [data-accent=white] .glass { --accent: #f4f5fa; --accent-soft: #ffffff1a; }
 
 * { box-sizing: border-box; margin: 0; }
 html, body { height: 100%; }
@@ -34,14 +36,14 @@ button { border: 0; background: none; cursor: default; }
 :focus { outline: none; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
-.icon { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; color: var(--soft); flex: none; position: relative; }
+.icon { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: var(--soft); flex: none; position: relative; }
 .icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 .icon:active:not(:disabled) { background: var(--press); }
 .icon:disabled { opacity: .35; }
-.btn { height: 32px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); font-weight: 550; white-space: nowrap; }
+.btn { height: 34px; padding: 0 16px; border-radius: 17px; border: 1px solid var(--line); background: var(--card); font-weight: 550; white-space: nowrap; }
 .btn:hover { background: linear-gradient(var(--hover), var(--hover)), var(--card); }
-.btn.main { background: var(--accent); color: var(--on-accent); border-color: transparent; }
-.btn.main:hover { filter: brightness(1.07); }
+.btn.main { background: var(--main); color: var(--on-main); border-color: transparent; }
+.btn.main:hover { opacity: .86; }
 .btn.bad { color: var(--bad); }
 .fav { width: 16px; height: 16px; border-radius: 4px; flex: none; object-fit: contain; }
 .fav.letter { background: var(--press); color: var(--soft); font-size: 10px; font-weight: 700; display: grid; place-items: center; text-transform: uppercase; }
@@ -51,39 +53,30 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 ::-webkit-scrollbar { width: 12px; }
 ::-webkit-scrollbar-thumb { background: var(--press); border-radius: 9px; border: 3px solid transparent; background-clip: content-box; }
 
+/* A sheet floats over the window: solid, a hairline, and a breath of light along its top edge. */
+.sheet { position: relative; background: #0d0f15; box-shadow: 0 0 0 1px #ffffff17, 0 5px 13px -2px #0009; }
+.sheet::before { content: ""; position: absolute; top: -1px; left: 14%; right: 14%; height: 1px; pointer-events: none; background: linear-gradient(90deg, transparent, var(--ice) 30%, #fff 52%, var(--ember) 74%, transparent); opacity: .75; }
 
-/* Liquid glass: a dark body, a bright rim that changes along the edge, and light pooled at the top. */
-.lens { position: relative; isolation: isolate; background: linear-gradient(180deg, #dff4ff1f, #dff4ff08 34%, #04080b30), #0b1317a6; }
-.lens::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; pointer-events: none; z-index: 2;
-  background: linear-gradient(100deg, #e8faffd9, #bfe8f533 18%, #ffffff14 42%, #ffd9b080 66%, #d9f3ff40 82%, #f2fcffd0);
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-.lens::after { content: ""; position: absolute; inset: 1px; border-radius: inherit; pointer-events: none; z-index: -1; box-shadow: inset 0 14px 22px -14px #e4f8ff52, inset 0 -12px 20px -14px #ffc99445, inset 12px 0 20px -16px #e4f8ff4d, inset -12px 0 20px -16px #e4f8ff4d; }
-
-.lens::before, .lens::after { -webkit-app-region: none; }
-
-/* The window art. Every surface draws the same picture at the same place, so it reads as one. */
-.art { position: fixed; z-index: -1; pointer-events: none; background: #0c1418 center / cover no-repeat; }
-
-/* The assistant is a drop of the same glass. It moves only while it is doing something. */
-.drop { display: block; overflow: visible; }
-.drop * { transform-box: view-box; transform-origin: 32px 34px; }
-.drop .body { transform-origin: 32px 58px; }
-.drop .eyes { transition: transform .4s cubic-bezier(.3,1.4,.5,1); }
-.drop .eye { transition: transform .1s; transform-origin: 32px 33px; }
-.drop.blink .eye { transform: scaleY(.08); }
-.drop .ring { opacity: 0; }
-.drop.listen .eyes { transform: translateY(-3px) scale(1.12); }
-.drop.ask .eyes { transform: scale(1.22); } .drop.ask .core { fill: #ffb169; opacity: .95; }
-.moves .drop.listen .ring { animation: ring 1.5s ease-out infinite; }
-.moves .drop.think .eyes { animation: look 1.7s ease-in-out infinite; }
-.moves .drop.think .shine { animation: turn 2.2s linear infinite; }
-.moves .drop.act .body { animation: hop .66s cubic-bezier(.4,0,.6,1) infinite; }
-.moves .drop.speak .core { animation: glow .5s ease-in-out infinite alternate; }
-.moves .drop.hello .body { animation: hop .55s cubic-bezier(.4,0,.6,1) 2; }
-@keyframes look { 0%, 100% { transform: translate(-4px, 0); } 30% { transform: translate(0, -5px); } 60% { transform: translate(5px, -1px); } 80% { transform: translate(0, 3px); } }
-@keyframes turn { to { transform: rotate(1turn); } }
-@keyframes hop { 0%, 100% { transform: scale(1.07, .9); } 45% { transform: translateY(-8px) scale(.95, 1.06); } }
-@keyframes glow { to { opacity: 1; transform: scale(1.25); } }
+/* The assistant: a small dark world with daylight along one edge. It moves only while it does something. */
+.orb { display: block; overflow: visible; }
+.orb * { transform-box: view-box; transform-origin: 32px 32px; }
+.orb .eyes { transition: transform .4s cubic-bezier(.3,1.4,.5,1); }
+.orb .eye { transition: transform .1s; transform-origin: 32px 32px; }
+.orb.blink .eye { transform: scaleY(.08); }
+.orb .ring { opacity: 0; } .orb .day { transform: rotate(-32deg); transition: transform .6s cubic-bezier(.3,1.2,.4,1); }
+.orb.listen .eyes { transform: translateY(-2px) scale(1.12); }
+.orb.ask .eyes { transform: scale(1.2); } .orb.ask .day { transform: rotate(58deg); }
+.orb.act .eyes { transform: translateX(4px); }
+.moves .orb.listen .ring { animation: ring 1.5s ease-out infinite; }
+.moves .orb.think .eyes { animation: look 1.7s ease-in-out infinite; }
+.moves .orb.think .day { animation: turn 1.8s linear infinite; }
+.moves .orb.act .day { animation: turn .8s linear infinite; }
+.moves .orb.speak .halo { animation: glow .45s ease-in-out infinite alternate; }
+.moves .orb.hello .day { animation: turn 1s cubic-bezier(.5,0,.2,1) 1; }
+@keyframes look { 0%, 100% { transform: translate(-4px, 0); } 30% { transform: translate(0, -4px); } 60% { transform: translate(5px, -1px); } 80% { transform: translate(0, 3px); } }
+@keyframes turn { from { transform: rotate(-32deg); } to { transform: rotate(328deg); } }
+@keyframes glow { to { opacity: 1; transform: scale(1.14); } }
 @keyframes ring { 0% { opacity: .9; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.35); } }
 
-.made { display: inline-flex; align-items: center; gap: 8px; font-size: 11.500px; color: #a9bcc3; padding: 6px 10px; border-radius: 14px; white-space: nowrap; } .made img { height: 13px; width: auto; display: block; opacity: .88; } .made:hover { background: #d9f3ff1a; } .made:hover img { opacity: 1; }
+.made { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); padding: 6px 10px; border-radius: 14px; white-space: nowrap; } .made img { height: 13px; width: auto; display: block; opacity: .8; } .made:hover { background: var(--hover); color: var(--ink); } .made:hover img { opacity: 1; }
+kbd { font: 500 11px var(--font); color: var(--faint); }

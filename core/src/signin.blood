@@ -1,0 +1,207 @@
+/// "Continue with ChatGPT": the assistant runs on the person's own ChatGPT plan, through OpenAI's
+/// sign-in for apps that live on the person's computer. No key to create and nothing to paste.
+/// The page that signs in is OpenAI's, in an ordinary tab. Glasstide never sees the password.
+namespace glasstide.signin
+
+const HOME: str = "https://auth.openai.com/api/accounts"
+const API: str = "https://api.openai.com/v1"
+const BACK: str = "http://127.0.0.1:1455/auth/callback"
+const SCOPE: str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+
+pub struct Login {
+    /// This installation, as OpenAI knows it. Made once and kept.
+    pub host: str = ""
+    /// The id OpenAI gave this installation at the first sign-in.
+    pub client: str = ""
+    pub refresh: str = ""
+    pub ident: str = ""
+    pub who: str = ""
+    pub access: str = ""
+    pub until: u64 = 0
+    /// A sign-in in progress.
+    pub tab: u64 = 0
+    pub state: str = ""
+    pub nonce: str = ""
+    pub verifier: str = ""
+    pub renewing: bool = false
+    /// The assistant waits for a fresh token before it can send.
+    pub waiting: bool = false
+    pub problem: str = ""
+}
+
+pub fn Login.on(l: Login) -> bool { !l.refresh.is_empty() }
+
+/// A server on this computer stands in for all of OpenAI, which is how this is tested.
+priv fn stand_in(a: glasstide.app.App) -> str {
+    let s = a.settings.get("ai.server").trim()
+    if s.starts_with("http://") && glasstide.addr.is_local(glasstide.addr.host_of(s)) { s } else { "" }
+}
+priv fn door(a: glasstide.app.App) -> str { let s = stand_in(a); if s.is_empty() { HOME.clone() } else { "$s/auth" } }
+/// The plan's token goes to OpenAI and nowhere else, whatever server the settings name.
+pub fn api(a: glasstide.app.App) -> str { let s = stand_in(a); if s.is_empty() { API.clone() } else { s } }
+
+priv fn code64(bytes: [u8]) -> str {
+    let s: str = ""
+    std.enc.push_base64(mut s, bytes, bytes.len, std.enc.Base64.Url)
+    s.replace("=", "")
+}
+priv fn dice() -> str needs { std.sys.Random } { let b: Vec<u8> = std.sys.Random.bytes(32) ?? []; code64(b) }
+priv fn q(s: str) -> str { let o = ""; std.url.encode_component(mut o, s); o }
+
+pub fn param(url: str, name: str) -> str {
+    let at = url.find("?") ?? url.len()
+    if at == url.len() { return "" }
+    let all = url[at + 1..url.len()].clone()
+    let end = all.find("#") ?? all.len()
+    for p in all[0..end].clone().split("&") {
+        if p.starts_with("$name=") { let o = ""; std.enc.push_percent_decode_form_lossy(mut o, p[name.len() + 1..p.len()]); return o }
+    }
+    ""
+}
+
+/// What an identity token says. It came straight from OpenAI over TLS, so its claims are checked
+/// and its signature is not needed.
+priv fn claims(token: str) -> Map<str, str> {
+    let parts = token.split(".")
+    if parts.len() != 3 { return Map.new() }
+    let body = parts[1].clone()
+    while body.len() % 4 != 0 { body.push("=") }
+    let raw: Vec<u8> = try { std.enc.base64_decode_vec(std.bytes.of_str(body), std.enc.Base64.Url)? } catch { std.Malformed => { [] } }
+    glasstide.json.flat(std.text.from_utf8_lossy(raw))
+}
+
+pub fn load(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let m = glasstide.json.flat(std.text.from_utf8_lossy(a.unseal("chatgpt.key")))
+    a.login.host = glasstide.json.get(m, "host")
+    a.login.client = glasstide.json.get(m, "client")
+    a.login.refresh = glasstide.json.get(m, "refresh")
+    a.login.ident = glasstide.json.get(m, "ident")
+    a.login.who = glasstide.json.get(m, "who")
+    if a.login.on() { renew(mut a) }
+}
+
+priv fn save(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.new()
+    o.text("host", a.login.host)
+    o.text("client", a.login.client)
+    o.text("refresh", a.login.refresh)
+    o.text("ident", a.login.ident)
+    o.text("who", a.login.who)
+    a.seal("chatgpt.key", o.end())
+}
+
+priv fn say(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    a.login.problem = why.clone()
+    glasstide.helper.ai_state(a)
+}
+
+/// Opens OpenAI's sign-in page in a tab.
+pub fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.at(a.login.tab).is_some() && !a.login.state.is_empty() { let t = a.login.tab; a.show(t); return }
+    if a.login.host.is_empty() {
+        a.login.host = try { "urn:uuid:${std.Uuid.v4()?.text()}" } catch { std.os.Errno { .. } => { return } }
+        save(a)
+    }
+    a.login.state = dice()
+    a.login.nonce = dice()
+    a.login.verifier = dice()
+    a.login.problem = ""
+    let url = "${door(a)}/authorize?response_type=code&ext_agent_host_id=${q(a.login.host)}&redirect_uri=${q(BACK)}&scope=${q(SCOPE)}&resource=${q(API)}&state=${a.login.state}&nonce=${a.login.nonce}&code_challenge_method=S256&code_challenge=${code64(std.crypto.sha256(std.bytes.of_str(a.login.verifier)))}"
+    if a.login.client.is_empty() { url.push("&client_id=dynamic_agent_client&agent_name_hint=Glasstide") }
+    else {
+        url.push("&client_id=${q(a.login.client)}")
+        if !a.login.ident.is_empty() { url.push("&id_token_hint=${q(a.login.ident)}") }
+    }
+    a.login.tab = a.open(url, true, false, a.active)
+    glasstide.helper.ai_state(a)
+}
+
+/// The sign-in page is done and sent the tab back to us.
+pub fn returned(mut a: glasstide.app.App, tab: u64, url: str) needs { glasstide.app.Live } {
+    if tab != a.login.tab || a.login.state.is_empty() || param(url, "state") != a.login.state { return }
+    a.login.state = ""
+    a.login.tab = 0
+    a.close(tab)
+    if !a.panel { a.panel = true; a.layout(); a.changed = true }
+    let no = param(url, "error")
+    if no == "access_denied" { say(mut a, ""); return }
+    if !no.is_empty() { say(mut a, "ChatGPT could not finish the sign-in ($no). Please try again."); return }
+    let client = param(url, "client_id")
+    if a.login.client.is_empty() && client.is_empty() { say(mut a, "ChatGPT did not finish connecting Glasstide. Please try again."); return }
+    if !a.login.client.is_empty() && !client.is_empty() && client != a.login.client { say(mut a, "The answer was meant for another app, so I ignored it. Please try again."); return }
+    if a.login.client.is_empty() { a.login.client = client }
+    let body = "grant_type=authorization_code&client_id=${q(a.login.client)}&code=${q(param(url, "code"))}&code_verifier=${a.login.verifier}&redirect_uri=${q(BACK)}&resource=${q(API)}"
+    a.login.renewing = true
+    glasstide.helper.ai_state(a)
+    let _ = a.fetch("login", "POST", "${door(a)}/oauth/token", FORM, body)
+}
+
+const FORM: str = "Content-Type: application/x-www-form-urlencoded\nAccept: application/json\n"
+
+/// Trades the long-lived token for a new hour. Only one trade runs at a time, because each one
+/// replaces the token it used.
+pub fn renew(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.login.renewing || !a.login.on() { return }
+    a.login.renewing = true
+    let _ = a.fetch("login_renew", "POST", "${door(a)}/oauth/token", FORM, "grant_type=refresh_token&client_id=${q(a.login.client)}&refresh_token=${q(a.login.refresh)}&resource=${q(API)}")
+}
+
+pub fn fresh(a: glasstide.app.App) -> bool needs { std.sys.Clock } { !a.login.access.is_empty() && a.login.until > glasstide.app.now_ms() + 60000 }
+
+pub fn traded(mut a: glasstide.app.App, first: bool, status: i64, text: str) needs { glasstide.app.Live } {
+    a.login.renewing = false
+    let m = glasstide.json.flat(text)
+    let access = glasstide.json.get(m, "access_token")
+    if status != 200 || access.is_empty() {
+        if first { say(mut a, "ChatGPT did not accept the sign-in ($status). Please try again.") }
+        else if status == 400 || status == 401 {
+            // The stored sign-in is spent. The next one reuses this installation's id.
+            a.login.refresh = ""
+            a.login.access = ""
+            save(a)
+            say(mut a, "Your ChatGPT sign-in ran out. Please sign in again.")
+        }
+        if a.login.waiting { a.login.waiting = false; glasstide.helper.give_up(mut a, if a.login.on() { "Could not reach ChatGPT to renew your sign-in. Please try again in a moment." } else { a.login.problem }) }
+        return
+    }
+    let ident = glasstide.json.get(m, "id_token")
+    if !ident.is_empty() {
+        let c = claims(ident)
+        let right = glasstide.json.get(c, "iss") == "https://auth.openai.com" && glasstide.json.get(c, "aud").contains(a.login.client) && glasstide.json.int(c, "exp") > glasstide.app.wall_s() - 60
+        if first && (!right || glasstide.json.get(c, "nonce") != a.login.nonce) { say(mut a, "The sign-in answer did not check out, so I threw it away. Please try again."); return }
+        if right { a.login.ident = ident; let who = glasstide.json.get(c, "email"); if !who.is_empty() { a.login.who = who } }
+    } else if first { say(mut a, "The sign-in answer was incomplete. Please try again."); return }
+    let scope = glasstide.json.get(m, "scope")
+    if first && !scope.is_empty() && !scope.contains("chatgpt.tokens.use.direct") { say(mut a, "ChatGPT signed you in but did not allow Glasstide to use your plan."); return }
+    a.login.access = access
+    a.login.until = glasstide.app.now_ms() + (std.num.max(glasstide.json.int(m, "expires_in"), 120) * 1000).to_u64()
+    let next = glasstide.json.get(m, "refresh_token")
+    if !next.is_empty() { a.login.refresh = next }
+    a.login.problem = ""
+    save(a)
+    glasstide.helper.check_key(mut a)
+    glasstide.helper.ai_state(a)
+    if a.login.waiting { a.login.waiting = false; glasstide.helper.send_again(mut a) }
+}
+
+pub fn leave(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.ai.busy { glasstide.helper.stop(mut a) }
+    if a.login.on() { let _ = a.fetch("login_end", "POST", "${door(a)}/oauth/revoke", FORM, "token=${q(a.login.refresh)}&token_type_hint=refresh_token&client_id=${q(a.login.client)}") }
+    a.login.refresh = ""
+    a.login.access = ""
+    a.login.ident = ""
+    a.login.who = ""
+    a.login.waiting = false
+    a.ai.models = []
+    save(a)
+    if !a.ai.key.is_empty() { glasstide.helper.check_key(mut a) }
+    glasstide.helper.ai_state(a)
+}
+
+test "reads the answer and the proof matches the published example" {
+    let u = "http://127.0.0.1:1455/auth/callback?code=a%2Bb&state=x_y&scope=openid+profile#z"
+    assert param(u, "code") == "a+b" && param(u, "scope") == "openid profile" && param(u, "error") == ""
+    assert code64(std.crypto.sha256(std.bytes.of_str("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    let c = claims("e30.eyJpc3MiOiJ4IiwiZXhwIjo1fQ.sig")
+    assert glasstide.json.get(c, "iss") == "x" && glasstide.json.int(c, "exp") == 5
+}

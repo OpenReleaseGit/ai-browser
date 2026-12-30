@@ -28,6 +28,43 @@ foreach ($name in $pages.Keys) {
   Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
 }
+# Tabs, worked the way a person does: open, type, switch, look at them all, close.
+function Snap($name) {
+  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+  $b.Save("$Shots\$name.png")
+}
+$prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-tabs"
+$p = Start-Process "$Dir\glasstide.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
+Start-Sleep 9
+$shell = New-Object -ComObject WScript.Shell
+function Keys($k, $ms = 350) {
+  $p.Refresh(); if ($p.HasExited -or $p.MainWindowHandle -eq 0) { return }
+  $shell.AppActivate($p.Id) | Out-Null; [Windows.Forms.SendKeys]::SendWait($k); Start-Sleep -Milliseconds $ms
+}
+function Tabs { Start-Sleep 6; $j = Get-Content "$prof\session.json" -Raw -ErrorAction SilentlyContinue; if ($j) { @($j | ConvertFrom-Json).Count } else { 0 } }
+function Check($what, $want) {
+  $p.Refresh(); $n = Tabs
+  $ok = !$p.HasExited -and $p.MainWindowHandle -ne 0 -and $n -eq $want
+  Write-Host "$what`: window=$(!$p.HasExited -and $p.MainWindowHandle -ne 0) tabs=$n (want $want)"
+  if (!$ok) { $script:bad++ }
+}
+foreach ($u in "example.org", "www.google.com", "example.net", "policies.google.com/terms", "example.com/five") { Keys "^t" 60; Keys "$u" 300; Keys "{ENTER}" 1500 }
+Check "opened five tabs" 6
+for ($i = 0; $i -lt 14; $i++) { Keys "^{TAB}" 90 }
+Keys "^2" 900; Keys "^3" 1200; Snap "tabs"
+Keys "^l" 900; Snap "command"; Keys "{ESC}"
+Keys "^+a" 1200; Snap "all-tabs"; Keys "{ESC}"
+Keys "^e" 1800; Snap "assistant"; Keys "^e"
+Keys "^w" 200; Keys "^w" 200; Keys "^w" 200
+Check "closed three tabs" 3
+Keys "^+t" 1200; Check "brought one back" 4
+for ($i = 0; $i -lt 6; $i++) { Keys "^t" 80 }; for ($i = 0; $i -lt 6; $i++) { Keys "^w" 80 }
+Check "opened and closed six quickly" 4
+Snap "after"
+if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
+Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
 if ($bad -and (Test-Path $cdb)) {
   # Where it fell over.

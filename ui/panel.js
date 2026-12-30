@@ -1,7 +1,6 @@
 'use strict';
 let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text = '', last = null, rec = null;
-on('state', (m) => paint(m, 'top right'));
-const talk = $('#talk'), say = $('#say'), b = drop(50);
+const talk = $('#talk'), say = $('#say'), b = orb(44);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
 $('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
@@ -17,18 +16,28 @@ const settle = () => { if (last) { last.classList.remove('now'); last = null; } 
 function clear() {
   reply = null; last = null; talk.replaceChildren();
   if (!ai.key) {
-    const key = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'OpenAI API key' });
-    const save = () => key.value.trim() && send('ai_key', { key: key.value });
-    key.onkeydown = (e) => e.key === 'Enter' && save();
-    talk.append(h('div.hi', null, h('h2', null, 'Connect ChatGPT'),
-      h('p', null, 'Paste an OpenAI API key. It is encrypted on this computer and goes only to OpenAI. OpenAI bills API use to the key, apart from any ChatGPT plan.'),
-      key, h('div.rowed', null, h('button.btn.main', { onclick: save }, 'Connect'), h('button.btn', { onclick: () => send('open', { url: 'https://platform.openai.com/api-keys' }) }, 'Get a key'))));
+    talk.append(h('div.hi', null, orb(72), h('h2', null, 'Bring your ChatGPT along'),
+      h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
+      ai.problem && h('div.err', null, ai.problem),
+      h('button.btn.main.gpt', { onclick: () => send('ai_login') }, ai.signing ? 'Finish signing in, in the tab' : 'Continue with ChatGPT'),
+      h('p.small', null, 'You sign in on OpenAI\'s own page. Glasstide never sees your password. Needs ChatGPT Plus or Pro.'),
+      h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }
   const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Glasstide use less memory'];
   talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'I can read your tabs, downloads and settings, and work a page for you. I ask before anything risky.'),
     ...tries.map((t) => h('button.try', { onclick: () => ask(t) }, t))));
 }
+
+function byKey() {
+  const key = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'OpenAI API key' });
+  const save = () => key.value.trim() && send('ai_key', { key: key.value });
+  key.onkeydown = (e) => e.key === 'Enter' && save();
+  talk.replaceChildren(h('div.hi', null, h('h2', null, 'Use an API key'), h('p', null, 'It is encrypted on this computer and goes only to OpenAI, which bills it apart from any ChatGPT plan.'), key,
+    h('div.rowed', null, h('button.btn.main', { onclick: save }, 'Connect'), h('button.btn', { onclick: () => send('open', { url: 'https://platform.openai.com/api-keys' }) }, 'Get a key')), h('button.link', { onclick: clear }, 'Back')));
+  key.focus();
+}
+const usage = () => send('open', { url: 'https://chatgpt.com/settings/usage' });
 
 function ask(words) {
   if (!ai.key || ai.busy || !words.trim()) return;
@@ -69,10 +78,14 @@ on('ai_ask', (m) => {
   mood('ask', 'Needs your yes');
 });
 on('ai', (m) => {
-  const had = ai.key, was = ai.busy;
+  const had = ai, was = ai.busy;
   ai = m;
-  if (had !== m.key || !talk.children.length) clear();
-  say.disabled = !m.key; mic.disabled = !m.key;
+  if (had.key !== m.key || !talk.children.length || (!m.key && (had.signing !== m.signing || had.problem !== m.problem))) clear();
+  $('#box').hidden = !m.key; mic.hidden = !m.own_key;  // a plan does not cover turning speech into text
+  const plan = $('#plan');
+  plan.hidden = !m.plan;
+  if (m.plan && !plan.children.length) plan.append('Using ChatGPT plan', h('button', { onclick: usage }, 'Manage usage'));
+  if (m.plan && !had.plan && !localStorage.told) { const n = h('div.notice', null, h('div', null, h('b', null, 'You\'re using your ChatGPT plan'), h('p', null, 'What the assistant does counts toward your plan\'s usage.')), h('button.btn', { onclick: () => { localStorage.told = 1; n.remove(); } }, 'Got it')); talk.prepend(n); }
   go.replaceChildren(icon(m.busy ? 'stop' : 'up')); go.title = m.busy ? 'Stop' : 'Send';
   if (was && !m.busy && !talk.querySelector('.ask')) mood('', 'Ready');
   model.replaceChildren(...[...new Set([m.model, ...m.models])].map((x) => h('option', { value: x }, x)));
@@ -141,5 +154,5 @@ $('#edge').onpointerdown = (e) => {
   e.target.onpointerup = () => { e.target.onpointermove = null; };
 };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) say.focus(); });
-b.set('hello'); setTimeout(() => b.set(''), 1100);
+b.set('hello'); setTimeout(() => ai.busy || b.set(''), 1100);
 send('ready');

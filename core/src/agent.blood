@@ -67,7 +67,8 @@ priv fn tool(name: str, about: str, props: str, required: str) -> str {
 
 const TAB: str = "\"tab\":{\"type\":\"integer\",\"description\":\"Tab number from list_tabs. 0 means the tab the person is looking at.\"}"
 
-pub fn tools(history: bool, files: bool, act: bool) -> str {
+/// `group` puts the tools in one named group, which is the form a ChatGPT plan accepts.
+pub fn tools(history: bool, files: bool, act: bool, group: bool) -> str {
     let t: Vec<str> = [
         tool("list_tabs", "List the open tabs with their number, title, address and state.", "", ""),
         tool("read_page", "Read the text of the page in a tab, plus anything the person has selected. Long pages come in parts: the answer says how many. Start with part 1.", "$TAB,\"part\":{\"type\":\"integer\"}", "\"tab\",\"part\""),
@@ -96,10 +97,16 @@ pub fn tools(history: bool, files: bool, act: bool) -> str {
         t.push(tool("change_setting", "Change one browser setting. The person is asked first.", "\"key\":{\"type\":\"string\"},\"value\":{\"type\":\"string\"}", "\"key\",\"value\""))
         t.push(tool("add_bookmark", "Bookmark the page in a tab.", TAB, "\"tab\""))
     }
-    glasstide.json.list(t)
+    if !group { return glasstide.json.list(t) }
+    let o = glasstide.json.Obj.new()
+    o.text("type", "namespace")
+    o.text("name", "browser")
+    o.text("description", "See and control the Glasstide browser: tabs, pages, history, bookmarks, downloads and settings.")
+    o.raw("tools", glasstide.json.list(t))
+    glasstide.json.list([o.end()])
 }
 
-pub fn Agent.request(g: Agent, s: glasstide.settings.Store) -> str {
+pub fn Agent.request(g: Agent, s: glasstide.settings.Store, plan: bool) -> str {
     let o = glasstide.json.Obj.new()
     o.text("model", s.get("ai.model"))
     let rules = RULES.clone()
@@ -107,8 +114,8 @@ pub fn Agent.request(g: Agent, s: glasstide.settings.Store) -> str {
     if !extra.trim().is_empty() { rules.push("\nThe person always wants you to know:\n$extra\n") }
     o.text("instructions", rules)
     o.raw("input", glasstide.json.list(g.items))
-    o.raw("tools", tools(s.on("ai.history"), s.on("ai.files"), s.get("ai.freedom") != "read"))
-    o.flag("parallel_tool_calls", false)
+    o.raw("tools", tools(s.on("ai.history"), s.on("ai.files"), s.get("ai.freedom") != "read", plan))
+    if !plan { o.flag("parallel_tool_calls", false) }
     o.flag("stream", true)
     // Nothing is kept on OpenAI's side; the conversation lives here and is sent whole.
     o.flag("store", false)
@@ -247,11 +254,13 @@ test "risky actions ask first" {
 test "the request is valid JSON and keeps nothing at OpenAI" {
     let g = Agent.new()
     g.person_says("hello \"there\"")
-    let text = g.request(glasstide.settings.Store.load("{}"))
+    let text = g.request(glasstide.settings.Store.load("{}"), false)
     let v = std.json.Cursor.new(text)
     assert v.field("store")?.as_bool()? == false
     assert v.field("input")?.index(0)?.field("content")?.as_str()? == "hello \"there\""
     assert v.field("tools")?.index(4)?.field("name")?.as_str()? == "see_page"
+    let p = std.json.Cursor.new(g.request(glasstide.settings.Store.load("{}"), true)).field("tools")?.index(0)?
+    assert p.field("type")?.as_str()? == "namespace" && p.field("tools")?.index(4)?.field("name")?.as_str()? == "see_page"
 }
 
 test "long conversations are cut at a question" {

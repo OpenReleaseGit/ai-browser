@@ -1,4 +1,4 @@
-// The small toolkit every surface uses: messages to the core, drawing, icons, the drop.
+// The small toolkit every surface uses: messages to the core, drawing, icons, the orb.
 'use strict';
 const $ = (s, r = document) => r.querySelector(s);
 
@@ -45,6 +45,7 @@ const ICONS = {
   map: 'M12 21s6.500-6 6.500-11a6.500 6.500 0 0 0-13 0c0 5 6.500 11 6.500 11zM12 12.300a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600z', mic: 'M12 14.500a3 3 0 0 0 3-3v-4a3 3 0 0 0-6 0v4a3 3 0 0 0 3 3zM6 11.500a6 6 0 0 0 12 0M12 17.500V21',
   up: 'M12 19V5M6 11l6-6 6 6', stop: 'M7.500 7.500h9v9h-9z', check: 'M5 12.500l4.500 4.500L19 7.500', trash: 'M5 7h14M9.500 7V4.500h5V7M7 7l1 13h8l1-13', min: 'M6 12h12', max: 'M7 7h10v10H7z', restore: 'M7 9.500h7.500V17H7zM9.500 9.500V7H17v7.500h-2.500',
   drag: 'M12 4v16M4 12h16', shelf: 'M4 6h16v8H4zM7 18h10',
+  grid: 'M4.500 5h6v6h-6zM13.500 5h6v6h-6zM4.500 14h6v5.500h-6zM13.500 14h6v5.500h-6z', enter: 'M19 6v6a2 2 0 0 1-2 2H6M10 10l-4 4 4 4', moon: 'M19 14.500A8 8 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z',
   chat: 'M5 5.500h14v10H11l-4 4v-4H5z', brush: 'M14 4l6 6-8 8H6v-6zM12 6l6 6', bolt: 'M13 3L5 13.500h6L10 21l8-10.500h-6z', key: 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', eye: 'M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', power: 'M12 4v8M7.500 6.500a7 7 0 1 0 9 0',
 };
 function icon(name) {
@@ -55,38 +56,39 @@ function icon(name) {
 }
 const iconBtn = (name, label, act, more) => h('button.icon', { title: label, 'aria-label': label, onclick: act, ...more }, icon(name));
 
-/** The assistant: a drop of glass with a light inside. `set('think')` and friends pick what it does. */
-let drops = 0;
-function drop(size) {
-  const t = document.createElement('div'), n = 'd' + drops++;
-  t.innerHTML = `<svg class="drop" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs>
-    <radialGradient id="${n}b" cx=".36" cy=".26" r=".86"><stop stop-color="#7fa3b1"/><stop offset=".42" stop-color="#22363f"/><stop offset=".82" stop-color="#0a1216"/><stop offset="1" stop-color="#1c2f38"/></radialGradient>
-    <radialGradient id="${n}c"><stop stop-color="#ffd3a0"/><stop offset=".5" stop-color="#ff9a4d" stop-opacity=".55"/><stop offset="1" stop-color="#ff9a4d" stop-opacity="0"/></radialGradient>
-    <linearGradient id="${n}r" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f3fdff"/><stop offset=".45" stop-color="#9fd0e0" stop-opacity=".25"/><stop offset="1" stop-color="#ffc58a"/></linearGradient></defs>
-    <circle class="ring" cx="32" cy="34" r="25" fill="none" stroke="#ffb169" stroke-width="2"/>
-    <g class="body"><path d="M32 7c9 6 25 14 25 29a25 23 0 0 1-50 0C7 21 23 13 32 7z" fill="url(#${n}b)" stroke="url(#${n}r)" stroke-width="1.800"/>
-      <ellipse class="core" cx="32" cy="47" rx="17" ry="11" fill="url(#${n}c)" opacity=".75"/>
-      <g class="shine"><path d="M14 33c1-8 7-13 13-16" stroke="#fff" stroke-opacity=".85" stroke-width="3" fill="none" stroke-linecap="round"/><circle cx="33" cy="14.500" r="1.500" fill="#fff" opacity=".8"/></g>
-      <g class="eyes"><g class="eye"><rect x="22" y="28" width="6" height="10" rx="3" fill="#fff"/><rect x="36" y="28" width="6" height="10" rx="3" fill="#fff"/></g></g>
-    </g></svg>`;
+/** The assistant: a small world with daylight on its edge. `set('think')` and friends pick what it does. */
+let orbs = 0;
+function orb(size, plain) {
+  const t = document.createElement('div'), n = 'o' + orbs++;
+  t.innerHTML = `<svg class="orb" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs>
+    <radialGradient id="${n}b" cx=".5" cy=".5" r=".5"><stop stop-color="#0a0c12"/><stop offset=".8" stop-color="#0d1017"/><stop offset="1" stop-color="#1d2433"/></radialGradient>
+    <linearGradient id="${n}l" x1="0" y1=".3" x2="1" y2=".7"><stop stop-color="#36b6ff"/><stop offset=".42" stop-color="#d9f4ff"/><stop offset=".55" stop-color="#fff"/><stop offset=".72" stop-color="#ffb08e"/><stop offset="1" stop-color="#ff4d1a"/></linearGradient>
+    <radialGradient id="${n}h" cx=".5" cy=".5" r=".5"><stop offset=".72" stop-color="#bfeaff" stop-opacity=".5"/><stop offset="1" stop-color="#bfeaff" stop-opacity="0"/></radialGradient>
+    <mask id="${n}m"><rect width="64" height="64" fill="#fff"/><circle cx="32" cy="38.500" r="24.500" fill="#000"/></mask></defs>
+    <circle class="ring" cx="32" cy="32" r="26" fill="none" stroke="#8fdcff" stroke-width="2"/>
+    <g class="day"><circle class="halo" cx="32" cy="30" r="31" fill="url(#${n}h)" opacity=".5" mask="url(#${n}m)"/></g>
+    <circle cx="32" cy="32" r="25" fill="url(#${n}b)"/>
+    <g class="day"><circle cx="32" cy="32" r="26" fill="url(#${n}l)" mask="url(#${n}m)"/></g>
+    ${plain ? '' : '<g class="eyes"><g class="eye"><rect x="23" y="27" width="5.500" height="11" rx="2.750" fill="#fff"/><rect x="35.500" y="27" width="5.500" height="11" rx="2.750" fill="#fff"/></g></g>'}</svg>`;
   const e = t.firstChild;
   let mood = '';
-  e.set = (m) => { if (m === mood) return; mood = m; e.setAttribute('class', 'drop ' + m); };
+  e.set = (m) => { if (m === mood) return; mood = m; e.setAttribute('class', 'orb ' + m); };
   const blink = () => {
     if (!document.hidden && document.documentElement.classList.contains('moves')) {
       e.classList.add('blink'); setTimeout(() => e.classList.remove('blink'), 130);
     }
     setTimeout(blink, 4000 + Math.random() * 5000);
   };
-  setTimeout(blink, 2500);
+  if (!plain) setTimeout(blink, 2500);
   return e;
 }
 
+const broken = new Set();
 function favicon(url, title) {
   const letter = () => h('span.fav.letter', null, (title || '').replace(/^www\./, '').trim()[0] || '·');
-  if (!url || !/^(https:|data:image)/.test(url)) return letter();
+  if (!url || broken.has(url) || !/^(https:|data:image)/.test(url)) return letter();
   const i = h('img.fav', { src: url, alt: '', draggable: false });
-  i.onerror = () => i.replaceWith(letter());
+  i.onerror = () => { broken.add(url); i.replaceWith(letter()); };
   return i;
 }
 const hostOf = (u) => { try { return new URL(u).host; } catch { return ''; } };
@@ -102,18 +104,8 @@ let look = {};
 function dress() {
   const r = document.documentElement, t = look['look.theme'];
   r.dataset.theme = t === 'dark' || (t !== 'light' && dark.matches) ? 'dark' : 'light';
-  r.dataset.accent = look['look.accent'] || 'lamp';
+  r.dataset.accent = look['look.accent'] || 'ice';
   r.classList.toggle('moves', look['look.motion'] !== 'false' && !matchMedia('(prefers-reduced-motion: reduce)').matches);
-}
-/** Draws this surface's share of the window art. `side` says which corner of the window it sits in. */
-function paint(m, side, small) {
-  let a = $('.art');
-  if (!a) document.body.prepend(a = h('div.art'));
-  const name = m.look['look.art'] || 'tide', url = name === 'plain' ? 'none' : `url(/art/${name}${small ? '-small' : ''}.webp)`;
-  if (a._url !== url) a.style.backgroundImage = a._url = url;
-  a.style.width = m.win_w + 'px'; a.style.height = m.win_h + 'px';
-  if (side.includes('bottom')) a.style.bottom = 0; else a.style.top = 0;
-  if (side.includes('right')) a.style.right = 0; else a.style.left = 0;
 }
 dark.addEventListener('change', dress);
 dress();

@@ -72,7 +72,7 @@ pub fn suggest(a: glasstide.app.App, text: str) -> Vec<str> {
     let t = std.text.ascii_lower_str(text.trim())
     if t.is_empty() { return out }
     let url = glasstide.addr.from_input(text, engine(a))
-    let is_search = url == glasstide.addr.from_input("? $text", engine(a)).replace("%3F%20", "")
+    let is_search = url.starts_with(engine(a).split("%s")[0])
     out.push(row(if is_search { "search" } else { "go" }, text.trim(), url, ""))
     let seen: Set<str> = Set.new()
     for tab in a.tabs {

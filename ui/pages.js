@@ -9,7 +9,7 @@ const none = (words) => h('div.card', null, h('div.empty', null, words));
 const seen = new Set();
 
 function nav(extra) {
-  const b = drop(30);
+  const b = orb(30);
   $('#nav').replaceChildren(h('h1', null, b, 'Glasstide'), ...(extra || []), ...(extra ? [h('hr')] : []),
     ...PAGES.filter(([id]) => !extra || id !== 'settings').map(([id, name, pic]) => h('button' + (id === page ? '.on' : ''), { onclick: () => send('go', { text: `glasstide://${id}/` }) }, icon(pic), name)), h('div.foot', null, madeBy()));
 }
@@ -48,9 +48,11 @@ const EXTRAS = {
   Updates: () => { send('update'); return [updates()]; },
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
   Assistant: () => {
-    if (ai.key) return [extra('OpenAI API key', 'Stored encrypted on this computer.', h('button.btn.bad', { onclick: () => send('ai_key', { key: '' }) }, 'Remove'))];
-    const k = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off' });
-    return [extra('OpenAI API key', 'Encrypted on this computer and sent only to OpenAI.', k, h('button.btn.main', { onclick: () => send('ai_key', { key: k.value }) }, 'Connect'))];
+    const plan = ai.plan ? extra('Signed in with ChatGPT', `${ai.who ? ai.who + '. ' : ''}The assistant runs on your ChatGPT plan.`, h('button.btn', { onclick: () => send('open', { url: 'https://chatgpt.com/settings/usage' }) }, 'Manage usage'), h('button.btn.bad', { onclick: () => send('ai_logout') }, 'Sign out'))
+      : extra('ChatGPT account', ai.problem || 'Runs on your ChatGPT Plus or Pro plan. You sign in on OpenAI\'s own page.', h('button.btn.main', { onclick: () => send('ai_login') }, 'Continue with ChatGPT'));
+    if (ai.own_key) return [plan, extra('API key', ai.plan ? 'Not used while you are signed in, except to understand speech.' : 'Stored encrypted on this computer.', h('button.btn.bad', { onclick: () => send('ai_key', { key: '' }) }, 'Remove'))];
+    const k = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'API key' });
+    return [plan, extra('API key instead', 'For people without a plan. Billed by OpenAI per use.', k, h('button.btn', { onclick: () => send('ai_key', { key: k.value }) }, 'Connect'))];
   },
   Privacy: () => [extra('History', 'Forgets every page on this computer.', h('button.btn.bad', { onclick: done('history_clear') }, 'Clear history')), extra('Cookies and cache', 'Signs you out of websites.', h('button.btn.bad', { onclick: done('clear_data') }, 'Clear cookies'))],
 };
@@ -59,7 +61,7 @@ function settings() {
   nav(Object.keys(GROUPS).map((g) => h('button' + (g === group && !wants ? '.on' : ''), { onclick: () => { group = g; wants = ''; history.replaceState(null, '', '#' + encodeURIComponent(g)); settings(); } }, icon(GROUPS[g]), g)));
   const old = $('.q'), hits = all.filter((d) => wants ? (d.label + d.help + d.group).toLowerCase().includes(wants) : d.group === group);
   const search = old || h('input.q', { placeholder: 'Search settings', 'aria-label': 'Search settings', oninput: (e) => { wants = e.target.value.trim().toLowerCase(); settings(); } });
-  const body = h('div.card', null, ...hits.map(setting), ...(!wants && EXTRAS[group] ? EXTRAS[group]() : []));
+  const body = h('div.card', null, ...(group === 'Assistant' && !wants ? [...EXTRAS.Assistant(), ...hits.map(setting)] : [...hits.map(setting), ...(!wants && EXTRAS[group] ? EXTRAS[group]() : [])]));
   if (old) { while (old.nextSibling) old.nextSibling.remove(); } else main.replaceChildren(search);
   main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length ? body : none('No setting matches.'));
 }
@@ -109,7 +111,7 @@ const DRAW = {
     send('extensions');
   },
   shield() {
-    const b = drop(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list' };
+    const b = orb(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list' };
     const names = [['guard.sites', 'Look-alike sites'], ['guard.clipboard', 'Planted commands'], ['guard.password', 'Password reuse'], ['guard.files', 'Downloads'], ['guard.malware', 'Malware and miners'], ['shield.on', 'Ads and trackers'], ['voice.on', 'Spoken warnings']];
     const draw = (m) => {
       main.replaceChildren(h('h2', null, 'Threat monitor'), h('div.card.stats', null, h('div', null, h('div.big', null, count(m.total)), h('div.soft', null, 'stopped so far')), h('div.kinds', null, ...Object.entries(m.kinds).map(([k, v]) => h('span', null, h('b', null, count(v)), NAMES[k] || k))), b),
@@ -124,7 +126,7 @@ const DRAW = {
     send('settings');
   },
   blocked() {
-    const u = q.get('url') || '', b = drop(84);
+    const u = q.get('url') || '', b = orb(84);
     b.set('ask');
     on('judged', (m) => {
       const list = q.get('why') !== 'lookalike';
@@ -140,11 +142,11 @@ const DRAW = {
     const cert = n >= 200 && n < 300;
     const [title, words] = code === 'crash' ? ['This page stopped working', 'The page crashed. Your other tabs are fine.'] : cert ? ['This site could not prove who it is', 'Its security certificate is not valid. Someone may be trying to read what you send, or the site is set up wrong.'] : n === 105 ? ['There is no site at this address', 'Check the spelling of the address.'] : n === 106 ? ['You are offline', 'Check your network, then try again.'] : n === 118 || n === 7 ? ['The site took too long to answer', 'It may be busy or down.'] : ['The site did not answer', 'It may be down, or something on the network is in the way.'];
     const plain = u.startsWith('https://') && !cert && code !== 'crash' && n !== 106 && n !== 105;
-    main.append(h('div.stop', null, drop(84), h('h2', null, title), h('p', null, h('b', null, host)), h('p', null, words), h('div.acts', null, h('button.btn.main', { onclick: () => send('go', { text: u }) }, 'Try again'), h('button.btn', { onclick: () => send('leave') }, 'Go back')),
+    main.append(h('div.stop', null, orb(84), h('h2', null, title), h('p', null, h('b', null, host)), h('p', null, words), h('div.acts', null, h('button.btn.main', { onclick: () => send('go', { text: u }) }, 'Try again'), h('button.btn', { onclick: () => send('leave') }, 'Go back')),
       plain && h('details', null, h('summary', null, 'The site may not support secure connections'), h('p', null, 'You can open it without encryption. Others on the network could read or change it.'), h('button.btn', { onclick: () => send('plain', { url: u }) }, 'Open without encryption')), h('p.faint', null, code === 'crash' ? '' : 'Error ' + code)));
   },
 };
-on('ai', (m) => { const k = ai.key; ai = m; if (page === 'settings' && k !== m.key && all.length) settings(); });
+on('ai', (m) => { const k = [ai.plan, ai.own_key, ai.problem].join(); ai = m; if (page === 'settings' && k !== [m.plan, m.own_key, m.problem].join() && all.length) settings(); });
 if (page !== 'settings') nav();
 send('ready');
 DRAW[page]();

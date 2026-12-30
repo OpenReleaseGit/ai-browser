@@ -1,5 +1,5 @@
 'use strict';
-let s = { tabs: [] }, at = -1, rows = [], timer = 0, kind = '';
+let s = { tabs: [] }, at = 0, timer = 0, kind = '';
 const box = $('#in');
 const close = () => send('pop_close');
 const act = (t, more) => () => { close(); send(t, more); };
@@ -8,30 +8,37 @@ const row = (pic, words, f, extra) => h('button.r', { onclick: f }, typeof pic =
 const sep = () => h('div.sep');
 const flip = (on, f) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 function show(cls, ...kids) {
-  document.documentElement.className = document.documentElement.className.replace(/danger|warning/g, '').trim();
-  if (cls === 'danger' || cls === 'warning') document.documentElement.classList.add(cls);
-  box.className = 'lens ' + cls; box.replaceChildren(...kids);
+    box.className = 'sheet ' + cls; box.replaceChildren(...kids);
   fit();
 }
 let tall = 0;
-const fit = () => requestAnimationFrame(() => { tall = Math.min(Math.ceil(box.getBoundingClientRect().height) + 12, 700); if (kind) send('pop_size', { h: String(tall) }); });
+const fit = () => requestAnimationFrame(() => { tall = Math.min(Math.ceil(box.getBoundingClientRect().height) + 24, 900); if (kind) send('pop_size', { h: String(tall) }); });
 
 const DRAW = {
-  suggest(m) {
-    rows = m.rows; if (at >= rows.length) at = 0;
-    if (at < 0) at = 0;
-    show('s', ...rows.map((r, i) => {
-      const e = h('button.r' + (i === at ? '.at' : ''), { onmousedown: (ev) => ev.preventDefault(), onclick: () => { close(); if (r.kind === 'tab') send('tab_show', { id: r.id }); else send('go', { text: r.url }); } },
-        r.kind === 'search' ? icon('find') : r.kind === 'history' ? icon('clock') : r.kind === 'mark' ? icon('star') : r.icon ? favicon(r.icon, r.title) : icon('eye'),
-        h('span.cut.a', null, r.title || r.url), r.kind !== 'search' && r.title !== r.url && h('span.soft.cut', null, r.url.replace(/^https?:\/\/(www\.)?/, '')), h('span.grow'), r.kind === 'tab' && h('span.tag', null, 'Switch to tab'));
-      return e;
-    }));
+  command(m) {
+    first = m.url && !url.value && !typing ? m.address : '';
+    if (first) { url.value = first; url.select(); }
+    url.focus(); bar.draw();
   },
+  find() {
+    const w = h('input', { placeholder: 'Find in page', spellcheck: false, 'aria-label': 'Find in page', value: sought }), seek = (more) => { sought = w.value; send('find', { text: w.value, ...more }); };
+    w.oninput = () => seek();
+    w.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); seek({ next: true, back: e.shiftKey }); } };
+    show('find', w, h('span', { id: 'hits' }), iconBtn('up', 'Previous match', () => seek({ next: true, back: true })), h('button.icon', { title: 'Next match', onclick: () => seek({ next: true }), style: 'transform:rotate(180deg)' }, icon('up')), iconBtn('x', 'Close (Esc)', close));
+    w.focus(); w.select(); if (sought) seek();
+  },
+  peek(m) {
+    const t = s.tabs.find((x) => x.id === m.id);
+    if (!t) return close();
+    const pic = pictures.get(t.id);
+    show('peek', h('div.shot', { style: pic ? `background-image:url(${pic})` : '' }, !pic && (t.url.startsWith('glasstide:') ? orb(44, true) : favicon(t.icon, hostOf(t.url)))), h('b', null, t.title || hostOf(t.url)), h('div.soft.cut', null, t.asleep ? 'Asleep, using no memory' : t.sealed ? 'Sealed tab' : hostOf(t.url)));
+  },
+  grid() { gridQ = ''; drawAll(true); },
   menu() {
     const z = s.zoom || 0, pct = Math.round(Math.pow(1.2, z * 0.5) * 100);
     show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
-      row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
+      row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
       row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), sep(),
       row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
@@ -40,21 +47,6 @@ const DRAW = {
     if (!t) return close();
     show('', row('reload', 'Reload', act('reload', { id: t.id })), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
       row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
-  },
-  shelf() { if (!$('#cards')) show('shelf', h('div', { id: 'cards', role: 'tablist' })); drawCards(s.tabs, s.active); },
-  tabs() {
-    const q = h('input', { placeholder: 'Find an open tab', style: 'width:100%;height:36px;border:0;background:none;padding:0 10px;font-size:14px', 'aria-label': 'Find an open tab' }), list = h('div.s');
-    let hits = [], n = 0;
-    const draw = () => {
-      const w = q.value.toLowerCase();
-      hits = s.tabs.filter((t) => (t.title + ' ' + t.url).toLowerCase().includes(w)).slice(0, 12);
-      n = Math.min(n, Math.max(0, hits.length - 1));
-      list.replaceChildren(...hits.map((t, i) => h('button.r' + (i === n ? '.at' : ''), { onclick: act('tab_show', { id: t.id }) }, favicon(t.icon, hostOf(t.url)), h('span.cut.a', null, t.title || t.url), h('span.soft.cut', null, hostOf(t.url)))));
-      fit();
-    };
-    q.oninput = () => { n = 0; draw(); };
-    q.onkeydown = (e) => { if (e.key === 'ArrowDown') { n = Math.min(n + 1, hits.length - 1); draw(); } else if (e.key === 'ArrowUp') { n = Math.max(0, n - 1); draw(); } else if (e.key === 'Enter' && hits[n]) act('tab_show', { id: hits[n].id })(); };
-    show('', q, sep(), list); draw(); setTimeout(() => q.focus(), 30);
   },
   site(m) {
     if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Glasstide page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
@@ -71,13 +63,13 @@ const DRAW = {
     show('', h('div.p', null, h('h3', null, `${m.site} wants to ${m.what}`), h('p', null, 'Say yes only if you expected this.'), h('div.acts', null, h('button.btn.main', { onclick: say(true) }, 'Allow'), h('button.btn', { onclick: say(false) }, 'Block'))));
   },
   alert(m) {
-    const b = drop(46), a = m.alert;
+    const b = orb(44), a = m.alert;
     b.set('ask');
     show(a.level, h('div.al', null, b, h('div.grow', null, h('h3', null, a.title), h('p', null, a.detail)), iconBtn('x', 'Dismiss', () => { send('hush'); close(); })));
     timer = setTimeout(close, a.level === 'danger' ? 14000 : 8000);
   },
   terms(m) {
-    const b = drop(46), yes = (mark) => () => send('terms_read', { mark });
+    const b = orb(44), yes = (mark) => () => send('terms_read', { mark });
     b.set('ask');
     show('', h('div.al', null, b, h('div.grow', null, h('h3', null, m.link ? 'Before you agree, want me to read it?' : 'Want me to read this for you?'),
       h('p', null, m.link ? `This page asks you to accept the ${m.name} of ${m.site}. ` : `This is the ${m.name} of ${m.site}. `, 'I can point out anything worrying, in plain words.'),
@@ -98,21 +90,72 @@ const DRAW = {
     show('', ...(m.list.length ? m.list.map((x) => row('puzzle', x.name, x.popup ? act('extension_open', { ext: x.id, page: x.popup }) : go('extensions'), h('span.pow.' + x.power, null, { low: 'Sees little', medium: 'Sees some', high: 'Sees a lot' }[x.power]))) : [h('div.p', null, h('p', null, 'No extensions installed.'))]), sep(), row('puzzle', 'Manage extensions', go('extensions')));
   },
 };
-on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'shelf') DRAW.shelf(); });
-let away = 0;
-document.documentElement.addEventListener('pointerenter', () => { clearTimeout(away); if (kind === 'shelf') send('shelf_in'); });
-document.documentElement.addEventListener('pointerleave', () => { if (kind === 'shelf') away = setTimeout(() => send('shelf_out'), 280); });
-window.picked = () => send('shelf_out');
-on('pop', (m) => { clearTimeout(timer); if (kind === 'shelf' && m.kind !== 'shelf') cards.clear(); if (m.kind !== kind) at = -1; kind = m.kind; DRAW[kind]?.(m); });
-on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
-on('pop_closed', () => { kind = ''; at = -1; clearTimeout(timer); cards.clear(); box.replaceChildren(); });
-on('suggest_key', (m) => {
-  if (kind !== 'suggest' || !rows.length) return;
-  at = (at + +m.by + rows.length) % rows.length;
-  [...box.children].forEach((e, i) => e.classList.toggle('at', i === at));
-  const r = rows[at];
-  send('suggest_pick', { kind: r.kind, id: r.id || 0, url: r.url, title: r.title });
+// ---- the command bar: its box is always there, so no key is lost while it opens ----
+const url = $('#url'); let typing = false, first = '', sought = '';
+$('#box').prepend(icon('find'));
+const bar = omni(url, $('#list'), {
+  done: () => close(),
+  resized: () => { if (kind === 'command') requestAnimationFrame(() => send('pop_size', { h: String(Math.ceil($('#cmd').getBoundingClientRect().height) + 24) })); },
+  held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, ''), url: first }] : null),
+  idle: () => {
+    const open = s.tabs.filter((t) => t.id !== s.active).slice(-5).reverse().map((t) => ({ kind: 'tab', id: t.id, title: t.title, url: t.url, icon: t.icon }));
+    return [...open, ...DO.slice(0, open.length > 3 ? 2 : 4).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];
+  },
 });
-addEventListener('blur', () => send('pop_blur'));
-addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+url.addEventListener('input', () => {
+  if (kind || catching) { typing = true; return; }
+  // The new tab page has the box now. A key that still landed here goes after it.
+  send('caught_all', { text: url.value }); url.value = '';
+});
+let catching = false;
+on('catch', () => { catching = true; url.value = ''; url.focus(); });
+on('let_go', () => { catching = false; send('caught_all', { text: url.value }); url.value = ''; typing = false; first = ''; bar.reset(); });
+
+// ---- every tab at once ----
+let gridQ = '';
+function drawAll(fresh) {
+  const all = $('#all');
+  if (fresh) {
+    const q = h('input', { placeholder: 'Find a tab', spellcheck: false, 'aria-label': 'Find a tab' });
+    q.oninput = () => { gridQ = q.value.toLowerCase(); drawAll(); };
+    q.onkeydown = (e) => { if (e.key === 'Enter') $('.pane', all)?.click(); };
+    all.replaceChildren(h('header', null, icon('find'), q, h('span.soft', { id: 'much' }), iconBtn('x', 'Close (Esc)', close)), h('div', { id: 'panes' }));
+    all.onclick = (e) => { if (e.target === all || e.target.id === 'panes') close(); };
+    setTimeout(() => q.focus(), 30);
+  }
+  const hits = s.tabs.filter((t) => (t.title + ' ' + t.url).toLowerCase().includes(gridQ));
+  $('#much').textContent = s.tabs.length === 1 ? '1 tab' : s.tabs.length + ' tabs';
+  $('#panes').replaceChildren(...hits.map((t) => {
+    const pic = pictures.get(t.id), own = t.url.startsWith('glasstide:');
+    const e = h('div.pane' + (t.id === s.active ? '.on' : ''), { tabIndex: 0, role: 'button', title: t.title, onclick: () => { close(); send('tab_show', { id: t.id }); }, onkeydown: (v) => v.key === 'Enter' && e.click(), onauxclick: (v) => v.button === 1 && send('tab_close', { id: t.id }), draggable: !gridQ },
+      h('div.shot', { style: pic ? `background-image:url(${pic})` : '' }, !pic && (own ? orb(52, true) : favicon(t.icon, hostOf(t.url)))),
+      h('div.name', null, t.pinned ? icon('pin') : own ? orb(16, true) : favicon(t.icon, hostOf(t.url)), h('span.cut.grow', null, t.title || hostOf(t.url)), h('button.icon', { title: 'Close tab', onclick: (v) => { v.stopPropagation(); send('tab_close', { id: t.id }); } }, icon('x'))));
+    e.ondragstart = (v) => { v.dataTransfer.setData('text/plain', t.id); v.dataTransfer.effectAllowed = 'move'; };
+    e.ondragover = (v) => { v.preventDefault(); e.classList.add('drop'); };
+    e.ondragleave = () => e.classList.remove('drop');
+    e.ondrop = (v) => { v.preventDefault(); const id = +v.dataTransfer.getData('text/plain'); if (id && id !== t.id) send('tab_move', { id, to: s.tabs.findIndex((x) => x.id === t.id) }); };
+    return e;
+  }), h('button.pane.add', { onclick: () => { close(); send('tab_new'); } }, icon('plus'), 'New tab'));
+}
+
+const pictures = new Map();
+on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
+on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
+on('pop', (m) => {
+  clearTimeout(timer);
+  if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
+  at = m.id || 0; kind = m.kind;
+  document.body.className = 'glass ' + (kind === 'command' ? 'command' : kind === 'grid' ? 'grid' : 'menu');
+  DRAW[kind]?.(m);
+});
+on('found', (m) => { const e = $('#hits'); if (e) { e.textContent = sought ? `${m.of ? Math.max(1, m.at) : 0} of ${m.of}` : ''; } });
+on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
+on('pop_closed', () => {
+  if (kind === 'find') send('find', { text: '' });
+  kind = ''; clearTimeout(timer); box.replaceChildren(); $('#all').replaceChildren(); document.body.className = 'glass';
+  if (!catching) { url.value = ''; typing = false; bar.reset(); }
+});
+addEventListener('blur', () => { if (!catching) send('pop_blur'); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); send('focus_page'); } });
+url.focus();
 send('ready');

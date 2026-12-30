@@ -21,13 +21,13 @@ priv fn words(key: str, group: str, label: str, help: str, kind: str, start: str
 
 pub fn all() -> Vec<Def> {
     [
-        choice("look.theme", "Appearance", "Theme", "Settings and other Glasstide pages. The dock is always dark glass.", "dark", "system=Match the computer|light=Light|dark=Dark"),
-        choice("look.accent", "Appearance", "Accent color", "", "lamp", "lamp=Lamp|blue=Blue|green=Green|violet=Violet|slate=Slate"),
-        choice("look.art", "Appearance", "Artwork", "Behind the dock and on new tabs.", "tide", "tide=Tide|ember=Ember|moss=Moss|plain=None"),
-        toggle("look.bookmarks", "Appearance", "Show bookmarks in the dock", "", false),
+        choice("look.theme", "Appearance", "Theme", "Settings and other Glasstide pages. The strip is always dark.", "dark", "system=Match the computer|light=Light|dark=Dark"),
+        choice("look.accent", "Appearance", "Accent color", "", "ice", "ice=Ice|ember=Ember|green=Green|violet=Violet|white=White"),
+        choice("look.art", "Appearance", "Horizon", "The light on the new tab page.", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
+        toggle("look.bookmarks", "Appearance", "Show a bookmarks row", "", false),
         toggle("look.home", "Appearance", "Show the home button", "", false),
         toggle("look.motion", "Appearance", "Animations", "Turn off for a still interface.", true),
-        toggle("look.greeting", "Appearance", "Show the clock on the new tab page", "", true),
+        toggle("look.greeting", "Appearance", "Show the date and time on the new tab page", "", true),
 
         choice("start.open", "On startup", "Open with", "", "restore", "restore=The tabs from last time|new=A new tab|home=The home page"),
         words("start.home", "On startup", "Home page", "", "text", "https://www.google.com/"),
@@ -63,8 +63,8 @@ pub fn all() -> Vec<Def> {
         toggle("voice.assistant", "Voice", "Read the assistant's answers out loud", "", false),
 
         toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
-        words("ai.model", "Assistant", "OpenAI model", "Any model your key can use with the Responses API.", "text", "gpt-6.2-sol"),
-        words("ai.server", "Assistant", "Server address", "OpenAI, or another server that speaks its Responses API.", "text", "https://api.openai.com/v1"),
+        words("ai.model", "Assistant", "Model", "The ChatGPT model the assistant uses.", "text", "gpt-6.2-sol"),
+        words("ai.server", "Assistant", "Server address", "Only for an API key: OpenAI, or another server that speaks its Responses API.", "text", "https://api.openai.com/v1"),
         choice("ai.freedom", "Assistant", "What it may do by itself", "It always asks before paying, sending, deleting, or using passwords.", "risky", "all=Ask before every action|risky=Ask before risky actions|read=Only read, never act"),
         toggle("ai.terms", "Assistant", "Offer to read terms and policies", "When a page shows terms of service, a privacy policy or a sign-up that links to them. Nothing is sent to OpenAI until you say yes.", true),
         toggle("ai.redact", "Assistant", "Hide secrets before sending", "Card numbers, keys and tokens are removed on this computer before anything goes to OpenAI.", true),

@@ -73,6 +73,7 @@ jobs:
           Compress-Archive build\shots\* build\pictures.zip
           Get-Item build\GlasstideSetup.exe, build\Glasstide-portable.zip | Format-Table Name, Length
       - name: Let it update itself
+        timeout-minutes: 6
         run: tools\try-update.ps1 -Setup build\GlasstideSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Publish
         env:

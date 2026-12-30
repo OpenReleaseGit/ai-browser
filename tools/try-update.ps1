@@ -30,8 +30,8 @@ try {
   Wait-For "browser closed" 20 { $p.HasExited }
   Wait-For "update installed on quit" 120 { (Get-Content "$app\ui\version.txt" -Raw -ErrorAction SilentlyContinue) -eq $Version }
   Wait-For "installer finished" 60 { !(Get-Process GlasstideSetup* -ErrorAction SilentlyContinue) }
-  Start-Process $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1 /REOPEN=1" -Wait
-  Wait-For "opens again after Restart and update" 30 { Get-Process glasstide -ErrorAction SilentlyContinue }
+  Start-Process $Setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1 /REOPEN=1"  # no -Wait: it would wait for the browser too
+  Wait-For "opens again after Restart and update" 120 { Get-Process glasstide -ErrorAction SilentlyContinue }
   Wait-For "used installer cleaned up" 30 { !(Test-Path "$data\update") }
 } finally {
   Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue

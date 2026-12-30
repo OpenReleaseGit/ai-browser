@@ -25,6 +25,8 @@ pub struct Tab {
     pub typed: bool = false
     /// The last address it really arrived at; `url` is already set while it is opening.
     pub went: str = ""
+    /// Where it is on its way to, from the moment the person asks until it gets there.
+    pub going: str = ""
     pub asleep: bool = false
     pub frozen: bool = false
     pub ready: bool = false
@@ -137,6 +139,11 @@ pub struct App {
     pub typed: str = ""
     /// Which page is waiting for suggestions: the command bar or a new tab.
     pub typed_in: str = ""
+    /// The last key took letters away, so do not put them back.
+    pub typed_back: bool = false
+    /// Where the open tab sits in the strip, so that editing happens in place.
+    pub cap_x: i64 = 220
+    pub cap_w: i64 = 460
     pub next_cdp: u64 = 1
     pub ai: glasstide.agent.Agent
     pub login: glasstide.signin.Login
@@ -252,6 +259,7 @@ pub fn App.go(mut a: App, id: u64, url: str) needs { glasstide.bridge.Host, std.
     let .Some(i) = a.at(id) else { let _ = a.open(url, true, false, 0); return }
     if a.tabs[i].asleep { a.tabs[i].url = url.clone(); a.show(id); return }
     a.tabs[i].loading = true
+    if low.starts_with("http") { a.tabs[i].going = url.clone() }
     glasstide.bridge.send(["nav", n(id), url.clone()])
     a.changed = true
 }

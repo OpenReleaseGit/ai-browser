@@ -139,7 +139,7 @@ on('state', (m) => {
   home.hidden = s.look['look.home'] !== 'true';
   bot.hidden = s.look['ai.on'] !== 'true';
   bot.classList.toggle('on', s.panel);
-  menu.classList.toggle('new', !!s.update); menu.title = s.update ? 'Menu (an update is ready)' : 'Menu';
+  menu.classList.toggle('fresh', !!s.update); menu.title = s.update ? 'Menu (an update is ready)' : 'Menu';
   shieldN.hidden = !s.blocked; shieldN.textContent = s.blocked > 99 ? '99+' : s.blocked;
   shield.classList.toggle('hot', s.risk >= 40);
   if (s.downloading) dl.hidden = false;

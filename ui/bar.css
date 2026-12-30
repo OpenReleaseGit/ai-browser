@@ -46,4 +46,4 @@ body { background: #0c1418; overflow: hidden; user-select: none; }
 #load.go { opacity: 1; transform: scaleX(.8); transition: transform 6s cubic-bezier(.1,.7,.2,1); }
 #load.end { opacity: 0; transform: scaleX(1); transition: transform .15s, opacity .3s .1s; }
 @media (max-width: 820px) { #chips { max-width: 28%; } .chip.on .cut { display: none; } }
-#bar .new, button.new { position: relative; } button.new::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #0c1418; }
+button.fresh { position: relative; } button.fresh::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #0c1418; }

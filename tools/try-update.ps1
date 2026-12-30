@@ -6,6 +6,7 @@ $Setup = (Resolve-Path $Setup).Path
 $app = "$env:LOCALAPPDATA\Programs\Glasstide"; $data = "$env:LOCALAPPDATA\Glasstide"
 function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Test) {
   for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { Write-Host "ok: $What"; return }; Start-Sleep -Milliseconds 500 }
+  Get-Content "$data\update.json", "build\web.log" -ErrorAction SilentlyContinue | Write-Host
   Get-ChildItem $data, "$data\update" -ErrorAction SilentlyContinue | Format-Table FullName, Length | Out-String | Write-Host
   throw "did not happen: $What"
 }
@@ -18,7 +19,7 @@ $feed = "build\feed"; New-Item -ItemType Directory -Force $feed | Out-Null
 Copy-Item $Setup $feed
 $sha = (Get-FileHash $Setup -Algorithm SHA256).Hash.ToLower()
 @{ version = $Version; sha256 = $sha; size = (Get-Item $Setup).Length; url = "http://localhost:8099/GlasstideSetup.exe" } | ConvertTo-Json | Set-Content "$feed\latest.json"
-$web = Start-Process python "-m http.server 8099 --bind 127.0.0.1 --directory $feed" -PassThru -WindowStyle Hidden
+$web = Start-Process python "-m http.server 8099 --bind 127.0.0.1 --directory $feed" -PassThru -RedirectStandardError build\web.log -RedirectStandardOutput build\web.out
 try {
   Set-Content "$app\ui\version.txt" "0.0.1" -NoNewline
   $p = Start-Process "$app\glasstide.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru

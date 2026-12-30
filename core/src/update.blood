@@ -70,7 +70,7 @@ pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
     if !mine.is_empty() { a.update.mine = mine }
     let testing = feed.starts_with("http://localhost:") || feed.starts_with("http://127.0.0.1:")
     a.update.feed = if testing { feed.clone() } else { "$HOME/latest/download/latest.json" }
-    a.update.installed = (a.platform == "windows" && (std.sys.Fs.exists("${a.ui}/../unins000.exe") ?? false)) || (testing && a.platform != "windows")
+    a.update.installed = (a.platform == "windows" && (std.sys.Fs.exists("${a.ui.replace("/ui", "")}/unins000.exe") ?? false)) || (testing && a.platform != "windows")
     // An installer that was downloaded last time but never used is checked again before it is trusted.
     let left = glasstide.json.flat(a.read("update/ready.json"))
     let v = glasstide.json.get(left, "version")
@@ -171,10 +171,13 @@ priv fn say(mut a: glasstide.app.App, state: str, note: str) needs { glasstide.a
     a.update.note = note.clone()
     a.update.asked = false
     a.changed = true
+    a.write("update.json", news_for_page(a))  // the last outcome, for support
     tell(a)
 }
 
-pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } { a.to_all(news_for_page(a)) }
+
+priv fn news_for_page(a: glasstide.app.App) -> str {
     let o = glasstide.json.Obj.of("update")
     o.text("mine", a.update.mine)
     o.text("state", a.update.state)
@@ -183,7 +186,7 @@ pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
     o.num("percent", a.update.percent)
     o.num("checked", a.update.checked_at)
     o.flag("installed", a.update.installed)
-    a.to_all(o.end())
+    o.end()
 }
 
 /// The SHA-256 of a file in lowercase hex, or nothing when it cannot be read to the end.

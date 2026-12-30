@@ -8,13 +8,15 @@ pub struct Act {
     pub how: str
     pub what: str
     pub site: str = ""
+    /// The handed-off task it belongs to, if any.
+    pub job: u64 = 0
 }
 
 pub fn wrote(mut a: glasstide.app.App, how: str, what: str, site: str) needs { std.sys.Clock } {
     // Secrets the person pasted into a request do not belong in a list on disk.
     let words = glasstide.guard.redact(what).text
     let end = words.floor_char_boundary(std.num.min(words.len(), 400))
-    a.acts.push(Act { at: glasstide.app.wall_s(), how: how.clone(), what: words[0..end].clone(), site: site.clone() })
+    a.acts.push(Act { at: glasstide.app.wall_s(), how: how.clone(), what: words[0..end].clone(), site: site.clone(), job: a.ai.id })
     if a.acts.len() > 2000 { a.acts.drop_front(500) }
     a.save_acts = true
 }

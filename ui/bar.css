@@ -53,3 +53,5 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 .fresh::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ember); }
 @media (max-width: 900px) { #bot span { display: none; } #bot { padding: 0 5px; } .tab.on { width: 380px; } }
 @media (max-width: 700px) { .extra { display: none; } .tab.on { min-width: 150px; } #room { flex-basis: 12px; } }
+
+.tab.job:not(.on) { opacity: .62; } .tab.job:not(.on)::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #8fdcff; flex: none; margin-right: 4px; }

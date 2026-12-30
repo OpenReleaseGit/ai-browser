@@ -110,11 +110,11 @@ const DRAW = {
     const SAID = { looked: ['eye', ''], did: ['check', ''], allowed: ['check', 'You allowed it'], refused: ['x', 'You said no'], stopped: ['stop', ''] };
     on('activity', (m) => {
       const jobs = [];
-      for (const r of m.rows) { if (r.how === 'task' || !jobs.length) jobs.push({ title: r.how === 'task' ? r.what : 'Earlier', at: r.at, rows: [] }); if (r.how !== 'task') jobs[jobs.length - 1].rows.push(r); }
-      holder.replaceChildren(...(jobs.length ? jobs.reverse().map((j) => h('div.card', { style: 'margin-bottom:14px' }, h('div.it', { style: 'padding:13px 16px' }, h('b.grow', { style: 'overflow-wrap:anywhere' }, j.title), h('span.faint', null, ago(j.at))),
+      for (const r of m.rows) { const no = r.job || 0; let j = r.how === 'task' ? null : jobs.findLast((x) => x.job === no); if (!j) { j = { title: r.how === 'task' ? r.what : 'Earlier', at: r.at, job: no, rows: [] }; jobs.push(j); } if (r.how !== 'task') j.rows.push(r); }
+      holder.replaceChildren(...(jobs.length ? jobs.reverse().map((j) => h('div.card', { style: 'margin-bottom:14px' }, h('div.it', { style: 'padding:13px 16px' }, h('b.grow', { style: 'overflow-wrap:anywhere' }, j.title, j.job ? h('span.faint', null, '  In the background') : ''), h('span.faint', null, ago(j.at))),
         ...j.rows.map((r) => h('div.it', { style: 'align-items:flex-start' }, icon((SAID[r.how] || SAID.did)[0]), h('div.grow.soft', { style: 'overflow-wrap:anywhere' }, r.what), h('span.faint', null, (SAID[r.how] || SAID.did)[1]))))) : [none('Nothing yet. Ask the assistant to do something and every step appears here.')]));
     });
-    on('ai', () => send('activity'));
+    on('ai', () => send('activity')); on('jobs', () => send('activity'));
     send('activity');
   },
   extensions() {

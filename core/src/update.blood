@@ -85,7 +85,9 @@ pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
 pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if a.update.mine == "dev" || !a.settings.on("update.auto") { return }
     if a.update.state == "checking" || a.update.state == "loading" { return }
-    if glasstide.app.wall_s() - a.update.checked_at >= a.settings.num("update.every") * 3600 { check(mut a, false) }
+    // After a failure, such as no network yet, it tries again in five minutes.
+    let wait: i64 = if a.update.state == "failed" { 300 } else { a.settings.num("update.every") * 3600 }
+    if glasstide.app.wall_s() - a.update.checked_at >= wait { check(mut a, false) }
 }
 
 pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live } {

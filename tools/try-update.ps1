@@ -21,6 +21,7 @@ $sha = (Get-FileHash $Setup -Algorithm SHA256).Hash.ToLower()
 @{ version = $Version; sha256 = $sha; size = (Get-Item $Setup).Length; url = "http://localhost:8099/GlasstideSetup.exe" } | ConvertTo-Json | Set-Content "$feed\latest.json"
 $web = Start-Process python "-m http.server 8099 --bind 127.0.0.1 --directory $feed" -PassThru -RedirectStandardError build\web.log -RedirectStandardOutput build\web.out
 try {
+  Wait-For "test release is up" 30 { try { (Invoke-WebRequest http://localhost:8099/latest.json).StatusCode -eq 200 } catch { $false } }
   Set-Content "$app\ui\version.txt" "0.0.1" -NoNewline
   $p = Start-Process "$app\glasstide.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "settings carried over from Kinglet" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }

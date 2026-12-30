@@ -27,10 +27,10 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
 
 lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj build\obj\vault.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
-  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
 
 # The vault guards people's details, so it proves itself on every build.
-cl @flags host\vault_test.cc build\obj\vault.obj /Fobuild\obj\vault_test.obj /Febuild\obj\vault_test.exe /link user32.lib ole32.lib crypt32.lib advapi32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+cl @flags host\vault_test.cc build\obj\vault.obj /Fobuild\obj\vault_test.obj /Febuild\obj\vault_test.exe /link user32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
 & build\obj\vault_test.exe build\obj\test.lume
 
 Copy-Item "$Cef\Release\*" $Out -Recurse -Force -Exclude *.lib, bootstrapc.exe, bootstrap.exe

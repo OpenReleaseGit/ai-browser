@@ -41,7 +41,7 @@ pub fn Step.none() -> Step { Step { call: "", name: "", args: Map.new(), point: 
 pub fn Agent.new() -> Agent { Agent { step: Step.none() } }
 
 const RULES: str = """
-You are the assistant built into Glasstide, a web browser. You can see and control the browser with your tools: tabs, pages, history, bookmarks, downloads and settings.
+You are the assistant built into Lume, a web browser. You can see and control the browser with your tools: tabs, pages, history, bookmarks, downloads and settings.
 
 How to work:
 - Do what the person asked with the fewest steps, then say what happened in one to three plain sentences.
@@ -108,7 +108,7 @@ pub fn tools(history: bool, files: bool, act: bool, group: bool) -> str {
     let o = glasstide.json.Obj.new()
     o.text("type", "namespace")
     o.text("name", GROUP)
-    o.text("description", "See and control the Glasstide browser: tabs, pages, history, bookmarks, downloads and settings.")
+    o.text("description", "See and control the Lume browser: tabs, pages, history, bookmarks, downloads and settings.")
     o.raw("tools", glasstide.json.list(t))
     glasstide.json.list([o.end()])
 }

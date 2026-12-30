@@ -1,6 +1,6 @@
 /// "Continue with ChatGPT": the assistant runs on the person's own ChatGPT plan, through OpenAI's
 /// sign-in for apps that live on the person's computer. No key to create and nothing to paste.
-/// The page that signs in is OpenAI's, in an ordinary tab. Glasstide never sees the password.
+/// The page that signs in is OpenAI's, in an ordinary tab. Lume never sees the password.
 namespace glasstide.signin
 
 const HOME: str = "https://auth.openai.com/api/accounts"
@@ -107,7 +107,7 @@ pub fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     a.login.verifier = dice()
     a.login.problem = ""
     let url = "${door(a)}/authorize?response_type=code&ext_agent_host_id=${q(a.login.host)}&redirect_uri=${q(BACK)}&scope=${q(SCOPE)}&resource=${q(API)}&state=${a.login.state}&nonce=${a.login.nonce}&code_challenge_method=S256&code_challenge=${code64(std.crypto.sha256(std.bytes.of_str(a.login.verifier)))}"
-    if a.login.client.is_empty() { url.push("&client_id=dynamic_agent_client&agent_name_hint=Glasstide") }
+    if a.login.client.is_empty() { url.push("&client_id=dynamic_agent_client&agent_name_hint=Lume") }
     else {
         url.push("&client_id=${q(a.login.client)}")
         if !a.login.ident.is_empty() { url.push("&id_token_hint=${q(a.login.ident)}") }
@@ -128,7 +128,7 @@ pub fn returned(mut a: glasstide.app.App, tab: u64, url: str) needs { glasstide.
     // The registration may belong to another account. The next try makes a new one.
     if !no.is_empty() { a.login.client = ""; a.login.ident = ""; save(a); say(mut a, "ChatGPT could not finish the sign-in ($no). Please try again."); return }
     let client = param(url, "client_id")
-    if a.login.client.is_empty() && client.is_empty() { say(mut a, "ChatGPT did not finish connecting Glasstide. Please try again."); return }
+    if a.login.client.is_empty() && client.is_empty() { say(mut a, "ChatGPT did not finish connecting Lume. Please try again."); return }
     if !a.login.client.is_empty() && !client.is_empty() && client != a.login.client { say(mut a, "The answer was meant for another app, so I ignored it. Please try again."); return }
     if a.login.client.is_empty() { a.login.client = client }
     let body = "grant_type=authorization_code&client_id=${q(a.login.client)}&code=${q(param(url, "code"))}&code_verifier=${a.login.verifier}&redirect_uri=${q(BACK)}&resource=${q(API)}"
@@ -173,7 +173,7 @@ pub fn traded(mut a: glasstide.app.App, first: bool, status: i64, text: str) nee
         if right { a.login.ident = ident; let who = glasstide.json.get(c, "email"); if !who.is_empty() { a.login.who = who } }
     } else if first { say(mut a, "The sign-in answer was incomplete. Please try again."); return }
     let scope = glasstide.json.get(m, "scope")
-    if first && !scope.is_empty() && !scope.contains("chatgpt.tokens.use.direct") { say(mut a, "ChatGPT signed you in but did not allow Glasstide to use your plan."); return }
+    if first && !scope.is_empty() && !scope.contains("chatgpt.tokens.use.direct") { say(mut a, "ChatGPT signed you in but did not allow Lume to use your plan."); return }
     a.login.access = access
     a.login.until = glasstide.app.now_ms() + (std.num.max(glasstide.json.int(m, "expires_in"), 120) * 1000).to_u64()
     let next = glasstide.json.get(m, "refresh_token")

@@ -651,7 +651,7 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
     if kind == "downloads" { o.raw("files", glasstide.files.list(a, 6)) }
     if kind == "site" {
         if a.at(a.active) is .Some(i) {
-            let host = glasstide.addr.host_of(a.tabs[i].url)
+            let host = if a.tabs[i].url.starts_with("glasstide://") { "" } else { glasstide.addr.host_of(a.tabs[i].url) }
             o.text("host", host)
             o.text("site", glasstide.addr.site_of(host))
             o.flag("trusted", a.trusted.contains(glasstide.addr.site_of(host)))

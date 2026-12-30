@@ -125,7 +125,8 @@ pub fn returned(mut a: glasstide.app.App, tab: u64, url: str) needs { glasstide.
     if !a.panel { a.panel = true; a.layout(); a.changed = true }
     let no = param(url, "error")
     if no == "access_denied" { say(mut a, ""); return }
-    if !no.is_empty() { say(mut a, "ChatGPT could not finish the sign-in ($no). Please try again."); return }
+    // The registration may belong to another account. The next try makes a new one.
+    if !no.is_empty() { a.login.client = ""; a.login.ident = ""; save(a); say(mut a, "ChatGPT could not finish the sign-in ($no). Please try again."); return }
     let client = param(url, "client_id")
     if a.login.client.is_empty() && client.is_empty() { say(mut a, "ChatGPT did not finish connecting Glasstide. Please try again."); return }
     if !a.login.client.is_empty() && !client.is_empty() && client != a.login.client { say(mut a, "The answer was meant for another app, so I ignored it. Please try again."); return }
@@ -153,7 +154,7 @@ pub fn traded(mut a: glasstide.app.App, first: bool, status: i64, text: str) nee
     let m = glasstide.json.flat(text)
     let access = glasstide.json.get(m, "access_token")
     if status != 200 || access.is_empty() {
-        if first { say(mut a, "ChatGPT did not accept the sign-in ($status). Please try again.") }
+        if first { a.login.client = ""; a.login.ident = ""; save(a); say(mut a, "ChatGPT did not accept the sign-in ($status). Please try again.") }
         else if status == 400 || status == 401 {
             // The stored sign-in is spent. The next one reuses this installation's id.
             a.login.refresh = ""

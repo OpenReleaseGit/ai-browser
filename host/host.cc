@@ -478,6 +478,13 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     string mods = string(ctrl ? "C" : "") + (shift ? "S" : "") + (alt ? "A" : "");
     string combo = mods.empty() ? key : mods + "+" + key;
     if (!known.count(combo)) return false;
+    // Typing can start before the core has answered, so the box in the overlay takes the keyboard now.
+    if (combo == "C+T" || combo == "CS+N" || combo == "C+L" || combo == "C+K" || combo == "F6") {
+      if (g.pop && g.focused != kPop && g.pop->GetBrowser()) {
+        g.pop->GetBrowser()->GetMainFrame()->ExecuteJavaScript("window.__core&&window.__core({t:'hold'})", "", 0);
+        g.pop->RequestFocus();
+      }
+    }
     Emit({"key", combo, tab() ? S(id_) : SurfaceName(id_)});
     return combo != "Esc";
   }

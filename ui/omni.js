@@ -37,7 +37,7 @@ function omni(input, list, { done = () => {}, resized = () => {}, idle = () => [
     const acts = DO.filter(([n]) => low.length > 1 && n.toLowerCase().split(' ').some((p) => p.startsWith(low)) || (low.length > 2 && n.toLowerCase().startsWith(low))).slice(0, 2).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }));
     const [first, ...rest] = m || [{ kind: 'search', title: w, url: w }];
     const ask = aiOn && w.length > 3 && !/^\S+\.\S+$/.test(w) ? [{ kind: 'ask', title: w, text: w }] : [];
-    rows = [first, ...ask, ...acts, ...rest].slice(0, 9);
+    rows = [first, ...acts, ...ask, ...rest].slice(0, 9);
     draw();
   };
   input.addEventListener('input', () => { at = 0; asked = input.value; if (asked.trim()) send('suggest', { text: asked }); build(); });

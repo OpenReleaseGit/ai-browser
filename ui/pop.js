@@ -18,7 +18,8 @@ const DRAW = {
   command(m) {
     first = m.url && !url.value && !typing ? m.address : '';
     if (first) { url.value = first; url.select(); }
-    url.focus(); bar.draw();
+    unhold(); url.focus();
+    if (url.value && !first) url.dispatchEvent(new Event('input')); else bar.draw();
   },
   find() {
     const w = h('input', { placeholder: 'Find in page', spellcheck: false, 'aria-label': 'Find in page', value: sought }), seek = (more) => { sought = w.value; send('find', { text: w.value, ...more }); };
@@ -103,12 +104,15 @@ const bar = omni(url, $('#list'), {
   },
 });
 url.addEventListener('input', () => {
-  if (kind || catching) { typing = true; return; }
+  if (kind || catching || holding) { typing = true; return; }
   // The new tab page has the box now. A key that still landed here goes after it.
   send('caught_all', { text: url.value }); url.value = '';
 });
-let catching = false;
-on('catch', () => { catching = true; url.value = ''; url.focus(); });
+let catching = false, holding = 0;
+// The host gives this page the keyboard the moment a shortcut is pressed; what follows says what it was for.
+on('hold', () => { if (kind) return; holding = setTimeout(() => { holding = 0; url.value = ''; typing = false; }, 3000); url.value = ''; url.focus(); });
+const unhold = () => { clearTimeout(holding); holding = 0; };
+on('catch', () => { catching = true; if (!holding) url.value = ''; unhold(); url.focus(); });
 on('let_go', () => { catching = false; send('caught_all', { text: url.value }); url.value = ''; typing = false; first = ''; bar.reset(); });
 
 // ---- every tab at once ----
@@ -153,9 +157,9 @@ on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
 on('pop_closed', () => {
   if (kind === 'find') send('find', { text: '' });
   kind = ''; clearTimeout(timer); box.replaceChildren(); $('#all').replaceChildren(); document.body.className = 'glass';
-  if (!catching) { url.value = ''; typing = false; bar.reset(); }
+  if (!catching && !holding) { url.value = ''; typing = false; bar.reset(); }
 });
-addEventListener('blur', () => { if (!catching) send('pop_blur'); });
+addEventListener('blur', () => { if (!catching && !holding) send('pop_blur'); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); send('focus_page'); } });
 url.focus();
 send('ready');

@@ -9,7 +9,7 @@ SCENES = {  # colors of the light, from left to right, and where it is brightest
     'ember': (((1.0, 0.62, 0.22), (1, 0.97, 0.9), (0.95, 0.16, 0.12)), 0.55),
 }
 
-def render(colors, peak, w=2560, h=1600):
+def render(colors, peak, w=1920, h=1200):
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
     x = x / w; y = y / w
     top, r = 0.415, 1.35
@@ -37,8 +37,8 @@ def render(colors, peak, w=2560, h=1600):
     img += white * (line * along ** 2 * 0.9)[..., None]
     img = 1 - np.exp(-img * 1.35)
     img = np.clip(img, 0, 1) ** (1 / 1.9)
-    img += rng.normal(0, 0.0035, (h, w, 1))             # grain, so the dark never shows bands
+    img += rng.uniform(-0.5, 0.5, (h, w, 1)) / 255      # a hair of noise, so the dark never shows bands
     return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
 
 for name, (colors, peak) in SCENES.items():
-    render(colors, peak).resize((2048, 1280), Image.LANCZOS).save(f'{sys.argv[1]}/{name}.webp', quality=90, method=6)
+    render(colors, peak).save(f'{sys.argv[1]}/{name}.webp', lossless=True, quality=100, method=6)  # lossy near-black shows white specks on some software renderers

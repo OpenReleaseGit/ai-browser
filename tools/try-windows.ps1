@@ -1,4 +1,4 @@
-# Opens a built Glasstide on a few pages, saves a picture of each, and fails if it does not stay open.
+# Opens a built Lume on a few pages, saves a picture of each, and fails if it does not stay open.
 param([string]$Dir = "build\windows", [string]$Shots = "build\shots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -9,10 +9,10 @@ $bad = 0
 foreach ($name in $pages.Keys) {
   $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-$name"
   $a = @("--profile=$($prof.Replace('\','/'))"); if ($pages[$name]) { $a += $pages[$name] }
-  $p = Start-Process "$Dir\glasstide.exe" -ArgumentList $a -PassThru
+  $p = Start-Process "$Dir\lume.exe" -ArgumentList $a -PassThru
   for ($i = 0; $i -lt 10 -and !$p.HasExited; $i++) { Start-Sleep 1 }
   $p.Refresh()
-  $all = @(Get-Process glasstide -ErrorAction SilentlyContinue)
+  $all = @(Get-Process lume -ErrorAction SilentlyContinue)
   $open = !$p.HasExited -and $p.MainWindowHandle -ne 0
   $mb = [int](($all | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB)
   Write-Host "$name`: open=$open processes=$($all.Count) memory=${mb}MB title='$($p.MainWindowTitle)' exit=$($p.HasExited ? $p.ExitCode : '-')"
@@ -25,7 +25,7 @@ foreach ($name in $pages.Keys) {
   if (!$open) { $bad++ }
   elseif (!(Test-Path "$prof\session.json")) { Write-Host "  the core did not start"; $bad++ }
   if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
-  Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
 }
 # Tabs, worked the way a person does: open, type, switch, look at them all, close.
@@ -36,7 +36,7 @@ function Snap($name) {
   $b.Save("$Shots\$name.png")
 }
 $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-tabs"
-$p = Start-Process "$Dir\glasstide.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
+$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
 Start-Sleep 9
 $shell = New-Object -ComObject WScript.Shell
 function Keys($k, $ms = 350) {
@@ -67,10 +67,10 @@ for ($i = 0; $i -lt 6; $i++) { Keys "^t" 80 }; for ($i = 0; $i -lt 6; $i++) { Ke
 Check "opened and closed six quickly" 4
 Snap "after"
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
-Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
 if ($bad -and (Test-Path $cdb)) {
   # Where it fell over.
-  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\glasstide.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
+  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\lume.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
 }
 if ($bad) { throw "$bad problems in $($pages.Count) runs" }

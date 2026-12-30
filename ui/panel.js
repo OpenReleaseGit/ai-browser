@@ -24,7 +24,7 @@ function clear() {
       h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
       ai.problem && h('div.err', null, ai.problem),
       h('button.btn.main.gpt', { onclick: () => send('ai_login') }, ai.signing ? 'Finish signing in, in the tab' : 'Continue with ChatGPT'),
-      h('p.small', null, 'You sign in on OpenAI\'s own page. Glasstide never sees your password. Needs ChatGPT Plus or Pro.'),
+      h('p.small', null, 'You sign in on OpenAI\'s own page. Lume never sees your password. Needs ChatGPT Plus or Pro.'),
       h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }

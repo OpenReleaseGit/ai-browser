@@ -10,7 +10,7 @@ const seen = new Set();
 
 function nav(extra) {
   const b = orb(30);
-  $('#nav').replaceChildren(h('h1', null, b, 'Glasstide'), ...(extra || []), ...(extra ? [h('hr')] : []),
+  $('#nav').replaceChildren(h('h1', null, b, 'Lume'), ...(extra || []), ...(extra ? [h('hr')] : []),
     ...PAGES.filter(([id]) => !extra || id !== 'settings').map(([id, name, pic]) => h('button' + (id === page ? '.on' : ''), { onclick: () => send('go', { text: `glasstide://${id}/` }) }, icon(pic), name)), h('div.foot', null, madeBy()));
 }
 
@@ -41,7 +41,7 @@ function updates() {
   const busy = up.state === 'checking' || up.state === 'loading';
   const b = up.state === 'ready' ? h('button.btn.main', { onclick: () => send('update_apply') }, 'Restart and update')
     : up.state === 'available' ? h('button.btn.main', { onclick: () => send('update_get') }, up.installed ? 'Update now' : 'Get it') : null;
-  return h('div.set', { id: 'update' }, h('div.grow', null, h('div', null, up.mine === 'dev' ? 'Glasstide, built by hand' : `Glasstide ${up.mine || ''}`), h('div.soft', { role: 'status' }, (UPDATE[up.state] || UPDATE.idle)() + when)), b, h('button.btn', { disabled: busy, onclick: () => send('update_check') }, 'Check now'));
+  return h('div.set', { id: 'update' }, h('div.grow', null, h('div', null, up.mine === 'dev' ? 'Lume, built by hand' : `Lume ${up.mine || ''}`), h('div.soft', { role: 'status' }, (UPDATE[up.state] || UPDATE.idle)() + when)), b, h('button.btn', { disabled: busy, onclick: () => send('update_check') }, 'Check now'));
 }
 on('update', (m) => { up = m; $('#update')?.replaceWith(updates()); });
 const EXTRAS = {
@@ -118,7 +118,7 @@ const DRAW = {
     send('activity');
   },
   extensions() {
-    main.append(head('Extensions', h('button.btn', { onclick: () => send('open', { url: 'https://chromewebstore.google.com/' }) }, 'Chrome Web Store'), h('button.btn.main', { onclick: () => send('chrome_page', { page: 'extensions' }) }, 'Add or remove')), h('p.soft', { style: 'margin-bottom:16px' }, 'Glasstide reads what each extension is allowed to do and tells you in plain words.'), holder);
+    main.append(head('Extensions', h('button.btn', { onclick: () => send('open', { url: 'https://chromewebstore.google.com/' }) }, 'Chrome Web Store'), h('button.btn.main', { onclick: () => send('chrome_page', { page: 'extensions' }) }, 'Add or remove')), h('p.soft', { style: 'margin-bottom:16px' }, 'Lume reads what each extension is allowed to do and tells you in plain words.'), holder);
     on('extensions', (m) => holder.replaceChildren(m.list.length ? h('div.card', null, ...m.list.map((x) => h('div.it', { style: 'padding:14px 16px;align-items:flex-start' }, icon('puzzle'), h('div.grow', null, h('div', null, x.name, ' ', h('span.faint', null, x.version)), h('div.soft', null, x.can.length ? x.can.join('. ') + '.' : 'Asks for nothing sensitive.')), h('span.pow.' + x.power, null, { low: 'Low reach', medium: 'Medium reach', high: 'High reach' }[x.power])))) : none('No extensions installed.')));
     send('extensions');
   },
@@ -145,7 +145,7 @@ const DRAW = {
       document.title = 'Stopped';
       main.replaceChildren(h('div.stop', null, b, h('h2', null, list ? 'This site is on a list of dangerous sites' : 'This looks like a fake site'), h('p', null, 'I did not open ', h('b', null, m.host), '. Nothing was loaded from it.'), h('ul', null, ...(list ? ['Security researchers reported it for spreading malware.'] : m.risk.reasons).map((r) => h('li', null, r))),
         h('div.acts', null, h('button.btn.main', { onclick: () => send('leave') }, 'Go back to safety'), h('button.btn', { onclick: () => { if (m.risk.instead) send('go', { text: 'https://' + m.risk.instead }); else send('home'); } }, m.risk.instead ? 'Go to ' + m.risk.instead : 'Home')),
-        h('details', null, h('summary', null, 'I know this site'), h('p', null, 'Glasstide will stop warning about ', h('b', null, m.host), '.'), h('button.btn.bad', { onclick: () => send('accept', { url: u }) }, 'Open it anyway'))));
+        h('details', null, h('summary', null, 'I know this site'), h('p', null, 'Lume will stop warning about ', h('b', null, m.host), '.'), h('button.btn.bad', { onclick: () => send('accept', { url: u }) }, 'Open it anyway'))));
     });
     send('judge', { url: u });
   },

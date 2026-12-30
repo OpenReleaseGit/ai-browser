@@ -68,7 +68,7 @@ pub fn Step.none() -> Step { Step { call: "", name: "", args: Map.new(), point: 
 pub fn Agent.new() -> Agent { Agent { step: Step.none() } }
 
 const RULES: str = """
-You are the assistant built into Glasstide, a web browser. You control the browser with your tools: pages, tabs, history, bookmarks, downloads and settings. When the person asks for something to be done, do it yourself instead of explaining how.
+You are the assistant built into Lume, a web browser. You control the browser with your tools: pages, tabs, history, bookmarks, downloads and settings. When the person asks for something to be done, do it yourself instead of explaining how.
 
 How to work:
 - Carry a task through to the end. Stop early only when you need a choice, a sign-in or a yes from the person.
@@ -173,7 +173,7 @@ pub fn tools(history: bool, files: bool, act: bool, group: bool, alone: bool) ->
     let o = glasstide.json.Obj.new()
     o.text("type", "namespace")
     o.text("name", GROUP)
-    o.text("description", "See and control the Glasstide browser: tabs, pages, history, bookmarks, downloads and settings.")
+    o.text("description", "See and control the Lume browser: tabs, pages, history, bookmarks, downloads and settings.")
     o.raw("tools", glasstide.json.list(t))
     glasstide.json.list([o.end()])
 }

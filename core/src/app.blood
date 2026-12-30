@@ -150,6 +150,11 @@ pub struct App {
     pub ai: glasstide.agent.Agent
     pub jobs: Vec<glasstide.agent.Agent> = []
     pub next_job: u64 = 1
+    pub routines: Vec<glasstide.routines.Routine> = []
+    pub lesson: glasstide.routines.Lesson = glasstide.routines.Lesson {}
+    /// Minutes the person's clock is behind UTC, once the strip has said so.
+    pub zone: i64 = 0
+    pub zoned: bool = false
     /// The clock on the wall, as the panel wrote it. The assistant needs it for words like "yesterday".
     pub local_time: str = ""
     pub login: glasstide.signin.Login

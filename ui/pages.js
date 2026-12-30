@@ -1,7 +1,7 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['activity', 'Assistant activity', 'chat'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
 const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
@@ -104,6 +104,26 @@ const DRAW = {
         h('div.acts', null, ...(run ? [h('button.btn', { onclick: d(f.state === 'paused' ? 'resume' : 'pause') }, f.state === 'paused' ? 'Resume' : 'Pause'), h('button.btn', { onclick: d('cancel') }, 'Cancel')] : f.state === 'held' ? [h('button.btn.main', { onclick: d('delete') }, 'Delete'), h('button.btn.bad', { onclick: d('keep') }, 'Keep anyway')] : f.state === 'done' ? [h('button.btn', { onclick: d('open') }, 'Open'), h('button.btn', { onclick: d('reveal') }, 'Show in folder')] : [h('button.btn', { onclick: d('retry') }, 'Try again')])));
     })) : none('Files you download appear here, already checked.')));
     send('downloads');
+  },
+  routines() {
+    let steps = [], shown = false;
+    const EVERY = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Once a week' }, two = (n) => String(n).padStart(2, '0'), time = (at) => `${two(Math.floor(at / 60))}:${two(at % 60)}`;
+    const form = h('div'), edit = (x) => {
+      const name = h('input', { value: x.name || '', placeholder: 'Morning news', 'aria-label': 'Name' }), text = h('textarea', { value: x.text || '', placeholder: 'Open the three news sites I read and sum up what is new.', 'aria-label': 'What to do', rows: 7, style: 'width:100%' });
+      const when = h('select', { 'aria-label': 'When' }, h('option', { value: '' }, 'Only when I ask'), ...Object.entries(EVERY).map(([v, n]) => h('option', { value: v }, n))), at = h('input', { type: 'time', value: x.at >= 0 ? time(x.at) : '08:00', 'aria-label': 'Time' });
+      when.value = x.at >= 0 ? x.every : ''; const sync = () => { at.hidden = !when.value; }; when.onchange = sync; sync();
+      const save = () => { if (!name.value.trim()) return name.focus(); if (!text.value.trim()) return text.focus(); const [hh, mm] = (at.value || '08:00').split(':').map(Number); send('routine_keep', { id: x.id || 0, name: name.value, text: text.value, at: when.value ? hh * 60 + mm : -1, every: when.value || 'daily' }); if (x.taught) send('teach', { on: false }); form.replaceChildren(); };
+      form.replaceChildren(h('div.card', { style: 'margin-bottom:18px' }, h('div.set', null, h('div.grow', null, 'Name'), name), h('div.set.tall', null, h('div.grow', null, h('div', null, x.taught ? 'What you showed it' : 'What to do'), h('div.soft', null, x.taught ? 'Change or remove steps as you like. It follows the idea, not the exact clicks.' : 'In your own words.')), text), h('div.set', null, h('div.grow', null, h('div', null, 'When'), h('div.soft', null, 'It runs while Lume is open. If it was closed, it runs later the same day.')), when, at),
+        h('div.set', null, h('div.grow'), h('button.btn', { onclick: () => { form.replaceChildren(); if (x.taught) send('teach', { on: false }); } }, 'Cancel'), h('button.btn.main', { onclick: save }, 'Save'))));
+      name.focus();
+    };
+    main.append(head('Routines', h('button.btn', { onclick: () => edit({}) }, 'Write one'), h('button.btn.main', { onclick: () => { send('teach', { on: true }); send('go', { text: 'glasstide://newtab/' }); } }, 'Teach by doing')), h('p.soft', { style: 'margin-bottom:16px' }, 'Things the assistant repeats for you. It works in its own tabs and still asks before it buys, sends or deletes.'), form, holder);
+    on('routines', (m) => {
+      steps = m.steps;
+      if (location.search === '?taught' && m.teaching && !shown) { shown = true; edit({ taught: true, text: steps.join('\n') }); }
+      holder.replaceChildren(m.rows.length ? h('div.card', null, ...m.rows.map((r) => h('div.it', { style: 'padding:13px 16px' }, icon('loop'), h('div.grow', null, h('div.cut', null, r.name), h('div.soft', null, (r.at >= 0 ? `${EVERY[r.every]} at ${time(r.at)}` : 'When you ask'))), h('div.acts', null, h('button.btn.main', { onclick: () => send('routine_run', { id: r.id }) }, 'Run now'), h('button.btn', { onclick: () => edit(r) }, 'Edit'), h('button.btn.bad', { onclick: () => send('routine_forget', { id: r.id }) }, 'Delete'))))) : none('No routines yet. Write one in your own words, or do something once and let the assistant watch.'));
+    });
+    send('routines');
   },
   activity() {
     main.append(head('Assistant activity', h('button.btn.bad', { onclick: () => send('activity_clear') }, 'Clear all')), h('p.soft', { style: 'margin-bottom:16px' }, 'Everything the assistant looked at and did, newest request first. The list stays on this computer.'), holder);

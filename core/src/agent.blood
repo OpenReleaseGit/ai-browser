@@ -141,6 +141,9 @@ pub fn tools(history: bool, files: bool, act: bool, group: bool, alone: bool) ->
     }
     if act && !alone {
         t.push(tool("hand_off", "Start a separate task that runs in its own tabs while the person keeps browsing and talking to you. Use it when they ask for something in the background, or for research that takes many pages. The task knows nothing of this conversation, so put everything it needs in task.", "\"name\":{\"type\":\"string\",\"description\":\"Two to five words\"},\"task\":{\"type\":\"string\"}", "\"name\",\"task\""))
+        t.push(tool("list_routines", "The person's saved routines: things you do for them on command or on a schedule.", "", ""))
+        t.push(tool("run_routine", "Run a saved routine now, as a separate task.", "\"name\":{\"type\":\"string\"}", "\"name\""))
+        t.push(tool("save_routine", "Save something to repeat. time is when it runs by itself, such as 8:30 or 20:05, or empty for only on command. The person is asked first.", "\"name\":{\"type\":\"string\"},\"task\":{\"type\":\"string\",\"description\":\"Everything needed to do it, in plain words\"},\"time\":{\"type\":\"string\"},\"every\":{\"type\":\"string\",\"enum\":[\"daily\",\"weekdays\",\"weekly\"]}", "\"name\",\"task\",\"time\",\"every\""))
         t.push(tool("task_results", "What the handed-off tasks are doing or found.", "", ""))
     }
     if act {
@@ -159,7 +162,7 @@ pub fn tools(history: bool, files: bool, act: bool, group: bool, alone: bool) ->
         t.push(tool("wait", "Give a page time to finish something, then list its elements.", "$TAB,\"seconds\":{\"type\":\"integer\"}", "\"tab\",\"seconds\""))
         t.push(tool("tab_action", "Pin, mute or copy a tab, or move it to a place in the row (1 is the first).", "$TAB,\"do\":{\"type\":\"string\",\"enum\":[\"pin\",\"unpin\",\"mute\",\"unmute\",\"duplicate\",\"move\"]},\"place\":{\"type\":\"integer\"}", "\"tab\",\"do\""))
         t.push(tool("browser_action", "Use one of the browser's own buttons.", "\"do\":{\"type\":\"string\",\"enum\":[\"reopen_closed_tab\",\"zoom_in\",\"zoom_out\",\"zoom_reset\",\"print\",\"full_screen\",\"check_for_updates\",\"clear_cookies\"]}", "\"do\""))
-        t.push(tool("open_browser_page", "Show one of the browser's own pages to the person.", "\"page\":{\"type\":\"string\",\"enum\":[\"settings\",\"history\",\"downloads\",\"bookmarks\",\"extensions\",\"shield\",\"activity\"]}", "\"page\""))
+        t.push(tool("open_browser_page", "Show one of the browser's own pages to the person.", "\"page\":{\"type\":\"string\",\"enum\":[\"settings\",\"history\",\"downloads\",\"bookmarks\",\"extensions\",\"shield\",\"activity\",\"routines\"]}", "\"page\""))
         t.push(tool("site_blocking", "Turn ad and tracker blocking on or off for the site in a tab. The person is asked first.", "$TAB,\"on\":{\"type\":\"boolean\"}", "\"tab\",\"on\""))
         t.push(tool("remove_bookmark", "Remove a bookmark by its exact address.", "\"address\":{\"type\":\"string\"}", "\"address\""))
         t.push(tool("scroll", "Scroll a page.", "$TAB,\"down\":{\"type\":\"boolean\"}", "\"tab\",\"down\""))
@@ -288,7 +291,7 @@ pub fn Agent.hear(mut g: Agent, chunk: str) -> Vec<Got> {
 
 /// Tools that only look, or that change nothing but the view.
 pub fn looks(tool: str) -> bool {
-    "plan read_tabs hand_off task_results list_tabs read_page highlight page_elements see_page security_report list_settings list_bookmarks search_history list_downloads read_download scroll hover wait switch_tab open_browser_page".split(" ").contains(tool)
+    "plan read_tabs list_routines run_routine hand_off task_results list_tabs read_page highlight page_elements see_page security_report list_settings list_bookmarks search_history list_downloads read_download scroll hover wait switch_tab open_browser_page".split(" ").contains(tool)
 }
 
 /// `must` questions are asked every time, even after "Allow all this time".
@@ -304,6 +307,7 @@ pub fn needs_yes(tool: str, args: Map<str, str>, point: Map<str, str>, freedom: 
     let key = glasstide.json.get(args, "key")
     if tool == "change_setting" { return must("It wants to change a browser setting.") }
     if tool == "site_blocking" { return must("It wants to change your protection on this site.") }
+    if tool == "save_routine" { return must("It will do this again without you starting it each time.") }
     if tool == "forget_history" { return must("This cannot be undone.") }
     if tool == "browser_action" && what == "clear_cookies" { return must("This signs you out of websites.") }
     if tool == "download_action" && what == "delete" { return must("This removes the file from your computer.") }

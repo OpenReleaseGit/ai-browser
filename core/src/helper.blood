@@ -328,6 +328,15 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             let id = glasstide.jobs.start(mut a, name, told(s.args, "task"), false)
             reply(mut a, if id > 0 { "Started as task $id. The person sees it in the panel, with its result when it is done. Do not wait for it." } else { "It could not start. At most four run at once." })
         }
+        "list_routines" => { doing(mut a, "Looking at your routines"); reply_page(mut a, "saved routines", glasstide.routines.describe(a)) }
+        "run_routine" => {
+            let name = std.text.ascii_lower_str(told(s.args, "name").trim())
+            doing(mut a, "Running the routine ${told(s.args, "name")}")
+            for r in a.routines.clone() {
+                if std.text.ascii_lower_str(r.name) == name { let on = glasstide.routines.run(mut a, r.id); reply(mut a, if on { "Started as a separate task. Its card in the panel shows the result." } else { "It could not start. At most four tasks run at once." }); return }
+            }
+            reply(mut a, "There is no routine with that name. Use list_routines.")
+        }
         "task_results" => { doing(mut a, "Checking on the tasks"); reply_page(mut a, "handed-off tasks", glasstide.jobs.describe(a)) }
         "read_tabs" => {
             let ids: Vec<u64> = []
@@ -545,6 +554,7 @@ priv fn describe(a: glasstide.app.App, s: glasstide.agent.Step) -> str {
         "type_here" => "Type \"${told(s.args, "text")}\" on $site"
         "tab_action" => "${match told(s.args, "do") { "pin" => "Pin", "unpin" => "Unpin", "mute" => "Mute", "unmute" => "Unmute", "move" => "Move", _ => "Copy" }} the tab ${if site.is_empty() { "New tab" } else { site }}"
         "browser_action" => match told(s.args, "do") { "reopen_closed_tab" => "Reopen the last closed tab", "zoom_in" => "Zoom in", "zoom_out" => "Zoom out", "zoom_reset" => "Reset the zoom", "print" => "Print this page", "full_screen" => "Switch full screen", "check_for_updates" => "Check for updates", _ => "Clear all cookies and sign out of websites" }
+        "save_routine" => "Save the routine \"${told(s.args, "name")}\"${if told(s.args, "time").is_empty() { "" } else { ", ${told(s.args, "every")} at ${told(s.args, "time")}" }}: ${told(s.args, "task")}"
         "open_browser_page" => "Open ${told(s.args, "page")}"
         "site_blocking" => "Turn blocking ${if glasstide.json.yes(s.args, "on") { "on" } else { "off" }} for $site"
         "remove_bookmark" => "Remove the bookmark ${short(told(s.args, "address"))}"
@@ -652,9 +662,17 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
         "open_browser_page" => {
             let to = told(s.args, "page")
-            if !"settings history downloads bookmarks extensions shield activity".split(" ").contains(to) { reply(mut a, "There is no such page."); return }
+            if !"settings history downloads bookmarks extensions shield activity routines".split(" ").contains(to) { reply(mut a, "There is no such page."); return }
             let _ = a.open("glasstide://$to/", true, false, 0)
             reply(mut a, "The person can see it now.")
+        }
+        "save_routine" => {
+            let time = told(s.args, "time")
+            let at = glasstide.routines.minute(time)
+            if at < 0 && !time.trim().is_empty() { reply(mut a, "Write the time like 8:30 or 20:05."); return }
+            let id: u64 = 0
+            for r in a.routines { if r.name == told(s.args, "name").trim() { id = r.id } }
+            reply(mut a, if glasstide.routines.keep(mut a, id, told(s.args, "name"), told(s.args, "task"), at, told(s.args, "every")) { "Saved. It runs only while the browser is open." } else { "It needs a name, a task, and every as daily, weekdays or weekly." })
         }
         "site_blocking" => {
             let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }

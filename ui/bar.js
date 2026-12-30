@@ -200,3 +200,5 @@ on('shot', async (m) => {
 });
 addEventListener('blur', unpeek);
 send('ready');
+const zone = () => send('clock', { zone: new Date().getTimezoneOffset() });
+zone(); setInterval(zone, 1800000);

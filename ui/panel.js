@@ -3,7 +3,7 @@ let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text
 const talk = $('#talk'), say = $('#say'), b = orb(44);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
-$('#tools').append(iconBtn('clock', 'Everything the assistant did', () => send('open', { url: 'glasstide://activity/' })), iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
+$('#tools').append(iconBtn('loop', 'Routines', () => send('open', { url: 'glasstide://routines/' })), iconBtn('clock', 'Everything the assistant did', () => send('open', { url: 'glasstide://activity/' })), iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
 
 const model = h('select', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
 const mic = iconBtn('mic', 'Speak', listen, { id: 'mic', type: 'button' }), go = h('button.icon', { id: 'go', title: 'Send' }, icon('up'));
@@ -82,6 +82,12 @@ on('ai_plan', (m) => {
   const box = $('#todo'), kids = steps(m);
   box.hidden = !kids.length; box.replaceChildren(...kids);
   box.querySelector('.now')?.scrollIntoView({ block: 'nearest' });
+});
+// Showing it something once.
+on('routines', (m) => {
+  const box = $('#lesson'); box.hidden = !m.teaching;
+  if (m.teaching) box.replaceChildren(h('b', null, 'Watching what you do'), h('p.soft', null, m.steps.length ? m.steps[m.steps.length - 1] : 'Go ahead and do it once, in this window.'), h('p.faint', null, `${m.steps.length} ${m.steps.length === 1 ? 'step' : 'steps'} so far. Passwords and sealed tabs are left out.`),
+    h('div.rowed', null, h('button.btn.main', { onclick: () => send('open', { url: 'glasstide://routines/?taught' }) }, 'Done'), h('button.btn', { onclick: () => send('teach', { on: false }) }, 'Cancel')));
 });
 // Tasks handed off: one card each, folded to a line until opened.
 const open = new Set();

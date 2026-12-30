@@ -132,6 +132,26 @@
     return true;
   };
   K.scroll = (d) => { scrollBy({ top: d * innerHeight * 0.85, behavior: 'instant' }); return { at: Math.round(scrollY), end: Math.round(document.documentElement.scrollHeight - innerHeight) }; };
+  // While the person teaches a routine: what they click and fill in, never what a password field holds.
+  let lesson = false;
+  const tell = (what, el, more) => { if (lesson) { const f = facts(el); send({ t: 'taught', what, name: f.name, secret: f.secret, ...more }); } };
+  const isField = (el) => el.matches && el.matches(EDIT + ',select');
+  document.addEventListener('click', (e) => {
+    if (!lesson || !e.isTrusted) return;
+    const el = e.composedPath()[0], hit = el.closest && el.closest('a[href],button,summary,label,input,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[onclick]');
+    if (hit && !isField(hit)) tell('click', hit);
+  }, true);
+  document.addEventListener('change', (e) => {
+    const el = e.composedPath()[0];
+    if (!lesson || !e.isTrusted || !isField(el)) return;
+    const f = facts(el);
+    send({ t: 'taught', what: 'type', name: label(el), secret: f.secret, value: f.secret ? '' : el.tagName === 'SELECT' ? el.selectedOptions[0]?.text || '' : String(el.value).slice(0, 300) });
+  }, true);
+  // A field's own name, not what was typed into it.
+  const label = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder || el.title || el.name || 'field').replace(/\s+/g, ' ').trim().slice(0, 90);
+  document.addEventListener('keydown', (e) => { const el = e.composedPath()[0]; if (lesson && e.isTrusted && e.key === 'Enter' && isField(el) && el.tagName !== 'TEXTAREA') { const f = facts(el); send({ t: 'taught', what: 'type', name: label(el), secret: f.secret, value: f.secret ? '' : String(el.value).slice(0, 300) }); send({ t: 'taught', what: 'enter', name: label(el) }); } }, true);
+  K.teach = (on) => { lesson = !!on; };
+
   // Outlines what the assistant is about to use, so the person can see where it is.
   K.mark = (n) => {
     const el = refs[n - 1];

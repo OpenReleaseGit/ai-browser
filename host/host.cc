@@ -1,5 +1,5 @@
 #include <algorithm>
-// Glasstide host: a thin shell around Chromium (CEF). It owns the window and the engine objects and
+// Lume host: a thin shell around Chromium (CEF). It owns the window and the engine objects and
 // turns them into messages. Every decision (what to block, what to open, what to say, what the
 // assistant may do) is made by the Blood core on the other side of bridge.h.
 #include <chrono>
@@ -285,7 +285,7 @@ class SchemeFactory : public CefSchemeHandlerFactory {
     CefURLParts parts;
     CefParseURL(request->GetURL(), parts);
     string host = CefString(&parts.host).ToString(), path = CefString(&parts.path).ToString();
-    // Only a top-level Glasstide page may load Glasstide pages or call the core. A website that tries
+    // Only a top-level Lume page may load Lume pages or call the core. A website that tries
     // (fetch, iframe, image) gets nothing.
     string from = frame ? frame->GetURL().ToString() : "";
     // While a page is still arriving its address can lag behind its first files, so those are served by
@@ -457,7 +457,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       Emit({"signed_in", S(id_), r->GetURL().ToString()});
       return true;
     }
-    // A website may not send a tab to a Glasstide page.
+    // A website may not send a tab to a Lume page.
     string from = f->GetURL().ToString();
     return Internal(r->GetURL().ToString()) &&
            (redirect || !f->IsMain() ||
@@ -563,7 +563,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     return combo != "Esc";
   }
 
-  // context menu: page menus are Chromium's own list plus two Glasstide items
+  // context menu: page menus are Chromium's own list plus two Lume items
   void OnBeforeContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefContextMenuParams> p,
                            CefRefPtr<CefMenuModel> m) override {
     if (!tab()) { if (!p->IsEditable()) m->Clear(); return; }
@@ -677,10 +677,10 @@ class WindowDelegate : public CefWindowDelegate {
  public:
   void OnWindowCreated(CefRefPtr<CefWindow> w) override {
     g.window = w;
-    w->SetTitle("Glasstide");
-    // glasstide.exe is CEF's own starter with Chromium's icon, so the window brings ours.
-    if (auto i = Picture("/brand/glasstide-32.png")) w->SetWindowIcon(i);
-    if (auto i = Picture("/brand/glasstide.png")) w->SetWindowAppIcon(i);
+    w->SetTitle("Lume");
+    // lume.exe is CEF's own starter with Chromium's icon, so the window brings ours.
+    if (auto i = Picture("/brand/lume-32.png")) w->SetWindowIcon(i);
+    if (auto i = Picture("/brand/lume.png")) w->SetWindowAppIcon(i);
     w->SetBackgroundColor(g.bg);
     CefBoxLayoutSettings v;
     v.horizontal = false;
@@ -1034,7 +1034,7 @@ const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect};
 
 // ---- app -------------------------------------------------------------------------------------
 
-class GlasstideApp : public CefApp, public CefBrowserProcessHandler {
+class LumeApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> r) override {
@@ -1063,7 +1063,7 @@ class GlasstideApp : public CefApp, public CefBrowserProcessHandler {
     CefWindow::CreateTopLevelWindow(new WindowDelegate);
   }
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> c, const CefString&) override {
-    if (c->HasSwitch("close-account")) {  // another account's window is about to update Glasstide
+    if (c->HasSwitch("close-account")) {  // another account's window is about to update Lume
       g.install.clear();
       if (g.window) g.window->Close();
       return true;
@@ -1079,13 +1079,13 @@ class GlasstideApp : public CefApp, public CefBrowserProcessHandler {
     return true;
   }
  private:
-  IMPLEMENT_REFCOUNTING(GlasstideApp);
+  IMPLEMENT_REFCOUNTING(LumeApp);
 };
 
 }  // namespace
 
-int GlasstideRun(const CefMainArgs& args, void* sandbox) {
-  CefRefPtr<GlasstideApp> app = new GlasstideApp;
+int LumeRun(const CefMainArgs& args, void* sandbox) {
+  CefRefPtr<LumeApp> app = new LumeApp;
   int code = CefExecuteProcess(args, app, sandbox);
   if (code >= 0) return code;
 
@@ -1097,7 +1097,8 @@ int GlasstideRun(const CefMainArgs& args, void* sandbox) {
 #endif
   string dir = ExeDir();
   g.root = cl->HasSwitch("profile") ? cl->GetSwitchValue("profile").ToString() : DataDir();
-  for (auto s : {"profile", "ui", "update-feed"})
+  g.pass.push_back("--profile=" + g.root);  // said outright, so that no window goes looking for old folders
+  for (auto s : {"ui", "update-feed"})
     if (cl->HasSwitch(s)) g.pass.push_back("--" + string(s) + "=" + cl->GetSwitchValue(s).ToString());
   if (cl->HasSwitch("no-sandbox")) g.pass.push_back("--no-sandbox");
   std::vector<string> more;
@@ -1135,7 +1136,7 @@ int GlasstideRun(const CefMainArgs& args, void* sandbox) {
   auto bind = reinterpret_cast<void (*)(uint64_t)>(CoreSymbol("kl_bind"));
   auto core = reinterpret_cast<void (*)()>(CoreSymbol("kl_core"));
   auto filter = reinterpret_cast<void (*)()>(CoreSymbol("kl_filter"));
-  if (!bind || !core || !filter) { fprintf(stderr, "glasstide: the core library is missing\n"); return 2; }
+  if (!bind || !core || !filter) { fprintf(stderr, "lume: the core library is missing\n"); return 2; }
   bind(reinterpret_cast<uint64_t>(&kApi));
   std::thread ct([core] { core(); }), ft([filter] { filter(); });
   CefRunMessageLoop();

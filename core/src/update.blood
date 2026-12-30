@@ -1,4 +1,4 @@
-/// Keeps Glasstide up to date. It looks for a newer release every hour, downloads the installer in the
+/// Keeps Lume up to date. It looks for a newer release every hour, downloads the installer in the
 /// background, and uses it only when its SHA-256 matches the one published with the release.
 namespace glasstide.update
 
@@ -57,13 +57,13 @@ pub fn read_news(text: str, testing: bool) -> Result<Update, str> {
     let u = Update { version: glasstide.json.get(v, "version"), url: glasstide.json.get(v, "url"), sha: glasstide.json.get(v, "sha256"), size: glasstide.json.int(v, "size") }
     if numbers(u.version).len() == 0 { return .Err("The update information could not be read.") }
     if u.sha.len() != 64 || !lower_hex(u.sha) { return .Err("The update came without a proper SHA-256.") }
-    if !testing && u.url != "$HOME/download/v${u.version}/GlasstideSetup.exe" { return .Err("The update pointed somewhere it should not.") }
+    if !testing && u.url != "$HOME/download/v${u.version}/LumeSetup.exe" && u.url != "$HOME/download/v${u.version}/GlasstideSetup.exe" { return .Err("The update pointed somewhere it should not.") }
     if u.size < 1 || u.size > 1000000000 { return .Err("The update has an impossible size.") }
     .Ok(u)
 }
 
 priv fn folder(a: glasstide.app.App) -> str { "${a.root}/update" }
-priv fn file(a: glasstide.app.App) -> str { "${folder(a)}/GlasstideSetup.exe" }
+priv fn file(a: glasstide.app.App) -> str { "${folder(a)}/LumeSetup.exe" }
 
 pub fn start(mut a: glasstide.app.App, feed: str) needs { glasstide.app.Live } {
     let mine = (std.sys.Fs.read_text("${a.ui}/version.txt") ?? "").trim()
@@ -167,7 +167,7 @@ pub fn landed(mut a: glasstide.app.App, status: i64) needs { glasstide.app.Live 
     ready(mut a)
 }
 
-/// Quitting now installs it. `apply` does that at once and opens Glasstide again.
+/// Quitting now installs it. `apply` does that at once and opens Lume again.
 priv fn ready(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     glasstide.bridge.send(["install", file(a), "0"])
     say(mut a, "ready", "")
@@ -232,7 +232,7 @@ test "versions compare by number, not by letter" {
 
 test "an update is refused unless it says exactly what it is" {
     let sha = "ab".repeat(32)
-    let good = "{\"version\":\"0.1.9\",\"sha256\":\"$sha\",\"size\":140,\"url\":\"$HOME/download/v0.1.9/GlasstideSetup.exe\"}"
+    let good = "{\"version\":\"0.1.9\",\"sha256\":\"$sha\",\"size\":140,\"url\":\"$HOME/download/v0.1.9/LumeSetup.exe\"}"
     assert read_news(good, false).is_ok()
     assert read_news(good.replace(sha, "ab"), false).is_err()
     assert read_news(good.replace(sha, "AB".repeat(32)), false).is_err()

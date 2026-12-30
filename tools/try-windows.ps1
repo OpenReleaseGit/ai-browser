@@ -1,4 +1,4 @@
-# Opens a built Glasstide on a few pages, saves a picture of each, and fails if it does not stay open.
+# Opens a built Lume on a few pages, saves a picture of each, and fails if it does not stay open.
 param([string]$Dir = "build\windows", [string]$Shots = "build\shots")
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
@@ -9,10 +9,10 @@ $bad = 0
 foreach ($name in $pages.Keys) {
   $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-$name"
   $a = @("--profile=$($prof.Replace('\','/'))"); if ($pages[$name]) { $a += $pages[$name] }
-  $p = Start-Process "$Dir\glasstide.exe" -ArgumentList $a -PassThru
+  $p = Start-Process "$Dir\lume.exe" -ArgumentList $a -PassThru
   for ($i = 0; $i -lt 10 -and !$p.HasExited; $i++) { Start-Sleep 1 }
   $p.Refresh()
-  $all = @(Get-Process glasstide -ErrorAction SilentlyContinue)
+  $all = @(Get-Process lume -ErrorAction SilentlyContinue)
   $open = !$p.HasExited -and $p.MainWindowHandle -ne 0
   $mb = [int](($all | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB)
   Write-Host "$name`: open=$open processes=$($all.Count) memory=${mb}MB title='$($p.MainWindowTitle)' exit=$($p.HasExited ? $p.ExitCode : '-')"
@@ -25,7 +25,7 @@ foreach ($name in $pages.Keys) {
   if (!$open) { $bad++ }
   elseif (!(Test-Path "$prof\session.json")) { Write-Host "  the core did not start"; $bad++ }
   if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
-  Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
 }
 # Tabs, worked the way a person does: open, type, switch, look at them all, close.
@@ -36,7 +36,7 @@ function Snap($name) {
   $b.Save("$Shots\$name.png")
 }
 $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-tabs"
-$p = Start-Process "$Dir\glasstide.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
+$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
 Start-Sleep 9
 $shell = New-Object -ComObject WScript.Shell
 function Keys($k, $ms = 350) {
@@ -67,14 +67,14 @@ for ($i = 0; $i -lt 6; $i++) { Keys "^t" 80 }; for ($i = 0; $i -lt 6; $i++) { Ke
 Check "opened and closed six quickly" 4
 Snap "after"
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
-Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 # Two accounts at once: separate folders and windows, and closing one leaves the other alone.
-$prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-accounts"; $second = "$prof\accounts\a0000beef"
+$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-accounts"; $second = "$prof\accounts\a0000beef"
 New-Item -ItemType Directory -Force $second | Out-Null
 $root = "--profile=$($prof.Replace('\','/'))"
 function Expect($what, $ok) { Write-Host "$what`: $ok"; if (!$ok) { $script:bad++ } }
-$p = Start-Process "$Dir\glasstide.exe" -ArgumentList $root, "https://example.com/" -PassThru
-$q = Start-Process "$Dir\glasstide.exe" -ArgumentList $root, "--account=a0000beef", "https://example.org/" -PassThru
+$p = Start-Process "$Dir\lume.exe" -ArgumentList $root, "https://example.com/" -PassThru
+$q = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "https://example.org/" -PassThru
 Start-Sleep 12; $p.Refresh(); $q.Refresh()
 Expect "two accounts, two windows" (!$p.HasExited -and !$q.HasExited -and $p.MainWindowHandle -ne 0 -and $q.MainWindowHandle -ne 0)
 Expect "each has its own tabs" ("$(Get-Content "$prof\session.json" -Raw)" -like "*example.com*" -and "$(Get-Content "$second\session.json" -Raw)" -like "*example.org*")
@@ -82,17 +82,17 @@ Expect "each has its own cookies" ((Test-Path "$prof\engine\Default") -and (Test
 Expect "the taskbar tells them apart" ($p.MainWindowTitle -ne $q.MainWindowTitle)
 Write-Host "  titles: '$($p.MainWindowTitle)' and '$($q.MainWindowTitle)'"
 Keys "^+m" 1500; Snap "accounts"; Keys "{ESC}"
-$n = Start-Process "$Dir\glasstide.exe" -ArgumentList $root, "--account=a0000beef", "https://example.net/" -PassThru
+$n = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "https://example.net/" -PassThru
 Expect "opening an open account hands over" ($n.WaitForExit(8000)); Start-Sleep 7
 Expect "and its page lands there" ("$(Get-Content "$second\session.json" -Raw)" -like "*example.net*")
-$n = Start-Process "$Dir\glasstide.exe" -ArgumentList $root, "--account=a0000beef", "--close-account" -PassThru
+$n = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "--close-account" -PassThru
 Expect "one closes when asked" ($q.WaitForExit(10000)); $p.Refresh()
 Expect "the other stays open" (!$p.HasExited -and $p.MainWindowHandle -ne 0)
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; Expect "and closes by itself" ($p.WaitForExit(8000)) }
-Get-Process glasstide -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
 if ($bad -and (Test-Path $cdb)) {
   # Where it fell over.
-  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\glasstide.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
+  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\lume.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
 }
 if ($bad) { throw "$bad problems in $($pages.Count) runs" }

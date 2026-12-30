@@ -1,4 +1,4 @@
-# Builds Glasstide for Windows into build\windows. Needs clang-cl, cmake and ninja in a Visual Studio
+# Builds Glasstide for Windows into build\windows. Needs cl, lld-link, cmake and ninja in a Visual Studio
 # x64 developer prompt, and Blood on PATH. -Cef is an unpacked CEF binary distribution.
 param([Parameter(Mandatory)][string]$Cef, [string]$Out = "build\windows", [string]$Version = "")
 $ErrorActionPreference = "Stop"
@@ -9,8 +9,9 @@ New-Item -ItemType Directory -Force $Out, build\obj | Out-Null
 $Out = (Resolve-Path $Out).Path
 
 $flags = "/nologo", "/std:c++20", "/O2", "/Z7", "/MT", "/EHsc", "/W3", "/DNDEBUG", "/DNOMINMAX", "/DUNICODE", "/D_UNICODE", "/D_WIN32_WINNT=0x0A00", "/I$Cef"
-clang-cl @flags /c host\host.cc /Fobuild\obj\host.obj
-clang-cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
+# The same compiler as the CEF wrapper below: clang passes CefRefPtr in a register and cl does not.
+cl @flags /c host\host.cc /Fobuild\obj\host.obj
+cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
 
 # Any 64-bit processor, not only those with AVX2.
 $env:BLOOD_CPU = "x86-64"

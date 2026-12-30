@@ -115,10 +115,15 @@ static std::mutex tor_mu;
 static HANDLE tor = nullptr;
 void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended) {
   StopTor();
-  std::wstring line = L"\"" + W(exe) + L"\" -f \"" + W(settings) + L"\" --__OwningControllerProcess " + std::to_wstring(GetCurrentProcessId());
+  // Tor reads its command line in the old code page, so the one full path it gets is a short, plain one.
+  const std::wstring lists = W(exe.substr(0, exe.rfind('/'))), folder = W(settings.substr(0, settings.rfind('/')));
+  wchar_t brief[MAX_PATH];
+  const DWORD got = GetShortPathNameW(lists.c_str(), brief, MAX_PATH);
+  const std::wstring dir = got && got < MAX_PATH ? brief : lists;
+  std::wstring line = L"\"" + W(exe) + L"\" -f torrc --GeoIPFile \"" + dir + L"/geoip\" --GeoIPv6File \"" + dir + L"/geoip6\" --__OwningControllerProcess " + std::to_wstring(GetCurrentProcessId());
   STARTUPINFOW si = {sizeof si};
   PROCESS_INFORMATION pi = {};
-  if (!CreateProcessW(W(exe).c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) { ended(); return; }
+  if (!CreateProcessW(W(exe).c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, folder.c_str(), &si, &pi)) { ended(); return; }
   CloseHandle(pi.hThread);
   HANDLE wait = nullptr;
   DuplicateHandle(GetCurrentProcess(), pi.hProcess, GetCurrentProcess(), &wait, SYNCHRONIZE, FALSE, 0);

@@ -17,6 +17,7 @@ void Hush();
 void MarkRunning();  // lets the installer see that a copy is open
 void RunInstaller(const std::string& path, bool reopen);
 // One Tor process at a time. It also ends when this process does. `ended` comes from another thread.
+// It runs in the folder of `settings`, and finds its country lists beside `exe`.
 void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended);
 void StopTor();
 void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address

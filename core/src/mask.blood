@@ -289,7 +289,7 @@ priv fn run(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let _ = try std.sys.Fs.remove("${a.data}/tor/log.txt")
     a.mask.land = place_of(a.settings.get("mask.place")).land
     let port = tor_port(mut a)
-    a.write("tor/torrc", torrc(a.data, dir, port, a.mask.land))
+    a.write("tor/torrc", torrc(port, a.mask.land))
     a.mask.state = "starting"
     a.mask.since = glasstide.app.now_ms()
     a.mask.tries += 1
@@ -297,8 +297,10 @@ priv fn run(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     tell(a)
 }
 
-pub fn torrc(data: str, dir: str, port: u64, land: str) -> str {
-    let t = "ClientOnly 1\nAvoidDiskWrites 1\nDataDirectory \"$data/tor\"\nLog notice file \"$data/tor/log.txt\"\nGeoIPFile \"$dir/geoip\"\nGeoIPv6File \"$dir/geoip6\"\n"
+/// Paths are relative to the folder this file is in: Tor cannot open a full path with letters outside the
+/// computer's old code page, as in many user names.
+pub fn torrc(port: u64, land: str) -> str {
+    let t = "ClientOnly 1\nAvoidDiskWrites 1\nDataDirectory .\nLog notice file log.txt\n"
     // Two ports never share a path through the network, so two identities cannot be matched by address.
     for i in 0..PORTS { t.push("SocksPort 127.0.0.1:${port + i} IsolateDestAddr\n") }
     if !land.is_empty() { t.push("ExitNodes {$land}\nStrictNodes 1\n") }
@@ -393,7 +395,7 @@ test "every place can be chosen, and Tor's words are understood" {
     for p in places() { assert PLACES.contains("${p.id}=") }
     std.r#test.assert_eq("count", places().len(), PLACES.split("|").len())
     assert progress("x Bootstrapped 5% (conn): a\ny Bootstrapped 45% (load): b\n") == 45 && progress("") == 0 && progress("Bootstrapped 100% (done): Done") == 100
-    assert torrc("/d", "/t", 9000, "de").contains("ExitNodes {de}\nStrictNodes 1") && !torrc("/d", "/t", 9000, "").contains("ExitNodes")
+    assert torrc(9000, "de").contains("ExitNodes {de}\nStrictNodes 1") && !torrc(9000, "").contains("ExitNodes")
 }
 
 test "brands follow Chrome's own order" {

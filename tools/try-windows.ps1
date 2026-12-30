@@ -68,28 +68,42 @@ Check "opened and closed six quickly" 4
 Snap "after"
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+if ($bad -and (Test-Path $cdb)) {
+  # Where it fell over.
+  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\lume.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
+}
 # Masked tabs on the real Tor network. Trouble on the way there is reported, not held against the build.
 $prof = Join-Path ([IO.Path]::GetTempPath()) "lume-mask"
-$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
+$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "https://example.com/" -PassThru
+# What a tab says, read through the engine's own port, which only this test opens.
+function Page($like, $js) {
+  try {
+    $t = Invoke-RestMethod http://127.0.0.1:9333/json -TimeoutSec 5 | Where-Object { $_.type -eq "page" -and $_.url -like $like } | Select-Object -First 1
+    if (!$t) { return "" }
+    $w = [Net.WebSockets.ClientWebSocket]::new(); $cut = [Threading.CancellationTokenSource]::new(8000).Token
+    $w.ConnectAsync($t.webSocketDebuggerUrl, $cut).Wait()
+    $w.SendAsync([Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json)), "Text", $true, $cut).Wait()
+    $buf = [byte[]]::new(65536); $n = 0
+    do { $r = $w.ReceiveAsync([ArraySegment[byte]]::new($buf, $n, $buf.Length - $n), $cut).Result; $n += $r.Count } until ($r.EndOfMessage)
+    $w.Dispose()
+    ([Text.Encoding]::UTF8.GetString($buf, 0, $n) | ConvertFrom-Json).result.result.value
+  } catch { "could not read: $_" }
+}
+$say = "document.title + ' | ' + location.href + ' | ' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 400)"
 Start-Sleep 9
 Keys "^+k" 2500; Snap "mask-new"
 if (!(Get-Process tor -ErrorAction SilentlyContinue)) { Write-Host "Tor did not start"; $bad++ }
 Keys "^l" 500; Keys "check.torproject.org" 500; Keys "{ENTER}" 1500; Snap "mask-connecting"
 for ($i = 0; $i -lt 90 -and "$(Get-Content "$prof\tor\log.txt" -Raw -ErrorAction SilentlyContinue)" -notlike "*100%*"; $i++) { Start-Sleep 1 }
 Write-Host "Tor after $i s:"; Get-Content "$prof\tor\log.txt" -ErrorAction SilentlyContinue | Select-Object -Last 8
-Start-Sleep 25; Snap "mask-check"
-$p.Refresh(); Write-Host "  title: $($p.MainWindowTitle)"
-Keys "^l" 500; Keys "www.reddit.com" 500; Keys "{ENTER}" 40000; Snap "mask-reddit"
-$p.Refresh(); Write-Host "  title: $($p.MainWindowTitle)"
+Start-Sleep 25; Snap "mask-check"; Write-Host "  tor project: $(Page "*torproject*" $say)"
+Write-Host "  machine: $(Page "*torproject*" "[navigator.userAgent, navigator.platform, navigator.hardwareConcurrency, navigator.deviceMemory, screen.width, screen.height, Intl.DateTimeFormat().resolvedOptions().timeZone, navigator.languages].join(', ')")"
+Keys "^l" 500; Keys "www.reddit.com" 500; Keys "{ENTER}" 40000; Snap "mask-reddit"; Write-Host "  reddit: $(Page "*reddit*" $say)"
 if ("$(Get-Content "$prof\session.json", "$prof\history*" -Raw -ErrorAction SilentlyContinue)" -match "torproject|reddit") { Write-Host "a masked tab was written down"; $bad++ }
 if ($p.HasExited) { Write-Host "masked tabs closed the browser"; $bad++ }
 else { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Start-Sleep 3
 if (Get-Process tor -ErrorAction SilentlyContinue) { Write-Host "Tor was left running"; $bad++ }
 Get-Process lume, tor -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-$cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
-if ($bad -and (Test-Path $cdb)) {
-  # Where it fell over.
-  & $cdb -y "$((Resolve-Path build\obj).Path);$Dir" -g -G -c ".lines;.ecxr;kn 40;r;lm;q" "$Dir\lume.exe" "--profile=$([IO.Path]::GetTempPath().Replace('\','/'))glasstide-cdb" | Select-Object -Last 120
-}
 if ($bad) { throw "$bad problems in $($pages.Count) runs" }

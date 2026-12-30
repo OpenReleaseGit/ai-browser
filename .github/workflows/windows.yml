@@ -70,6 +70,7 @@ jobs:
           blood --version
           tools\build-windows.ps1 -Cef build\sdk -Tor build\tor -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Open it on a few pages
+        timeout-minutes: 20
         run: tools\try-windows.ps1
       - name: Keep the pictures
         if: always()

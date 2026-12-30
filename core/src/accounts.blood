@@ -96,7 +96,7 @@ pub fn add(mut a: glasstide.app.App, name: str, color: str) needs { glasstide.ap
     refresh(mut a)
     let n = clean_name(name)
     if n.is_empty() { return }
-    if a.accounts.len() >= MOST { tell(a, "That is as many accounts as Glasstide keeps."); return }
+    if a.accounts.len() >= MOST { tell(a, "That is the most accounts you can have."); return }
     let dice: Vec<u8> = std.sys.Random.bytes(4) ?? []
     let id = "a${std.enc.hex_str(dice)}"
     if !is_id(id) || a.accounts.find_index({ x => x.id == id }).is_some() { return }

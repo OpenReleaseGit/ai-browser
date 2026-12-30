@@ -101,7 +101,7 @@ pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 }
 
 pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live } {
-    if !a.lead { say(mut a, "failed", "Another open Glasstide window is looking after updates. Check there."); return }
+    if !a.lead { say(mut a, "failed", "Another account's window is looking after updates. Check there."); return }
     a.update.asked = asked || a.update.asked
     if a.update.state == "checking" || a.update.state == "loading" { return }
     a.update.checked_at = glasstide.app.wall_s()

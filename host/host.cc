@@ -851,8 +851,10 @@ void Run(Msg m) {
     }
     if (!g.overlay) return;
     g.overlay->SetBounds(CefRect(static_cast<int>(N(arg(1))), static_cast<int>(N(arg(2))), w, static_cast<int>(N(arg(4)))));
-    if (arg(5) == "1") g.pop->RequestFocus();
+    if (arg(5) == "1" && g.focused != kPop) g.pop->RequestFocus();
   } else if (c == "focus_ui") {
+    // Asking again for a keyboard it has would drop keys on the way.
+    if (arg(1) == "pop" && g.focused == kPop) return;
     if (auto v = SurfaceView(arg(1))) { if (g.focused == kPop) g.window->Activate(); v->RequestFocus(); }
   } else if (c == "win") {
     if (!g.window) return;

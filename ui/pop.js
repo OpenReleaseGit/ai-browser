@@ -104,16 +104,19 @@ const bar = omni(url, $('#list'), {
   },
 });
 url.addEventListener('input', () => {
-  if (kind || catching || holding) { typing = true; return; }
-  // The new tab page has the box now. A key that still landed here goes after it.
-  send('caught_all', { text: url.value }); url.value = '';
+  if (!kind && !catching && !holding) { setTimeout(() => { if (!kind && !catching && !holding) url.value = ''; }, 400); return; }  // the shortcut's own message may still be on its way
+  typing = true;
+  if (catching && ready) open();
 });
-let catching = false, holding = 0;
+let catching = false, ready = false, holding = 0;
 // The host gives this page the keyboard the moment a shortcut is pressed; what follows says what it was for.
-on('hold', () => { if (kind) return; holding = setTimeout(() => { holding = 0; url.value = ''; typing = false; }, 3000); url.value = ''; url.focus(); });
+on('hold', () => { if (kind) return; holding = setTimeout(() => { holding = 0; url.value = ''; typing = false; }, 3000); url.focus(); });
 const unhold = () => { clearTimeout(holding); holding = 0; };
-on('catch', () => { catching = true; if (!holding) url.value = ''; unhold(); url.focus(); });
-on('let_go', () => { catching = false; send('caught_all', { text: url.value }); url.value = ''; typing = false; first = ''; bar.reset(); });
+on('catch', () => { catching = true; ready = false; unhold(); url.focus(); });
+// Handing the keyboard to the page mid-word loses letters. So this box keeps it, unseen, and appears
+// over the new tab page's own box with the first letter.
+const open = () => { catching = false; send('command', { keep: true }); };
+on('let_go', () => { ready = true; if (url.value) open(); });
 
 // ---- every tab at once ----
 let gridQ = '';
@@ -146,7 +149,7 @@ const pictures = new Map();
 on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
-  clearTimeout(timer);
+  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'terms' && m.kind !== 'peek') catching = false;
   if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
   at = m.id || 0; kind = m.kind;
   document.body.className = 'glass ' + (kind === 'command' ? 'command' : kind === 'grid' ? 'grid' : 'menu');
@@ -159,7 +162,7 @@ on('pop_closed', () => {
   kind = ''; clearTimeout(timer); box.replaceChildren(); $('#all').replaceChildren(); document.body.className = 'glass';
   if (!catching && !holding) { url.value = ''; typing = false; bar.reset(); }
 });
-addEventListener('blur', () => { if (!catching && !holding) send('pop_blur'); });
+addEventListener('blur', () => { if (catching) setTimeout(() => { if (catching && !document.hasFocus()) { catching = false; url.value = ''; typing = false; } }, 250); else if (!holding) send('pop_blur'); });
 addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); send('focus_page'); } });
 url.focus();
 send('ready');

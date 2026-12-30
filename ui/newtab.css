@@ -1,12 +1,13 @@
 /* The horizon crosses the page at one height at any size: you search in the sky, your apps float on the water. */
 body { overflow: hidden; background: #07080c; user-select: none; --hz: 58vh; --aw: max(100vw, 172vh); }
-#art { position: fixed; inset: 0; background: center calc(var(--hz) - var(--aw) * .415) / var(--aw) auto no-repeat; mask-image: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
+#art { position: fixed; inset: 0; background: center calc(var(--hz) - var(--aw) * .415) / var(--aw) auto no-repeat; }
+#art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#07080c, #07080c00 22%, #07080c00 78%, #07080c); }
 main { position: absolute; left: 0; right: 0; bottom: calc(100vh - var(--hz) + 7vh); display: flex; flex-direction: column; align-items: center; z-index: 3; }
 time { display: flex; gap: 14px; font-weight: 500; font-size: 15px; color: var(--soft); margin-bottom: 20px; font-variant-numeric: tabular-nums; }
 #ask { width: min(660px, calc(100vw - 48px)); position: relative; height: 60px; }
 #box { border-radius: 30px; background: #0b0d13e6; box-shadow: 0 0 0 1px #ffffff24, 0 24px 60px -18px #000; transition: box-shadow .2s; }
-#ask:focus-within #box { box-shadow: 0 0 0 1px #ffffff4a, 0 14px 60px -14px #ff6a3d30, 0 -6px 60px -20px #6fd3ff40; }
-#ask.full #box { border-radius: 24px 24px 0 0; } #list { background: #0b0d13; border-radius: 0 0 24px 24px; box-shadow: 0 0 0 1px #ffffff24, 0 30px 70px -10px #000; position: absolute; left: 0; right: 0; clip-path: inset(0 -80px -120px -80px); }
+#ask:focus-within #box, body.lent #box { box-shadow: 0 0 0 1px #ffffff4a, 0 14px 60px -14px #ff6a3d30, 0 -6px 60px -20px #6fd3ff40; }
+body.lent #box::before { content: ""; position: absolute; left: 53px; top: 19px; width: 1.5px; height: 22px; background: var(--ink); } #ask.full #box { border-radius: 24px 24px 0 0; } #list { background: #0b0d13; border-radius: 0 0 24px 24px; box-shadow: 0 0 0 1px #ffffff24, 0 30px 70px -10px #000; position: absolute; left: 0; right: 0; clip-path: inset(0 -80px -120px -80px); }
 section { position: absolute; left: 0; right: 0; top: calc(var(--hz) + 11vh); display: grid; justify-items: center; gap: 2.6vh; transition: opacity .15s; } body.typing section { opacity: .12; pointer-events: none; }
 #apps { display: grid; grid-template-columns: repeat(12, 72px); gap: 2px; }
 #apps button { padding: 12px 0 10px; border-radius: 20px; display: grid; justify-items: center; gap: 10px; font-size: 12px; color: var(--soft); }

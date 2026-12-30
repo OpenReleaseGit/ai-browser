@@ -308,9 +308,9 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+N" => new_tab(mut a, true)
         "C+W" => a.close(id)
         "CS+T" => reopen(mut a)
-        "C+L" | "F6" => command(mut a, true)
+        "C+L" | "F6" => command(mut a, true, true)
         "C+E" => toggle_panel(mut a)
-        "C+K" => command(mut a, false)
+        "C+K" => command(mut a, false, true)
         "CS+A" => all_tabs(mut a)
         "C+R" | "F5" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
@@ -344,10 +344,10 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
 }
 
 /// The command bar: one box in the middle of the window for addresses, searches, tabs and actions.
-priv fn command(mut a: glasstide.app.App, address: bool) needs { glasstide.app.Live } {
+priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { glasstide.app.Live } {
     if a.pop == "command" { a.close_pop(); return }
     let w = std.num.min(724, a.window_w - 24)
-    open_pop(mut a, "command", (a.window_w - w) / 2, std.num.clamp(a.window_h / 9, 8, 120), w, true)
+    open_pop(mut a, "command", (a.window_w - w) / 2, std.num.clamp(a.window_h / 9, 8, 120), w, focus)
     a.pop_h = 90
     place_pop(a, false)
     glasstide.app.to_page("pop", state(a))
@@ -458,18 +458,21 @@ priv fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glassti
     let id = if m.contains("id") { glasstide.json.int(m, "id").to_u64() } else { a.active }
     let tab = if who.starts_with("tab:") { glasstide.app.id_of(who[4..who.len()]) } else { a.active }
     match glasstide.json.get(m, "t") {
-        "ready" => { greet(mut a, who); if a.catching && who.starts_with("tab:") && tab == a.active { a.catching = false; glasstide.app.to_page("pop", "{\"t\":\"let_go\"}") }; if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
+        "ready" => { greet(mut a, who); if a.catching && who.starts_with("tab:") && tab == a.active { a.catching = false; glasstide.app.to_page("pop", "{\"t\":\"let_go\"}"); glasstide.app.to_page(who, "{\"t\":\"lent\"}") }; if who == "panel" { a.panel_ready = true; glasstide.helper.ai_state(a); if !a.ai.heard.is_empty() { glasstide.app.to_page("panel", a.ai.heard); a.ai.heard = "" }; glasstide.helper.ask_waiting(mut a) }; if who == "pop" && a.pop == "permission" { show_ask(mut a) } }
         "open" => { let u = glasstide.addr.from_input(g, glasstide.memory.engine(a)); let _ = a.open(u, !glasstide.json.yes(m, "background"), glasstide.json.yes(m, "sealed"), 0) }
         "go" => { a.close_pop(); let u = glasstide.addr.from_input(glasstide.json.get(m, "text"), glasstide.memory.engine(a)); a.go(tab, u); glasstide.bridge.send(["focus", glasstide.app.n(tab)]) }
         "focus_page" => glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
         "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
-        "caught_all" => if a.current().starts_with("glasstide://newtab") {
-            glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
-            let o = glasstide.json.Obj.of("caught")
-            o.text("text", glasstide.json.get(m, "text"))
-            glasstide.app.to_page("tab:${a.active}", o.end())
+        "command" => {
+            command(mut a, glasstide.json.yes(m, "url"), !glasstide.json.yes(m, "keep"))
+            if glasstide.json.yes(m, "keep") && a.pop == "command" {
+                // Exactly over the new tab page's own box.
+                a.pop_w = std.num.min(684, a.window_w - 24)
+                a.pop_x = (a.window_w - a.pop_w) / 2
+                a.pop_y = std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h)
+                place_pop(a, false)
+            }
         }
-        "command" => command(mut a, glasstide.json.yes(m, "url"))
         "grid" => all_tabs(mut a)
         "peek" => if (a.pop.is_empty() || a.pop == "peek") && a.at(id) is .Some(i) {
             if a.pop.is_empty() { open_pop(mut a, "peek", glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), false) }

@@ -53,7 +53,7 @@ function Check($what, $want) {
 foreach ($u in "example.org", "www.google.com", "example.net", "policies.google.com/terms", "example.com/five") { Keys "^t" 60; Keys "$u" 300; Keys "{ENTER}" 1500 }
 Check "opened five tabs" 6
 # Keys typed the instant a tab opens must all arrive.
-foreach ($u in "example.org", "policies.google.com/terms", "example.com/five") { if ("$(Get-Content "$prof\session.json" -Raw)" -notlike "*$u*") { Write-Host "  lost typing: $u"; $bad++ } }
+foreach ($u in "example.org", "www.google.com", "example.net", "policies.google.com/terms", "example.com/five") { if ("$(Get-Content "$prof\session.json" -Raw)" -notlike "*$u*") { Write-Host "  lost typing: $u"; $bad++ } }
 for ($i = 0; $i -lt 14; $i++) { Keys "^{TAB}" 90 }
 Keys "^2" 900; Keys "^3" 1200; Snap "tabs"
 Keys "^l" 900; Snap "command"; Keys "{ESC}"

@@ -22,9 +22,9 @@ on('state', (m) => {
   $('#mine').replaceChildren(...m.marks.slice(0, 8).map((k) => h('button', { title: k.url, onclick: open(k.url), onauxclick: open(k.url) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
   $('#links').replaceChildren(h('button', { onclick: () => send('open', { url: 'glasstide://shield/' }) }, icon('shield'), m.total ? `${count(m.total)} threats and trackers stopped` : 'Threat monitor is on'));
 });
-// Keys pressed while the page was still opening, and typing with nothing selected, land in the box.
-let got = 0;
-on('caught', (m) => { url.focus(); if (m.text) { url.value = url.value.slice(0, got) + m.text + url.value.slice(got); got += m.text.length; url.setSelectionRange(9999, 9999); url.dispatchEvent(new Event('input')); } });
+// A tab opened from the keyboard is typed into through the command bar, which sits exactly over this box.
+on('lent', () => { if (!document.hasFocus()) document.body.classList.add('lent'); });
+addEventListener('focus', () => { document.body.classList.remove('lent'); url.focus(); });
 addEventListener('keydown', (e) => { if (document.activeElement !== url && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) url.focus(); if (e.key === 'Escape') { url.value = ''; url.dispatchEvent(new Event('input')); } });
 url.focus();
 send('ready');

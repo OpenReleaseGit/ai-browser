@@ -11,6 +11,8 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 .site:hover, .star:hover { background: var(--hover); color: var(--ink); } .site svg.i { width: 16px; height: 16px; } .masked .site { color: #c3b0ff; }
 .site.warn { color: var(--warn); background: var(--warn-soft); } .site.bad { color: var(--bad); background: var(--bad-soft); }
 .addr { flex: 1; min-width: 0; height: 100%; padding: 0 2px; text-align: center; font-size: 13.500px; color: var(--faint); cursor: text; } .addr b { font-weight: 550; color: var(--ink); } .own .addr { padding-right: 30px; }
+/* At rest only the site's name shows. The rest of the address and the buttons come with the pointer. */
+.path, .star:not(.on) { opacity: 0; } #capsule:hover .path, #capsule:hover .star, .star:focus-visible { opacity: 1; } .path { display: none; } #capsule:hover .path { display: inline; } .moves .star { transition: opacity .12s; } .star.link { margin-left: -2px; } #capsule:not(.own) .addr { padding-left: 28px; }
 .star { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--faint); } .star[hidden] { display: none; } .star svg { width: 16px; height: 16px; } .star.on { color: var(--accent); } .star.on svg { fill: currentColor; }
 
 /* The tabs. bar.js gives each its place; the row scrolls once names would no longer fit. */

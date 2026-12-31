@@ -36,9 +36,10 @@ $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('wi
 // ---- the address ----
 const site = h('button.site', { title: 'About this site', onclick: pop('site', 330) });
 const star = h('button.star', { onclick: () => send('mark') }, icon('star'));
+const link = h('button.star.link', { title: 'Copy link', onclick: () => { copy(place(here())); link.replaceChildren(icon('check')); setTimeout(() => link.replaceChildren(icon('copy')), 1400); } }, icon('copy'));
 const addr = h('button.addr.cut', { 'aria-label': 'Address and search (Ctrl+L)', onclick: () => { unpeek(); send('command', { url: true }); } });
 const capsule = $('#capsule');
-capsule.append(site, addr, star);
+capsule.append(site, addr, link, star);
 /** In the exact middle of the window, as wide as the buttons on either side allow. */
 function seat() {
   const l = $('#left').getBoundingClientRect().right + 10, r = $('#right').getBoundingClientRect().left - 10, mid = innerWidth / 2;
@@ -102,7 +103,7 @@ function drawChip(g) {
 }
 
 // ---- where each tab goes ----
-const GAP = 3, WIDE = 220, LEAST = 116, PIN = 38, ADDR = 640;
+const GAP = 3, WIDE = 220, LEAST = 116, PIN = 38, ADDR = 480;
 let spots = new Map(), wide = WIDE, held = false, room = 0;
 /** What the row shows, in order: tabs, and before the first tab of a group its name. */
 function row() {
@@ -275,11 +276,11 @@ function drawAddress(t) {
   capsule.classList.toggle('own', own); capsule.classList.toggle('masked', !!t.masked);
   if (capsule._key !== key) {
     capsule._key = key;
-    addr.replaceChildren(...nice(t)); addr.title = own ? '' : at;
+    const words = nice(t); addr.replaceChildren(...(at.startsWith('glasstide://newtab') || !at ? [h('span', null, 'Search or type an address')] : words.length > 1 && words[1] ? [words[0], h('span.path', null, words[1])] : words)); addr.title = own ? '' : at;
     site.className = 'site' + (s.risk >= 70 ? ' bad' : risk || http ? ' warn' : '');
     site.replaceChildren(icon(lock), ...(risk ? ['Be careful'] : http ? ['Not secure'] : t.masked ? ['Masked'] : []));
   }
-  star.hidden = own; star.classList.toggle('on', !!s.marked); star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
+  link.hidden = star.hidden = own; star.classList.toggle('on', !!s.marked); star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
 }
 /** Lights the open tab. */
 function shine() {

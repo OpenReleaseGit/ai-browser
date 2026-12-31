@@ -31,6 +31,7 @@ function h(tag, props, ...kids) {
 }
 
 const ICONS = {
+  globe: 'M12 20a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM4 12h16M12 4c5 5 5 11 0 16M12 4c-5 5-5 11 0 16',
   back: 'M15 5l-7 7 7 7', fwd: 'M9 5l7 7-7 7', reload: 'M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4v4h-4', x: 'M6 6l12 12M18 6L6 18',
   home: 'M4 11l8-7 8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.500a.5.5 0 0 1-.5-.5z', plus: 'M12 5v14M5 12h14',
   star: 'M12 4l2.500 5.100 5.500.8-4 3.900 1 5.500-5-2.600-5 2.600 1-5.500-4-3.900 5.500-.8z',
@@ -59,6 +60,8 @@ function icon(name) {
   s.innerHTML = `<path d="${ICONS[name]}"/>`;
   return s;
 }
+/** Puts text on the clipboard, and leaves the keyboard where it was. */
+function copy(text) { const was = document.activeElement, c = h('input', { value: text, style: 'position:fixed;left:-999px' }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); was?.focus?.(); }
 const iconBtn = (name, label, act, more) => h('button.icon', { title: label, 'aria-label': label, onclick: act, ...more }, icon(name));
 
 /** The assistant: a small world with daylight on its edge. `set('think')` and friends pick what it does. */

@@ -13,7 +13,8 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Pick several tabs with Ctrl or Shift, then move, pin, mute, group or close them together
 - Tab groups with a name and a color. Press the name to fold the group away, drag it to move the whole group. Groups survive a restart
 - A closed tab comes back in its old place and group (Ctrl+Shift+T). Ctrl+Shift+A shows every tab and the ones closed last
-- Ctrl+L opens a command bar that finds addresses, searches, open tabs, history and actions in one box
+- The address shows only the site's name until you point at it. Press it or Ctrl+L and it opens into one box for addresses, searches, open tabs, history and actions, with the tabs you used last as pictures
+- Type once and press Tab to send the same words to YouTube, Images, Maps, Drive, Gmail or ChatGPT instead. Sums and units are worked out on the computer as you type
 - Offers to read terms of service, privacy policies and sign-up pages for you. It marks the worrying parts on the page and explains them in plain words. Nothing is sent to OpenAI until you say yes
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates
 - Several accounts, such as Personal and Work, each in its own window with its own website and ChatGPT sign-ins, history, bookmarks and settings. Switch with the round button in the strip or Ctrl+Shift+M

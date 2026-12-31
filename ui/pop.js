@@ -20,6 +20,7 @@ const DRAW = {
   command(m) {
     first = m.url && !url.value && !typing ? m.address : '';
     if (first) { url.value = first; url.select(); }
+    recent = m.recent || [];
     unhold(); url.focus();
     document.body.classList.toggle('slim', !!m.slim);
     if (url.value && !first) url.dispatchEvent(new Event('input')); else bar.draw();
@@ -56,7 +57,7 @@ const DRAW = {
     show('', ...[
       !many && row('plus', 'New tab beside this one', act('tab_beside', { id: t.id })),
       !many && row('reload', 'Reload', act('reload', { id: t.id })),
-      !many && web && row('doc', 'Copy address', () => { const c = h('input', { value: t.url }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); close(); }),
+      !many && web && row('doc', 'Copy address', () => { copy(t.url); close(); }),
       !many && row('copy', 'Duplicate', act('tab_copy', { id: t.id })),
       !many && (t.masked ? row('veil', 'Reload as someone new', act('mask_fresh', { id: t.id })) : web && row('veil', 'Open in a masked tab', act('mask_this', { id: t.id }))),
       row('pin', what(pinned ? 'Unpin' : 'Pin'), act('tab_pin', them)), row(silent ? 'sound' : 'mute', what(silent ? 'Unmute' : 'Mute'), act('tab_mute', them)),
@@ -186,15 +187,23 @@ const DRAW = {
   },
 };
 // ---- the command bar: its box is always there, so no key is lost while it opens ----
-const url = $('#url'); let typing = false, first = '', sought = '';
+const url = $('#url'); let recent = [], typing = false, first = '', sought = '';
 $('#box').prepend(icon('find'));
 const bar = omni(url, $('#list'), {
   done: () => close(),
   resized: () => { if (kind === 'command') requestAnimationFrame(() => send('pop_size', { h: String(Math.ceil($('#cmd').getBoundingClientRect().height) + 24) })); },
-  held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), url: first }] : null),
+  // The address as it stands is the first row, though it need not be shown: Enter loads it again.
+  held: () => (kind === 'command' && first && url.value === first ? [] : null),
+  picture: (id) => pictures.get(id),
+  about: () => {
+    const t = s.tabs.find((x) => x.id === s.active), web = t && /^https?:/.test(t.url), ai = s.look?.['ai.on'] === 'true';
+    if (!web || !document.body.classList.contains('slim')) return [];
+    return [{ pic: 'copy', title: 'Copy link', stay: true, f: () => { copy(t.url); close(); } }, { pic: 'star', title: s.marked ? 'Remove bookmark' : 'Bookmark', f: () => send('mark') }, { pic: 'find', title: 'Find in page', f: () => send('key', { key: 'C+F' }) },
+      ai && !t.sealed && { pic: 'chat', title: 'Ask about this page', f: () => send('ask_ai', { text: 'Summarize the page I am on.' }) }, !t.masked && { pic: 'veil', title: 'Open masked', f: () => send('mask_this', { id: t.id }) }].filter(Boolean);
+  },
   idle: () => {
-    const open = s.tabs.filter((t) => t.id !== s.active).slice(-5).reverse().map((t) => ({ kind: 'tab', id: t.id, title: t.title, url: t.url, icon: t.icon }));
-    return [...open, ...DO.slice(0, open.length > 3 ? 3 : 5).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];
+    const open = recent.map((id) => s.tabs.find((t) => t.id === id)).filter((t) => t && t.id !== s.active).slice(0, 4).map((t) => ({ kind: 'tab', card: true, part: 'Jump back to', id: t.id, title: t.title, url: t.url, icon: t.icon }));
+    return [...open, ...DO.slice(0, open.length ? 3 : 5).map(([title, pic, t, more, keys]) => ({ kind: 'do', part: 'Do', title, pic, t, more, keys }))];
   },
 });
 url.addEventListener('input', () => {
@@ -247,7 +256,7 @@ function drawShut() {
   $('#shut')?.replaceChildren(...(hits.length ? [h('h3', null, 'Recently closed'), h('div', null, ...hits.map((t) => h('button.old', { title: t.url, onclick: () => { close(); send('tab_reopen', { back: t.back }); } }, favicon(t.icon, hostOf(t.url)), h('span.cut', null, t.title || hostOf(t.url)))))] : []));
 }
 const pictures = new Map();
-on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
+on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'command') bar.again(); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
   clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'peek') catching = false;

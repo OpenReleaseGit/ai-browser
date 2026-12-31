@@ -494,7 +494,7 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
         let w = std.num.min(684, a.window_w - 24)
         open_pop(mut a, "command", (a.window_w - w) / 2, std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h), w, focus)
     } else {
-        let w = std.num.min(std.num.max(a.cap_w, 620) + 24, a.window_w - 16)
+        let w = std.num.min(std.num.max(a.cap_w, 720) + 24, a.window_w - 16)
         open_pop(mut a, "command", a.cap_x + (a.cap_w - w) / 2, 0, w, focus)
     }
     a.pop_h = 90
@@ -506,6 +506,17 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
     let u = a.current()
     o.flag("slim", !fresh)
     o.text("address", if fresh { "" } else { real(u) })
+    // The tabs used last, with their pictures, to jump back to.
+    let row = a.tabs.clone()
+    row.retain { t => t.id != a.active }
+    row.sort_by { x, y => y.seen.cmp(x.seen) }
+    row.truncate(std.num.min(row.len(), 4))
+    let recent: Vec<str> = []
+    for t in row {
+        recent.push(glasstide.app.n(t.id))
+        if a.at(t.id) is .Some(i) { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } }
+    }
+    o.raw("recent", glasstide.json.list(recent))
     glasstide.app.to_page("pop", o.end())
 }
 

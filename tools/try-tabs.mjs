@@ -82,6 +82,22 @@ await right(tab('f')); await menu('Close 5 tabs'); await is('and they close as o
 await send('grid'); await is('closed ones are listed with all tabs', () => pop.run(`document.querySelectorAll('.old').length`), (n) => n >= 5); await shoot('all-tabs');
 await pop.run(`[...document.querySelectorAll('.old')].find((b) => b.innerText.includes('Hotel')).click()`); await is('and open from there', row, (r) => /c\*/.test(r));
 
+// The search bar.
+const press = async (key, code, more = {}) => { for (const type of ['rawKeyDown', 'keyUp']) await pop.call('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: code, ...more }); await wait(120); };
+const type = async (text) => { await pop.run(`url.value = ''`); await pop.call('Input.insertText', { text }); await wait(450); };
+const rows = () => pop.run(`[...document.querySelectorAll('#list .pick')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | ')`);
+await click('addr'); await is('a press opens it over the address', () => pop.run('url.value'), (u) => u.startsWith('http://c.example'));
+await is('its middle is that of the window', async () => Math.abs((await pop.run('innerWidth')) - 744), (x) => x <= 1);
+await is('the tabs used last are offered', () => pop.run(`document.querySelectorAll('.card').length`), (n) => n >= 2); await shoot('search-idle');
+await press('ArrowDown', 40); await is('the arrow picks the first', () => pop.run(`document.querySelector('.card.at') !== null`), true);
+await press('ArrowUp', 38); await type('garden'); await is('typing finds the open tab', rows, (r) => /^garden Search \| (G )?Garden plans/.test(r)); await shoot('search-typed');
+await press('Tab', 9); await is('Tab sends the words to YouTube', () => pop.run(`document.querySelector('.place.on').innerText + ' ' + document.querySelector('.o.at').innerText.replace(/\\s+/g, ' ')`), (t) => /^YouTube garden Search YouTube/.test(t)); await shoot('search-youtube');
+await press('Tab', 9, { modifiers: 8 }); await is('and Shift+Tab back', () => pop.run(`document.querySelector('.place.on').innerText`), 'Web');
+await type('15% of 80 + 3'); await is('it does sums', () => pop.run(`document.querySelector('.sum span').innerText`), '15'); await shoot('search-sum');
+for (const [q, a] of [['10 km in miles', '6.21371 mi'], ['72 f to c', '22.2222 °C'], ['2^3^2', '512'], ['(4+6)*2.5', '25'], ['1/3', '0.3333333333'], ['555-123-4567', null], ['2026-12-31', null], ['192.168.1.1/24', null], ['iphone 15', null], ['12', null], ['5/0', null], ['-3+5', '2'], ['3 x 4', '12'], ['5 kg in km', null]]) await is(`${q} is ${a}`, () => pop.run(`answer(${JSON.stringify(q)})`), a);
+await send('pop_close'); await wait(300); await click('addr'); await press('Enter', 13); await is('Enter on the address stays on the page', row, (r) => /c\*/.test(r)); await is('and closes the box', () => pop.run('kind'), '');
+await click('addr'); await type('http://h.example/'); await press('Enter', 13); await is('an address opens in the same tab', row, (r) => /h\*/.test(r)); await send('back'); await is('and back', row, (r) => /c\*/.test(r));
+
 for (let i = 0; i < 30; i++) await send('open', { url: `http://${'dfgh'[i % 4]}${i}.example/`, background: true });
 await is('thirty more open behind', () => bar.run('s.tabs.length'), (n) => n >= 33);
 await wait(500);

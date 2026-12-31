@@ -66,6 +66,7 @@ pub fn filter_thread() {
                     let id = std.num.parse_u64(m[1]) ?? 0
                     if m.len() < 6 { glasstide.bridge.Host.verdict(id, 0, []); continue }
                     let nav = m[5] == "0"
+                    if gate.is_dead(m[2]) { glasstide.bridge.Host.verdict(id, 2, "popup"); continue }
                     if gate.park(m[2], m) { continue }
                     if nav {
                         let no = gate.refusal(m[2])

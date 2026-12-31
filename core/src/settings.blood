@@ -64,6 +64,10 @@ pub fn all() -> Vec<Def> {
         number("voice.volume", "Voice", "Volume", "", "90", "10|100|5|%"),
         toggle("voice.assistant", "Voice", "Read the assistant's answers out loud", "", false),
 
+        choice("you.learn", "Your details", "Remember what I type in forms", "Names, addresses and any other field, encrypted on this computer. Never passwords, card security codes or one-time codes, and never in a sealed tab.", "auto", "auto=By itself|ask=Ask me each time|off=Do not"),
+        toggle("you.offer", "Your details", "Offer to fill in forms", "Shows a small card when a form asks for something I know. Ctrl+Shift+F fills in a form at any time.", true),
+        number("you.stay", "Your details", "Lock again after", "", "5", "1|60|1|minutes"),
+
         toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
         words("ai.model", "Assistant", "Model", "The ChatGPT model the assistant uses.", "text", "gpt-6.2-sol"),
         words("ai.server", "Assistant", "Server address", "Only for an API key: OpenAI, or another server that speaks its Responses API.", "text", "https://api.openai.com/v1"),

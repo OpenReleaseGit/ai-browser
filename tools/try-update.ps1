@@ -41,13 +41,12 @@ try {
   Wait-For "old program folder gone" 20 { !(Test-Path $old) }
   # Not ready.json: the one Glasstide left behind is there for a moment, until Lume throws it away.
   Wait-For "update downloaded and its SHA-256 checked" 60 { "$(Get-Content "$data\update.json" -Raw -ErrorAction SilentlyContinue)" -match '"mine":"0\.0\.1","state":"ready"' }
-  # A request to close is lost while there is no window.
-  Wait-For "window is up" 30 { $p.Refresh(); $p.MainWindowHandle -ne 0 }
   # A second account is open: the update must wait for it, and it must take the update over.
   $second = "$data\accounts\a0000beef"; New-Item -ItemType Directory -Force $second | Out-Null
   $q = Start-Process "$app\lume.exe" "--account=a0000beef", "--update-feed=http://localhost:8099/latest.json" -PassThru
-  Wait-For "second account open" 20 { $q.Refresh(); $q.MainWindowHandle -ne 0 }
-  $p.Refresh(); Write-Host "asked it to close: $($p.CloseMainWindow())"
+  # A request to close is lost while there is no window.
+  Wait-For "window is up" 30 { $p.Refresh(); $p.MainWindowHandle -ne 0 }
+  Write-Host "asked it to close: $($p.CloseMainWindow())"
   Wait-For "browser closed" 20 { $p.HasExited }
   Wait-For "second account took the update over" 60 { "$(Get-Content "$second\update.json" -Raw -ErrorAction SilentlyContinue)" -match '"state":"ready"' }
   if ((Get-Content "$app\ui\version.txt" -Raw) -ne "0.0.1" -or (Get-Process LumeSetup* -ErrorAction SilentlyContinue)) { throw "the installer ran while an account was open" }

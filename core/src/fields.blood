@@ -1,0 +1,711 @@
+/// What a form field is asking for, and what to answer. Works on names and labels only, so it is the
+/// same for a web page and a PDF, and all of it happens on this computer.
+namespace glasstide.fields
+
+const STATES: str = "AL Alabama|AK Alaska|AZ Arizona|AR Arkansas|CA California|CO Colorado|CT Connecticut|DE Delaware|DC District of Columbia|FL Florida|GA Georgia|HI Hawaii|ID Idaho|IL Illinois|IN Indiana|IA Iowa|KS Kansas|KY Kentucky|LA Louisiana|ME Maine|MD Maryland|MA Massachusetts|MI Michigan|MN Minnesota|MS Mississippi|MO Missouri|MT Montana|NE Nebraska|NV Nevada|NH New Hampshire|NJ New Jersey|NM New Mexico|NY New York|NC North Carolina|ND North Dakota|OH Ohio|OK Oklahoma|OR Oregon|PA Pennsylvania|PR Puerto Rico|RI Rhode Island|SC South Carolina|SD South Dakota|TN Tennessee|TX Texas|UT Utah|VT Vermont|VA Virginia|WA Washington|WV West Virginia|WI Wisconsin|WY Wyoming|AB Alberta|BC British Columbia|MB Manitoba|NB New Brunswick|NL Newfoundland and Labrador|NS Nova Scotia|NT Northwest Territories|NU Nunavut|ON Ontario|PE Prince Edward Island|QC Quebec|SK Saskatchewan|YT Yukon"
+const COUNTRIES: str = "AF Afghanistan|AL Albania|DZ Algeria|AS American Samoa|AD Andorra|AO Angola|AI Anguilla|AQ Antarctica|AG Antigua and Barbuda|AR Argentina|AM Armenia|AW Aruba|AU Australia|AT Austria|AZ Azerbaijan|BS Bahamas|BH Bahrain|BD Bangladesh|BB Barbados|BY Belarus|BE Belgium|BZ Belize|BJ Benin|BM Bermuda|BT Bhutan|BO Bolivia|BA Bosnia and Herzegovina|BW Botswana|BR Brazil|IO British Indian Ocean Territory|VG British Virgin Islands|BN Brunei|BG Bulgaria|BF Burkina Faso|BI Burundi|KH Cambodia|CM Cameroon|CA Canada|CV Cape Verde|KY Cayman Islands|CF Central African Republic|TD Chad|CL Chile|CN China|CX Christmas Island|CC Cocos|CO Colombia|KM Comoros|CG Congo - Brazzaville|CD Congo - Kinshasa|CK Cook Islands|CR Costa Rica|CI Côte d'Ivoire|HR Croatia|CU Cuba|CW Curaçao|CY Cyprus|CZ Czechia|DK Denmark|DJ Djibouti|DM Dominica|DO Dominican Republic|EC Ecuador|EG Egypt|SV El Salvador|GQ Equatorial Guinea|ER Eritrea|EE Estonia|SZ Eswatini|ET Ethiopia|FK Falkland Islands|FO Faroe Islands|FJ Fiji|FI Finland|FR France|GF French Guiana|PF French Polynesia|GA Gabon|GM Gambia|GE Georgia|DE Germany|GH Ghana|GI Gibraltar|GR Greece|GL Greenland|GD Grenada|GP Guadeloupe|GU Guam|GT Guatemala|GG Guernsey|GN Guinea|GW Guinea-Bissau|GY Guyana|HT Haiti|HN Honduras|HK Hong Kong|HU Hungary|IS Iceland|IN India|ID Indonesia|IR Iran|IQ Iraq|IE Ireland|IM Isle of Man|IL Israel|IT Italy|JM Jamaica|JP Japan|JE Jersey|JO Jordan|KZ Kazakhstan|KE Kenya|KI Kiribati|XK Kosovo|KW Kuwait|KG Kyrgyzstan|LA Laos|LV Latvia|LB Lebanon|LS Lesotho|LR Liberia|LY Libya|LI Liechtenstein|LT Lithuania|LU Luxembourg|MO Macao|MG Madagascar|MW Malawi|MY Malaysia|MV Maldives|ML Mali|MT Malta|MH Marshall Islands|MQ Martinique|MR Mauritania|MU Mauritius|YT Mayotte|MX Mexico|FM Micronesia|MD Moldova|MC Monaco|MN Mongolia|ME Montenegro|MS Montserrat|MA Morocco|MZ Mozambique|MM Myanmar|NA Namibia|NR Nauru|NP Nepal|NL Netherlands|NC New Caledonia|NZ New Zealand|NI Nicaragua|NE Niger|NG Nigeria|NU Niue|KP North Korea|MK North Macedonia|NO Norway|OM Oman|PK Pakistan|PW Palau|PS Palestinian Territories|PA Panama|PG Papua New Guinea|PY Paraguay|PE Peru|PH Philippines|PL Poland|PT Portugal|PR Puerto Rico|QA Qatar|RE Réunion|RO Romania|RU Russia|RW Rwanda|WS Samoa|SM San Marino|ST São Tomé and Príncipe|SA Saudi Arabia|SN Senegal|RS Serbia|SC Seychelles|SL Sierra Leone|SG Singapore|SX Sint Maarten|SK Slovakia|SI Slovenia|SB Solomon Islands|SO Somalia|ZA South Africa|KR South Korea|SS South Sudan|ES Spain|LK Sri Lanka|SD Sudan|SR Suriname|SE Sweden|CH Switzerland|SY Syria|TW Taiwan|TJ Tajikistan|TZ Tanzania|TH Thailand|TL Timor-Leste|TG Togo|TK Tokelau|TO Tonga|TT Trinidad and Tobago|TN Tunisia|TR Türkiye|TM Turkmenistan|TC Turks and Caicos Islands|TV Tuvalu|UG Uganda|UA Ukraine|AE United Arab Emirates|GB United Kingdom|US United States|UY Uruguay|UZ Uzbekistan|VU Vanuatu|VA Vatican City|VE Venezuela|VN Vietnam|WF Wallis and Futuna|YE Yemen|ZM Zambia|ZW Zimbabwe"
+const MONTHS: str = "January|February|March|April|May|June|July|August|September|October|November|December"
+
+/// One field as the page describes it.
+pub struct Field {
+    pub n: i64 = 0
+    /// The page's own `autocomplete` hint.
+    pub hint: str = ""
+    pub kind: str = ""
+    pub name: str = ""
+    pub label: str = ""
+    /// The gray example text inside the box.
+    pub sample: str = ""
+    pub value: str = ""
+    pub max: i64 = 0
+    /// The person corrected what we had filled in.
+    pub fixed: bool = false
+    pub key: str = ""
+}
+
+@derive(std.Json)
+pub struct Fact {
+    pub key: str
+    pub label: str
+    /// The one that gets filled in comes first.
+    pub values: Vec<str>
+    pub at: i64 = 0
+    /// Where it was learned. Empty when the person typed it in here.
+    pub site: str = ""
+}
+
+pub fn read(json: str) -> Vec<Field> {
+    let out: Vec<Field> = []
+    for r in glasstide.json.items(json) {
+        let m = glasstide.json.flat(r)
+        let f = Field {
+            n: glasstide.json.int(m, "n"), hint: glasstide.json.get(m, "hint"), kind: glasstide.json.get(m, "kind"), name: glasstide.json.get(m, "name"),
+            label: glasstide.json.get(m, "label").trim(), sample: glasstide.json.get(m, "sample"), value: glasstide.json.get(m, "value").trim(),
+            max: glasstide.json.int(m, "max"), fixed: glasstide.json.yes(m, "fixed"),
+        }
+        f.key = classify(f)
+        out.push(move f)
+    }
+    runs(mut out)
+    out
+}
+
+// ---- words ----
+
+/// Lower case words with single spaces between and around them: `billing_firstName2` is ` billing first name 2 `.
+pub fn words(text: str) -> str {
+    let b: [u8] = text
+    let out = std.bytes.Bytes.new()
+    out.push_byte(' ')
+    let last: u8 = 0
+    for c in b {
+        let kind: u8 = if c >= '0' && c <= '9' { 1 } else if c >= 'A' && c <= 'Z' { 2 } else if (c >= 'a' && c <= 'z') || c >= 128 { 3 } else if c == '\'' { 4 } else { 0 }
+        if kind == 4 { continue }
+        let cut = (kind == 2 && last == 3) || (kind == 1 && last > 1) || (kind > 1 && last == 1)
+        if (kind == 0 || cut) && last != 0 { out.push_byte(' ') }
+        if kind != 0 { out.push_byte(if kind == 2 { c + 32 } else { c }) }
+        last = kind
+    }
+    if last != 0 { out.push_byte(' ') }
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn any(text: str, list: str) -> bool {
+    for p in list.split("|") { if text.contains(" $p ") { return true } }
+    false
+}
+
+/// First match wins, so the narrow ones stand above the wide ones. `!` is never kept or filled, `-` is
+/// about this visit and not about the person. The third part names words that rule a line out.
+priv fn rules() -> Vec<(str, str, str)> {
+    [
+        ("address.zip", "zip|zip code|zipcode|postal code|postalcode|postcode|post code|postal|pin code|pincode|plz", ""),
+        ("!", "password|passcode|passwd|passphrase|passwort|contraseña|mot de passe|cvv|cvc|csc|cvn|cvv 2|cvc 2|security code|card code|card verification|verification code|authentication code|auth code|login code|confirmation code|one time|otp|2 fa|mfa|captcha|recaptcha|pin|pin number|security answer|secret answer", ""),
+        ("-", "search|query|coupon|promo|promo code|discount|voucher|gift card|quantity|qty|amount|message|comment|comments|subject|keyword|keywords|filter|tracking number|order number|invoice number|order id|username|user name|user id|login|check in|check out|checkin|checkout date|departure|arrival", ""),
+        ("card.name", "name on card|name on the card|cardholder|card holder|cardholder name", ""),
+        ("card.month", "expiration month|expiry month|exp month|card month", "passport"),
+        ("card.year", "expiration year|expiry year|exp year|card year", "passport"),
+        ("card.expiry", "card expiration|card expiry|expiration date mm yy|expiry date mm yy|exp date|cc exp|ccexp", "passport|license|licence"),
+        ("card.number", "card number|cardnumber|credit card|debit card|cc number|ccnumber|cc num|ccnum", ""),
+        ("ssn", "ssn|social security|social security number|tax id|taxpayer id|taxpayer identification|tin|itin|national id|national insurance|social insurance", ""),
+        ("passport", "passport number|passport no|passport", "expiry|expiration|expires|country|issue|issued|date"),
+        ("license", "driver license|drivers license|driver s license|driving licence|driving license|license number|licence number", "expiry|expiration|state|issue|date|plate"),
+        ("bank.routing", "routing number|routing|sort code|swift|bic|aba", ""),
+        ("bank.account", "account number|bank account|iban", ""),
+        ("birthday.month", "birth month|birthday month|month of birth|dob month|bday month", ""),
+        ("birthday.day", "birth day|birthday day|day of birth|dob day|bday day", ""),
+        ("birthday.year", "birth year|birthday year|year of birth|dob year|bday year", ""),
+        ("birthday", "date of birth|birth date|birthdate|birthday|dob|bday|geburtsdatum", ""),
+        ("work.title", "job title|jobtitle|position title|occupation|profession|current position", ""),
+        ("name.first", "first name|firstname|given name|givenname|forename|fname|first|vorname|prénom", "last|second"),
+        ("name.middle", "middle name|middlename|middle initial|mname|middle", ""),
+        ("name.last", "last name|lastname|surname|family name|familyname|lname|last|nachname", "first|visit|time|school|employer|date"),
+        ("name.nick", "preferred name|nickname", ""),
+        ("name.suffix", "suffix|name suffix", ""),
+        ("name.title", "title|salutation|honorific|name prefix", ""),
+        ("work.company", "company|company name|organization|organisation|employer|business name|firm", "phone|address|email|website|size|type"),
+        ("email", "email|e mail|email address|emailaddress|mail address", ""),
+        ("phone.country", "country code|dial code|dialing code|calling code|phone code", ""),
+        ("phone.ext", "extension|ext|phone extension", ""),
+        ("fax", "fax|fax number", ""),
+        ("phone.work", "work phone|business phone|office phone|daytime phone", ""),
+        ("phone.home", "home phone|landline|evening phone", ""),
+        ("phone", "phone|telephone|tel|mobile|cell|cellphone|phonenumber|phone number|mobile number|handy|téléphone", "type|model"),
+        ("gender", "gender|sex", ""),
+        ("nationality", "nationality|citizenship", ""),
+        ("website", "website|web site|homepage|personal site|portfolio", ""),
+        ("linkedin", "linkedin|linked in", ""),
+        ("address.line2", "address line 2|address 2|address line two|addr 2|line 2|street 2|apt|apartment|suite|unit|apt number|floor", "square|price|type"),
+        ("address.line3", "address line 3|address 3|line 3", ""),
+        ("address.city", "city|town|suburb|locality|ciudad|ville|stadt", "country"),
+        ("address.county", "county", ""),
+        ("address.state", "state|province|state province|region|bundesland", "country|united|marital|statement|birth"),
+        ("address.country", "country|country region|land|pays", "birth|code|origin"),
+        ("address.line1", "address line 1|address 1|address line one|street address|street|addr 1|line 1|mailing address|home address|residential address|address|addr|straße|adresse", "ip|web|wallet|site|email|mac"),
+        ("name.full", "full name|fullname|your name|legal name|customer name|contact name|patient name|applicant name|name of applicant|name of patient", ""),
+    ]
+}
+
+/// Someone else's name or number is not the person's own, so it is kept under its whole label.
+const OTHERS: str = "emergency|spouse|spouses|partner|father|fathers|mother|mothers|parent|guardian|child|childs|dependent|reference|referral|referred|friend|friends|beneficiary|supervisor|landlord|doctor|physician|school|pet|maiden"
+
+priv fn by_words(t: str) -> str {
+    if any(t, OTHERS) { return "" }
+    for r in rules() { if any(t, r.1) && (r.2.is_empty() || !any(t, r.2)) { return r.0.clone() } }
+    if t == " name " || t == " names " { return "name.full" }
+    ""
+}
+
+/// The standard names a page can give its fields, most of them exact.
+priv fn by_hint(hint: str) -> str {
+    let key = ""
+    for t in std.text.ascii_lower_str(hint).split(" ") {
+        let k = match t {
+            "name" => "name.full"
+            "given-name" => "name.first"
+            "additional-name" => "name.middle"
+            "family-name" => "name.last"
+            "honorific-prefix" => "name.title"
+            "honorific-suffix" => "name.suffix"
+            "nickname" => "name.nick"
+            "email" => "email"
+            "tel" | "tel-national" => "phone"
+            "tel-country-code" => "phone.country"
+            "tel-area-code" => "phone.area"
+            "tel-local-prefix" => "phone.mid"
+            "tel-local-suffix" => "phone.end"
+            "tel-local" => "phone.local"
+            "tel-extension" => "phone.ext"
+            "organization" => "work.company"
+            "organization-title" => "work.title"
+            "street-address" => "address.street"
+            "address-line1" => "address.line1"
+            "address-line2" => "address.line2"
+            "address-line3" => "address.line3"
+            "address-level2" => "address.city"
+            "address-level1" => "address.state"
+            "country" | "country-name" => "address.country"
+            "postal-code" => "address.zip"
+            "bday" => "birthday"
+            "bday-day" => "birthday.day"
+            "bday-month" => "birthday.month"
+            "bday-year" => "birthday.year"
+            "sex" => "gender"
+            "url" => "website"
+            "cc-name" => "card.name"
+            "cc-number" => "card.number"
+            "cc-exp" => "card.expiry"
+            "cc-exp-month" => "card.month"
+            "cc-exp-year" => "card.year"
+            "cc-csc" | "one-time-code" | "current-password" | "new-password" => "!"
+            _ => ""
+        }
+        if !k.is_empty() { key = k }
+    }
+    key
+}
+
+pub fn classify(f: Field) -> str {
+    if f.kind == "password" { return "!" }
+    let label = words(f.label)
+    let h = by_hint(f.hint)
+    // `!` anywhere wins: better to skip a field than to keep a code.
+    if h == "!" || by_words(label) == "!" || by_words(words(f.name)) == "!" { return "!" }
+    if !h.is_empty() { return h }
+    if any(label, OTHERS) { return own(f.label) }
+    // One line that asks for several things, as paper forms do.
+    if any(label, "city|town") && any(label, "zip|zip code|state|province|postal code|postcode") { return "address.cityline" }
+    if any(label, "street") && any(label, "apt|apartment|suite|unit") { return "address.street" }
+    if any(label, "first") && any(label, "last") && !any(label, "visit|date|time|day") { return "name.full" }
+    if f.kind == "email" { return "email" }
+    if f.kind == "search" { return "-" }
+    let k = by_words(label)
+    if k.is_empty() { k = by_words(words(f.name)) }
+    if k.is_empty() { k = by_words(words(f.sample)) }
+    if k.is_empty() && f.kind == "tel" { k = "phone" }
+    if k.is_empty() { own(f.label) } else { k }
+}
+
+const DULL: str = " a an the your you please enter of is are what in for to and or if any required optional select choose do "
+
+/// A field nobody has a standard name for: what makes two of them the same question.
+priv fn own(label: str) -> str {
+    let keep: Vec<str> = []
+    for w in words(label).trim().split(" ") { if !w.is_empty() && !DULL.contains(" $w ") { keep.push(w.clone()) } }
+    if keep.len() == 0 || label.len() > 160 { return "-" }
+    // A signature is the person's to give, and the day they sign changes.
+    if any(words(label), "signature|sign here|signed|initials|today s date|todays date") || (keep.len() == 1 && keep[0] == "date") { return "-" }
+    "x:${std.text.join(keep, " ")}"
+}
+
+/// Whether two questions of that kind ask the same thing, give or take a word.
+priv fn same(a: str, b: str) -> bool {
+    if a == b { return true }
+    if !a.starts_with("x:") || !b.starts_with("x:") { return false }
+    let x = a[2..a.len()].clone().split(" ")
+    let y = b[2..b.len()].clone().split(" ")
+    let both: u64 = 0
+    for w in x { if y.contains(w) { both += 1 } }
+    let all = x.len() + y.len() - both
+    // "Father's name" and "mother's name" differ by one word that matters, so short ones must be equal.
+    both >= 4 && both * 5 >= all * 4
+}
+
+/// Things that hurt when they leak. Never kept or filled without a yes for that very thing.
+pub fn secret(key: str) -> bool {
+    if key.starts_with("card.") || key.starts_with("bank.") || key == "ssn" || key == "passport" || key == "license" { return true }
+    key.starts_with("x:") && any(" ${key[2..key.len()]} ", "account|passport|visa|license|licence|id|ssn|insurance|policy|member|maiden|security|secret|medical|medication|medications|allergy|allergies|diagnosis|condition|conditions|salary|income|card|bank")
+}
+
+pub fn title(key: str, label: str) -> str {
+    match key {
+        "name.full" => "Full name"
+        "name.first" => "First name"
+        "name.middle" => "Middle name"
+        "name.last" => "Last name"
+        "name.nick" => "Preferred name"
+        "name.title" => "Title"
+        "name.suffix" => "Suffix"
+        "email" => "Email"
+        "phone" | "phone.area" | "phone.mid" | "phone.end" | "phone.local" | "phone.country" => "Phone"
+        "phone.ext" => "Phone extension"
+        "phone.work" => "Work phone"
+        "phone.home" => "Home phone"
+        "fax" => "Fax"
+        "address.street" => "Address"
+        "address.line1" => "Address"
+        "address.cityline" => "City, state and ZIP"
+        "address.line2" => "Apartment or suite"
+        "address.line3" => "Address, line 3"
+        "address.city" => "City"
+        "address.county" => "County"
+        "address.state" => "State or province"
+        "address.zip" => "ZIP or postal code"
+        "address.country" => "Country"
+        "birthday" | "birthday.month" | "birthday.day" | "birthday.year" => "Date of birth"
+        "gender" => "Gender"
+        "nationality" => "Nationality"
+        "work.company" => "Company"
+        "work.title" => "Job title"
+        "website" => "Website"
+        "linkedin" => "LinkedIn"
+        "ssn" => "Tax or social security number"
+        "passport" => "Passport number"
+        "license" => "Driver's license"
+        "card.number" => "Card number"
+        "card.name" => "Name on card"
+        "card.expiry" | "card.month" | "card.year" => "Card expiry"
+        "bank.account" => "Bank account"
+        "bank.routing" => "Bank routing"
+        _ => label.clone()
+    }
+}
+
+// ---- boxes that belong together ----
+
+priv fn part(x: Field) -> str {
+    let w = words("${x.label} ${x.sample} ${x.name}")
+    if any(w, "month|mm") { "month" } else if any(w, "day|dd") { "day" } else if any(w, "year|yyyy") { "year" } else { "" }
+}
+
+/// A phone number or a tax number split over three boxes, and a birthday over month, day and year.
+priv fn runs(mut f: Vec<Field>) {
+    let i: u64 = 0
+    while i + 2 < f.len() {
+        let (a, b, c) = (f[i].max, f[i + 1].max, f[i + 2].max)
+        if f[i].key == "phone" && a == 3 && b == 3 && c == 4 {
+            f[i].key = "phone.area"; f[i + 1].key = "phone.mid"; f[i + 2].key = "phone.end"
+            i += 3
+            continue
+        }
+        if f[i].key == "ssn" && a == 3 && b == 2 && c == 4 {
+            f[i].key = "ssn.1"; f[i + 1].key = "ssn.2"; f[i + 2].key = "ssn.3"
+            i += 3
+            continue
+        }
+        let (p, q, r) = (part(f[i]), part(f[i + 1]), part(f[i + 2]))
+        let born = f[i].key.starts_with("birthday") || f[i + 1].key.starts_with("birthday") || f[i + 2].key.starts_with("birthday")
+        if born && !p.is_empty() && !q.is_empty() && !r.is_empty() && p != q && q != r && p != r {
+            f[i].key = "birthday.$p"; f[i + 1].key = "birthday.$q"; f[i + 2].key = "birthday.$r"
+            i += 3
+            continue
+        }
+        i += 1
+    }
+}
+
+// ---- answers ----
+
+pub fn find(facts: Vec<Fact>, key: str) -> Option<u64> {
+    for i in 0..facts.len() { if facts[i].key == key { return .Some(i) } }
+    for i in 0..facts.len() { if same(facts[i].key, key) { return .Some(i) } }
+    .None
+}
+pub fn get(facts: Vec<Fact>, key: str) -> str {
+    if find(facts, key) is .Some(i) { if facts[i].values.len() > 0 { return facts[i].values[0].clone() } }
+    ""
+}
+
+/// A table row that says the same as `text`, as a code and a name.
+priv fn row(table: str, text: str) -> Option<(str, str)> {
+    let t = std.text.ascii_lower_str(text.trim())
+    if t.is_empty() { return .None }
+    let also = match t { "usa" | "u.s." | "u.s.a." | "united states of america" | "america" => "us", "uk" | "great britain" | "england" | "scotland" | "wales" => "gb", _ => t.clone() }
+    for r in table.split("|") {
+        let low = std.text.ascii_lower_str(r)
+        if low[0..2] == also || low[3..low.len()] == also { return .Some((r[0..2].clone(), r[3..r.len()].clone())) }
+    }
+    .None
+}
+
+pub fn digits(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    for c in b { if c >= '0' && c <= '9' { out.push_byte(c) } }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The number without its country code, when that code is known.
+priv fn national(s: str) -> str {
+    let d = digits(s)
+    if d.len() == 11 && d.starts_with("1") { return d[1..11].clone() }
+    if s.trim().starts_with("+") && s.contains(" ") && !s.trim().starts_with("+1") { return digits(s[s.find(" ") ?? 0..s.len()]) }
+    d
+}
+
+priv fn put(mut out: Vec<str>, s: str) { if !s.trim().is_empty() && !out.contains(s) { out.push("$s") } }
+
+priv fn last_first(label: str) -> bool {
+    let t = words(label)
+    any(t, "last") && any(t, "first") && (t.find(" last ") ?? 0) < (t.find(" first ") ?? 0)
+}
+
+/// What to type into `f`, best first. The page takes the first one that fits its length and its rules.
+pub fn answers(facts: Vec<Fact>, f: Field) -> Vec<str> {
+    let out: Vec<str> = []
+    let k = f.key
+    if k == "!" || k == "-" || k.is_empty() { return out }
+    let first = get(facts, "name.first")
+    let middle = get(facts, "name.middle")
+    let last = get(facts, "name.last")
+    let phone = get(facts, "phone")
+    let home = row(COUNTRIES, get(facts, "address.country"))
+    match k {
+        "name.full" | "card.name" => {
+            put(mut out, get(facts, k))
+            if !first.is_empty() && !last.is_empty() {
+                if last_first(f.label) { put(mut out, if !middle.is_empty() && any(words(f.label), "middle|mi|m") { "$last, $first $middle" } else { "$last, $first" }) }
+                if !middle.is_empty() && any(words(f.label), "middle|legal|full") { put(mut out, "$first $middle $last") }
+                put(mut out, "$first $last")
+            }
+        }
+        "name.middle" => {
+            if any(words("${f.label} ${f.name}"), "initial|mi") || f.max == 1 { put(mut out, middle[0..middle.floor_char_boundary(std.num.min(middle.len(), 1))]) }
+            put(mut out, middle)
+        }
+        "phone.country" => {
+            let t = phone.trim()
+            let code = if t.starts_with("+1") { "1" } else if t.starts_with("+") { digits(t[0..t.find(" ") ?? 0]) } else if home is .Some(c) { if c.0 == "US" || c.0 == "CA" { "1" } else { "" } } else { "" }
+            if !code.is_empty() { put(mut out, "+$code"); put(mut out, code) }
+        }
+        "phone.area" | "phone.mid" | "phone.end" | "phone.local" => {
+            let d = national(phone)
+            if d.len() == 10 { put(mut out, match k { "phone.area" => d[0..3].clone(), "phone.mid" => d[3..6].clone(), "phone.end" => d[6..10].clone(), _ => d[3..10].clone() }) }
+        }
+        "phone" | "phone.work" | "phone.home" | "fax" => {
+            let p = get(facts, k)
+            if p.is_empty() && k != "fax" { p = phone.clone() }
+            put(mut out, p)
+            let d = national(p)
+            if d.len() == 10 { put(mut out, "${d[0..3]}-${d[3..6]}-${d[6..10]}"); put(mut out, "(${d[0..3]}) ${d[3..6]}-${d[6..10]}") }
+            put(mut out, d)
+        }
+        "address.street" => {
+            let parts: Vec<str> = []
+            for x in ["address.line1", "address.line2", "address.line3"] { let v = get(facts, x); if !v.is_empty() { parts.push(v) } }
+            put(mut out, std.text.join(parts, if f.kind == "textarea" { "\n" } else { ", " }))
+        }
+        "address.cityline" => {
+            let state = get(facts, "address.state")
+            if row(STATES, state) is .Some(x) { state = x.0.clone() }
+            let city = get(facts, "address.city")
+            if !city.is_empty() { put(mut out, "${if state.is_empty() { city.clone() } else { "$city, $state" }} ${get(facts, "address.zip")}".trim().clone()) }
+        }
+        "address.line1" => {
+            let one = get(facts, k)
+            // A lone "Address" box on paper wants all of it.
+            if f.kind == "whole" {
+                let parts: Vec<str> = []
+                for x in [one.clone(), get(facts, "address.line2"), get(facts, "address.city"), "${get(facts, "address.state")} ${get(facts, "address.zip")}".trim().clone()] { if !x.is_empty() { parts.push(x.clone()) } }
+                if !one.is_empty() { put(mut out, std.text.join(parts, ", ")) }
+            }
+            put(mut out, one)
+        }
+        "address.state" | "address.country" => {
+            let v = get(facts, k)
+            let r = row(if k == "address.state" { STATES } else { COUNTRIES }, v)
+            if r is .Some(x) {
+                if f.max == 2 { put(mut out, x.0) }
+                put(mut out, v)
+                put(mut out, x.0)
+                put(mut out, x.1)
+                if x.0 == "US" { for o in ["USA", "United States of America", "U.S."] { put(mut out, o) } }
+                if x.0 == "GB" { for o in ["UK", "GBR"] { put(mut out, o) } }
+            } else { put(mut out, v) }
+        }
+        "birthday" => {
+            let v = get(facts, k)
+            let p = v.split("-")
+            if p.len() != 3 || v.len() != 10 { put(mut out, v); return out }
+            let (y, m, d) = (p[0].clone(), p[1].clone(), p[2].clone())
+            if f.kind == "date" { return [v] }
+            let us = if home is .Some(c) { c.0 == "US" } else { true }
+            let ask = std.text.ascii_lower_str("${f.sample} ${f.label}")
+            if ask.contains("yyyy-mm") { put(mut out, v) }
+            if ask.contains("dd") && ask.contains("mm") { us = (ask.find("mm") ?? 0) < (ask.find("dd") ?? 0) }
+            let cut = if ask.contains("dd.mm") { "." } else if ask.contains("mm-dd") || ask.contains("dd-mm") { "-" } else { "/" }
+            if us { put(mut out, "$m$cut$d$cut$y"); put(mut out, "$m$d$y") } else { put(mut out, "$d$cut$m$cut$y"); put(mut out, "$d$m$y") }
+            put(mut out, v)
+        }
+        "birthday.month" | "birthday.day" | "birthday.year" => {
+            let v = get(facts, "birthday")
+            let p = v.split("-")
+            if p.len() != 3 || v.len() != 10 { return out }
+            if k == "birthday.year" { put(mut out, p[0]); return out }
+            let x = if k == "birthday.month" { p[1].clone() } else { p[2].clone() }
+            put(mut out, x)
+            put(mut out, "${std.num.parse_u64(x) ?? 0}")
+            if k == "birthday.month" {
+                let i = (std.num.parse_u64(x) ?? 1) - 1
+                if i < 12 { let name = MONTHS.split("|")[i].clone(); put(mut out, name); put(mut out, name[0..3]) }
+            }
+        }
+        "card.expiry" | "card.month" | "card.year" => {
+            let d = digits(get(facts, "card.expiry"))
+            if d.len() != 4 && d.len() != 6 { return out }
+            let m = d[0..2].clone()
+            let y = d[d.len() - 2..d.len()].clone()
+            if k == "card.month" { put(mut out, m); put(mut out, "${std.num.parse_u64(m) ?? 0}"); let i = (std.num.parse_u64(m) ?? 1); if i > 0 && i < 13 { put(mut out, MONTHS.split("|")[i - 1]) } }
+            else if k == "card.year" { if f.max != 2 { put(mut out, "20$y") }; put(mut out, y) }
+            else if f.kind == "month" { put(mut out, "20$y-$m") }
+            else { if f.max >= 7 { put(mut out, "$m/20$y") }; put(mut out, "$m/$y"); put(mut out, "$m$y") }
+        }
+        "ssn.1" | "ssn.2" | "ssn.3" => {
+            let d = digits(get(facts, "ssn"))
+            if d.len() == 9 { put(mut out, match k { "ssn.1" => d[0..3].clone(), "ssn.2" => d[3..5].clone(), _ => d[5..9].clone() }) }
+        }
+        "gender" => {
+            let v = get(facts, k)
+            put(mut out, v)
+            match std.text.ascii_lower_str(v) {
+                "male" | "man" | "m" => { for o in ["Male", "Man", "M"] { put(mut out, o) } }
+                "female" | "woman" | "f" => { for o in ["Female", "Woman", "F"] { put(mut out, o) } }
+                _ => {}
+            }
+        }
+        _ => {
+            let v = get(facts, k)
+            put(mut out, v)
+            if k == "card.number" || k == "ssn" || k == "bank.account" { put(mut out, digits(v)) }
+        }
+    }
+    out
+}
+
+pub fn secret_field(f: Field) -> bool { secret(f.key) || f.key.starts_with("ssn") }
+
+// ---- learning ----
+
+/// A date as year-month-day, or nothing when it does not read as one.
+pub fn iso_date(text: str, ask: str, us: bool) -> str {
+    let p: Vec<str> = []
+    for x in text.replace("/", "-").replace(".", "-").replace(" ", "-").split("-") { if !x.is_empty() { p.push(x.clone()) } }
+    if p.len() != 3 { return "" }
+    let v: Vec<u64> = []
+    for x in p { let q = std.num.parse_u64(x) ?? 0; if q == 0 { return "" }; v.push(q) }
+    let (y, m, d) = (v[0], v[1], v[2])
+    if p[0].len() != 4 {
+        let low = std.text.ascii_lower_str(ask)
+        let month_first = if low.contains("mm") && low.contains("dd") { (low.find("mm") ?? 0) < (low.find("dd") ?? 0) } else { us }
+        if v[0] > 12 { month_first = false }
+        if v[1] > 12 { month_first = true }
+        y = v[2]
+        m = if month_first { v[0] } else { v[1] }
+        d = if month_first { v[1] } else { v[0] }
+    }
+    if y < 1900 || y > 2100 || m > 12 || d > 31 { return "" }
+    "$y-${two(m)}-${two(d)}"
+}
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+priv fn month(text: str) -> u64 {
+    let n = std.num.parse_u64(text) ?? 0
+    if n > 0 && n < 13 { return n }
+    let low = std.text.ascii_lower_str(text.trim())
+    if low.len() < 3 { return 0 }
+    let i: u64 = 0
+    for m in MONTHS.split("|") { i += 1; if std.text.ascii_lower_str(m).starts_with(low[0..low.floor_char_boundary(3)]) { return i } }
+    0
+}
+
+priv fn add(mut to: Vec<(Fact, bool)>, key: str, label: str, value: str, fix: bool, site: str, at: i64) {
+    let v = "${value.trim()}"
+    if !v.is_empty() && v.len() <= 400 { to.push((Fact { key: key.clone(), label: title(key, label), values: [v], at, site: site.clone() }, fix)) }
+}
+
+/// Turns what was typed into facts about the person. `facts` is what is known already.
+pub fn learned(facts: Vec<Fact>, fields: Vec<Field>, site: str, at: i64) -> Vec<(Fact, bool)> {
+    let out: Vec<(Fact, bool)> = []
+    let us = if row(COUNTRIES, get(facts, "address.country")) is .Some(c) { c.0 == "US" } else { true }
+    let part: Map<str, str> = Map.new()
+    let fixed = false
+    let named = false
+    for f in fields { if f.key == "name.first" || f.key == "name.last" { named = true } }
+    for f in fields {
+        if f.value.is_empty() || f.key == "!" || f.key == "-" || f.key.is_empty() || f.kind == "checkbox" { continue }
+        if f.key.starts_with("birthday.") || f.key.starts_with("ssn.") || f.key == "phone.area" || f.key == "phone.mid" || f.key == "phone.end" || f.key == "phone.local" || f.key == "phone.country" || f.key == "card.month" || f.key == "card.year" {
+            part.insert(f.key.clone(), f.value.clone())
+            if f.fixed { fixed = true }
+            continue
+        }
+        match f.key {
+            "name.full" => {
+                let w: Vec<str> = []
+                let v = f.value.clone()
+                let turned = v.split(",")
+                if turned.len() == 2 && last_first(f.label) { v = "${turned[1].trim()} ${turned[0].trim()}" }
+                for x in v.split(" ") { if !x.is_empty() { w.push(x.clone()) } }
+                if !named && w.len() >= 2 && w.len() <= 4 && !v.contains(",") {
+                    add(mut out, "name.first", "", w[0], f.fixed, site, at)
+                    add(mut out, "name.last", "", w[w.len() - 1], f.fixed, site, at)
+                    if w.len() == 3 { add(mut out, "name.middle", "", w[1], f.fixed, site, at) }
+                } else if !named { add(mut out, "name.full", "", f.value, f.fixed, site, at) }
+            }
+            "email" => if f.value.contains("@") && !f.value.contains(" ") { add(mut out, "email", "", f.value, f.fixed, site, at) }
+            "phone" | "phone.work" | "phone.home" | "fax" => if digits(f.value).len() >= 6 { add(mut out, f.key, "", f.value, f.fixed, site, at) }
+            "birthday" => { let d = iso_date(f.value, "${f.sample} ${f.label}", us); if !d.is_empty() { add(mut out, "birthday", "", d, f.fixed, site, at) } }
+            "address.cityline" => {
+                // "Dayton, OH 45402"
+                let p = f.value.split(",")
+                let rest = p[p.len() - 1].trim().clone()
+                let at_zip = rest.find(" ") ?? rest.len()
+                let state = rest[0..at_zip].clone()
+                if p.len() == 2 && row(STATES, state) is .Some(x) {
+                    add(mut out, "address.city", "", p[0], f.fixed, site, at)
+                    add(mut out, "address.state", "", x.1, f.fixed, site, at)
+                    add(mut out, "address.zip", "", rest[at_zip..rest.len()], f.fixed, site, at)
+                }
+            }
+            "address.line1" => if f.kind != "whole" || !f.value.contains(",") { add(mut out, f.key, f.label, f.value, f.fixed, site, at) }
+            "address.street" => {
+                let lines = f.value.replace("\r", "").split("\n")
+                add(mut out, "address.line1", "", lines[0], f.fixed, site, at)
+                if lines.len() > 1 { add(mut out, "address.line2", "", lines[1], f.fixed, site, at) }
+            }
+            // "None of these" and "n/a" say nothing about a person.
+            _ => if !(" n/a none - select ".contains(" ${std.text.ascii_lower_str(f.value)} ")) { add(mut out, f.key, f.label, f.value, f.fixed, site, at) }
+        }
+    }
+    let (m, d, y) = (month(glasstide.json.get(part, "birthday.month")), std.num.parse_u64(glasstide.json.get(part, "birthday.day")) ?? 0, std.num.parse_u64(glasstide.json.get(part, "birthday.year")) ?? 0)
+    if m > 0 && d > 0 && d < 32 && y > 1900 && y < 2100 { add(mut out, "birthday", "", "$y-${two(m)}-${two(d)}", fixed, site, at) }
+    let tel = "${glasstide.json.get(part, "phone.area")}${glasstide.json.get(part, "phone.mid")}${glasstide.json.get(part, "phone.end")}"
+    if tel.len() == 10 { add(mut out, "phone", "", "${tel[0..3]}-${tel[3..6]}-${tel[6..10]}", fixed, site, at) }
+    let tax = "${glasstide.json.get(part, "ssn.1")}${glasstide.json.get(part, "ssn.2")}${glasstide.json.get(part, "ssn.3")}"
+    if tax.len() == 9 { add(mut out, "ssn", "", "${tax[0..3]}-${tax[3..5]}-${tax[5..9]}", fixed, site, at) }
+    let (cm, cy) = (month(glasstide.json.get(part, "card.month")), digits(glasstide.json.get(part, "card.year")))
+    if cm > 0 && cy.len() >= 2 { add(mut out, "card.expiry", "", "${two(cm)}/${cy[cy.len() - 2..cy.len()]}", fixed, site, at) }
+    out
+}
+
+/// Whether two values say the same thing.
+pub fn alike(key: str, a: str, b: str) -> bool {
+    if key == "phone" || key.starts_with("phone.") || key == "fax" || key == "ssn" || key == "card.number" {
+        let (x, y) = (national(a), national(b))
+        return !x.is_empty() && x == y
+    }
+    if key == "address.state" || key == "address.country" {
+        let t = if key == "address.state" { STATES } else { COUNTRIES }
+        if row(t, a) is .Some(x) { if row(t, b) is .Some(y) { return x.0 == y.0 } }
+    }
+    std.text.ascii_lower_str(a.trim()) == std.text.ascii_lower_str(b.trim())
+}
+
+pub fn knows(facts: Vec<Fact>, f: Fact) -> bool {
+    let .Some(i) = find(facts, f.key) else { return false }
+    for v in facts[i].values { if alike(f.key, v, f.values[0]) { return true } }
+    false
+}
+
+/// Adds one learned fact. A second email or an old address is kept beside the first; it takes the
+/// first place only when the person corrected what we had filled in, or says so.
+pub fn merge(mut facts: Vec<Fact>, f: Fact, first: bool) {
+    if f.values.len() == 0 { return }
+    let v = f.values[0].clone()
+    let .Some(i) = find(facts, f.key) else { facts.push(f.clone()); return }
+    let old = facts[i].values.find_index({ x => alike(f.key, x, v) })
+    if old is .Some(j) { if !first || j == 0 { return } }
+    let key = f.key.clone()
+    if first {
+        let list: Vec<str> = [v.clone()]
+        for x in facts[i].values { if !alike(key, x, v) { list.push(x.clone()) } }
+        facts[i].values = list
+    } else { facts[i].values.push(v) }
+    facts[i].values.truncate(6)
+    facts[i].at = f.at
+}
+
+// ---- tests ----
+
+priv fn ask(label: str, name: str) -> str { classify(Field { label: label.clone(), name: name.clone(), kind: "text" }) }
+priv fn fact(key: str, v: str) -> Fact { Fact { key: key.clone(), label: "", values: [v.clone()] } }
+priv fn sir() -> Vec<Fact> {
+    [fact("name.first", "Ada"), fact("name.middle", "May"), fact("name.last", "Stone"), fact("phone", "+1 555 010 2030"), fact("birthday", "1990-04-12"),
+     fact("address.line1", "12 Low Road"), fact("address.line2", "Apt 4"), fact("address.city", "Dayton"), fact("address.state", "Ohio"), fact("address.zip", "45402"), fact("address.country", "United States"), fact("card.expiry", "04/29"), fact("ssn", "078-05-1120")]
+}
+priv fn best(f: Field) -> str { let a = answers(sir(), f); if a.len() > 0 { a[0].clone() } else { "" } }
+
+test "names of fields, however they are written" {
+    assert words("billing_firstName2") == " billing first name 2 " && words("") == " " && words("Driver's License #") == " drivers license "
+    for x in [("First Name *", "", "name.first"), ("", "fname", "name.first"), ("Surname", "", "name.last"), ("Name", "", "name.full"), ("Your full name", "", "name.full"), ("E-mail address", "", "email"), ("", "billing[postcode]", "address.zip"), ("Zip/Postal Code", "", "address.zip"),
+        ("Address Line 2", "", "address.line2"), ("Street address", "", "address.line1"), ("Address", "", "address.line1"), ("State/Province", "", "address.state"), ("City", "", "address.city"), ("Country/Region", "", "address.country"), ("Mobile number", "", "phone"), ("Date of birth (MM/DD/YYYY)", "", "birthday"), ("Company name", "", "work.company"), ("Job title", "", "work.title"),
+        ("Card number", "", "card.number"), ("Social Security Number", "", "ssn"), ("Work phone", "", "phone.work")] {
+        std.r#test.assert_eq("${x.0} ${x.1}", ask(x.0, x.1), x.2)
+    }
+}
+
+test "codes and passwords are never touched, and passing things are ignored" {
+    for x in ["Password", "CVV", "Security code", "Enter the verification code", "PIN", "One-time code"] { std.r#test.assert_eq(x, ask(x, ""), "!") }
+    assert ask("Code", "cvc") == "!" && classify(Field { kind: "password", label: "Email" }) == "!" && classify(Field { hint: "cc-csc", label: "Email" }) == "!"
+    for x in ["Signature", "Date", "Date signed", "Search", "Promo code", "Quantity", "Message", "Username", ""] { std.r#test.assert_eq(x, ask(x, ""), "-") }
+}
+
+test "other people's details stay theirs" {
+    assert ask("Emergency contact name", "") == "x:emergency contact name" && ask("Mother's first name", "") == "x:mothers first name"
+    assert ask("What is the name of your pet?", "") == "x:name pet"
+    assert same("x:father name", "x:father name") && !same("x:father name", "x:mother name") && same("x:how did hear about us today", "x:how did hear about us")
+}
+
+test "answers fit the field" {
+    assert best(Field { key: "name.full" }) == "Ada Stone" && best(Field { key: "name.full", label: "Full legal name" }) == "Ada May Stone"
+    assert best(Field { key: "name.middle", max: 1 }) == "M"
+    assert best(Field { key: "address.state", max: 2 }) == "OH" && answers(sir(), Field { key: "address.state" }) == ["Ohio", "OH"]
+    assert answers(sir(), Field { key: "address.country" }).contains("US")
+    assert best(Field { key: "birthday", kind: "date" }) == "1990-04-12" && best(Field { key: "birthday" }) == "04/12/1990" && best(Field { key: "birthday", sample: "DD.MM.YYYY" }) == "12.04.1990"
+    assert answers(sir(), Field { key: "birthday.month" }) == ["04", "4", "April", "Apr"]
+    assert answers(sir(), Field { key: "phone" }).contains("5550102030") && best(Field { key: "phone.area" }) == "555" && best(Field { key: "phone.country" }) == "+1"
+    assert best(Field { key: "address.street" }) == "12 Low Road, Apt 4" && best(Field { key: "address.line1", kind: "whole" }) == "12 Low Road, Apt 4, Dayton, Ohio 45402"
+    assert best(Field { key: "card.year" }) == "2029" && best(Field { key: "card.expiry", max: 5 }) == "04/29" && best(Field { key: "ssn.2" }) == "05"
+    assert best(Field { key: "!" }) == "" && best(Field { key: "email" }) == ""
+}
+
+test "a number split over three boxes" {
+    let f = read("[{\"label\":\"Phone\",\"max\":3},{\"label\":\"Phone\",\"max\":3},{\"label\":\"Phone\",\"max\":4},{\"label\":\"Date of birth\",\"sample\":\"MM\",\"max\":2},{\"label\":\"\",\"sample\":\"DD\",\"max\":2},{\"label\":\"\",\"sample\":\"YYYY\",\"max\":4}]")
+    assert f[0].key == "phone.area" && f[2].key == "phone.end" && f[3].key == "birthday.month" && f[5].key == "birthday.year"
+}
+
+test "what was typed becomes facts, and repeats do not" {
+    let typed = read("[{\"label\":\"Name\",\"value\":\"Ada May Stone\"},{\"label\":\"DOB\",\"value\":\"4/12/1990\"},{\"label\":\"CVV\",\"value\":\"123\"},{\"label\":\"T-shirt size\",\"value\":\"M\"},{\"label\":\"Email\",\"value\":\"ada@stone.example\"},{\"label\":\"Mobile\",\"value\":\"(555) 010-2030\"}]")
+    let facts: Vec<Fact> = []
+    for x in learned(facts, typed, "shop.example", 5) { merge(mut facts, x.0, x.1) }
+    assert get(facts, "name.first") == "Ada" && get(facts, "name.middle") == "May" && get(facts, "name.last") == "Stone"
+    assert get(facts, "birthday") == "1990-04-12" && get(facts, "x:t shirt size") == "M" && facts.len() == 7
+    assert knows(facts, fact("phone", "+1 555 010 2030")) && !knows(facts, fact("email", "b@c.d"))
+    merge(mut facts, fact("email", "work@stone.example"), false)
+    assert get(facts, "email") == "ada@stone.example"
+    merge(mut facts, fact("email", "work@stone.example"), true)
+    assert facts[find(facts, "email") ?? 0].values == ["work@stone.example", "ada@stone.example"]
+    assert iso_date("25/12/1990", "", true) == "1990-12-25" && iso_date("soon", "", true) == ""
+}
+
+test "secrets are known as such" {
+    assert secret("card.number") && secret("ssn") && secret("x:insurance policy number") && !secret("email") && !secret("x:t shirt size")
+}
+
+test "one line of a paper form that wants several things" {
+    assert ask("City, state, and ZIP code", "") == "address.cityline" && ask("Address (number, street, and apt. or suite no.)", "") == "address.street"
+    assert ask("Name (Last, First, Middle)", "") == "name.full" && best(Field { key: "name.full", label: "Name (Last, First, Middle)" }) == "Stone, Ada May"
+    assert best(Field { key: "address.cityline" }) == "Dayton, OH 45402"
+    let facts: Vec<Fact> = []
+    for x in learned(facts, read("[{\"label\":\"City, state and ZIP\",\"value\":\"Dayton, OH 45402\"},{\"label\":\"Last name, first name\",\"value\":\"Stone, Ada\"}]"), "a PDF", 5) { merge(mut facts, x.0, x.1) }
+    assert get(facts, "address.state") == "Ohio" && get(facts, "address.zip") == "45402" && get(facts, "name.first") == "Ada" && get(facts, "name.last") == "Stone"
+}

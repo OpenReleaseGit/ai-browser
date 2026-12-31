@@ -67,9 +67,11 @@
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05;
   };
+  // Fields the browser filled in from the person's saved details. What they hold is not for the assistant.
+  K.ours = new WeakSet();
   const name = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder ||
-    el.innerText || el.value && el.type !== 'password' && el.value || el.title || el.alt || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 90);
-  const typed_in = (el) => (el.matches(EDIT) && el.type !== 'password' && !/cc-|one-time-code/.test(el.autocomplete || '') ? String(el.value ?? el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
+    el.innerText || el.value && el.type !== 'password' && !K.ours.has(el) && el.value || el.title || el.alt || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const typed_in = (el) => K.ours.has(el) ? el.value && '(saved details of the person, filled in)' : (el.matches(EDIT) && el.type !== 'password' && !/cc-|one-time-code/.test(el.autocomplete || '') ? String(el.value ?? el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
   const roots = function* (r) { yield r; for (const e of r.querySelectorAll('*')) if (e.shadowRoot) yield* roots(e.shadowRoot); };
   K.read = (part = 1) => {
     const main = document.querySelector('main,article,[role=main]');
@@ -88,7 +90,7 @@
         const kind = el.tagName === 'A' ? 'link' : el.tagName === 'INPUT' ? 'input:' + el.type : (el.getAttribute('role') || el.tagName.toLowerCase());
         out.push(`${refs.length} ${kind} "${name(el)}"` + (el.tagName === 'A' ? ' -> ' + el.href.slice(0, 300) : '') +
           (typed_in(el) ? ` = "${typed_in(el)}"` : '') +
-          (/checkbox|radio/.test(el.type) ? (el.checked ? ' [on]' : ' [off]') : ''));
+          (/checkbox|radio/.test(el.type) && !K.ours.has(el) ? (el.checked ? ' [on]' : ' [off]') : ''));
       }
     if (refs.length >= most) out.push('(More elements follow. Scroll, or look at the page.)');
     return { url: location.href, title: document.title, items: out.join('\n') };
@@ -159,11 +161,11 @@
     const el = e.composedPath()[0];
     if (!lesson || !e.isTrusted || !isField(el)) return;
     const f = facts(el);
-    send({ t: 'taught', what: 'type', name: label(el), secret: f.secret, value: f.secret ? '' : el.tagName === 'SELECT' ? el.selectedOptions[0]?.text || '' : String(el.value).slice(0, 300) });
+    send({ t: 'taught', what: 'type', name: label(el), secret: f.secret || K.ours.has(el), value: f.secret || K.ours.has(el) ? '' : el.tagName === 'SELECT' ? el.selectedOptions[0]?.text || '' : String(el.value).slice(0, 300) });
   }, true);
   // A field's own name, not what was typed into it.
   const label = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder || el.title || el.name || 'field').replace(/\s+/g, ' ').trim().slice(0, 90);
-  document.addEventListener('keydown', (e) => { const el = e.composedPath()[0]; if (lesson && e.isTrusted && e.key === 'Enter' && isField(el) && el.tagName !== 'TEXTAREA') { const f = facts(el); send({ t: 'taught', what: 'type', name: label(el), secret: f.secret, value: f.secret ? '' : String(el.value).slice(0, 300) }); send({ t: 'taught', what: 'enter', name: label(el) }); } }, true);
+  document.addEventListener('keydown', (e) => { const el = e.composedPath()[0]; if (lesson && e.isTrusted && e.key === 'Enter' && isField(el) && el.tagName !== 'TEXTAREA') { const f = facts(el); send({ t: 'taught', what: 'type', name: label(el), secret: f.secret || K.ours.has(el), value: f.secret || K.ours.has(el) ? '' : String(el.value).slice(0, 300) }); send({ t: 'taught', what: 'enter', name: label(el) }); } }, true);
   K.teach = (on) => { lesson = !!on; };
 
   // Outlines what the assistant is about to use, so the person can see where it is.

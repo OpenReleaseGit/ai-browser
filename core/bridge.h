@@ -17,6 +17,10 @@ typedef struct kh_api {
   void (*verdict)(uint64_t id, int32_t code, const uint8_t* text, size_t len);
   // OS key store (DPAPI on Windows). Returns bytes written, or -1.
   int64_t (*protect)(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);
+  // Like next_event, for files to look into. Used by the scanner's thread only.
+  int64_t (*next_file)(int64_t timeout_ms, const uint8_t** ptr);
+  // What the system says about a file, see Opinion in platform.h. Returns bytes written, or -1.
+  int64_t (*opinion)(const uint8_t* path, size_t n, uint8_t* out, size_t cap);
 } kh_api;
 typedef void (*kl_main_fn)(const kh_api*);
 #ifdef __cplusplus

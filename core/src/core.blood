@@ -30,6 +30,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(glasstide.addr.from_input(at(m, 1), glasstide.memory.engine(a)), true, false, 0) }; return }
     if glasstide.shop.own(mut a, m) { return }
     if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
+    if kind == "scanned" { glasstide.files.scanned(mut a, m); return }
     if kind == "vault" { glasstide.you.vault(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
@@ -128,6 +129,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     glasstide.routines.load(mut a)
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
+    glasstide.files.resume(a)
     a.dock()
     glasstide.you.start(a)
     glasstide.update.start(mut a, at(m, 6))
@@ -332,6 +334,7 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
         "fake" => stopped(mut a, id, "fake", glasstide.json.get(m, "url"), glasstide.json.get(m, "name"))
         "product" => { a.tabs[i].product = glasstide.json.yes(m, "on"); a.changed = true; if a.tabs[i].product { glasstide.shop.visited(mut a, i) } }
         "media" => { a.tabs[i].playing = glasstide.json.yes(m, "on"); a.changed = true }
+        "scare" => scare(mut a, i, host)
         "clip" => {
             let r = glasstide.threat.judge_clipboard(glasstide.json.get(m, "text"))
             a.alert("danger", "clipboard", "This page tried to plant a command", "Do not paste anything it tells you to. ${std.text.join(r.reasons, " ")}", host)
@@ -344,6 +347,20 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
         "password" => { secret(a, id, "password", glasstide.json.get(m, "value")); password(mut a, id, host, glasstide.json.get(m, "value")) }
         _ => {}
     }
+}
+
+/// A page that fills the screen or blares while it claims the computer is infected and gives a number to call.
+/// It is closed rather than only warned about, because it is made to keep people from closing it themselves.
+priv fn scare(mut a: glasstide.app.App, i: u64, host: str) needs { glasstide.app.Live } {
+    let site = glasstide.addr.site_of(host)
+    if !a.settings.on("guard.scares") || host.is_empty() || a.accepted.contains(host) || a.trusted.contains(site) || glasstide.threat.is_brand(site) { return }
+    let id = a.tabs[i].id
+    let url = a.tabs[i].url.clone()
+    a.tabs[i].blocked += 1
+    a.blocked_total += 1
+    a.blocked_kinds.insert("scare", (a.blocked_kinds.get_cloned("scare") ?? 0) + 1)
+    a.alert("danger", "scare", "That virus warning was fake", "I closed it. A website cannot tell whether your computer is infected. Do not call the number, and let nobody connect to your computer.", host)
+    a.go(id, "glasstide://blocked/?why=scare&url=${encoded(url)}")
 }
 
 /// Lets the network watch recognize what was typed if the page sends it away. It stays in memory.
@@ -733,7 +750,9 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "downloads" => glasstide.files.tell(a, who)
         "download" => glasstide.files.act(mut a, glasstide.json.get(m, "op"), id)
 
-        "shield" => shield(a, who)
+        "shield" => { shield(a, who); glasstide.files.tell_sweep(a) }
+        "sweep" => glasstide.files.sweep(mut a, glasstide.json.yes(m, "on"))
+        "sweep_file" => glasstide.files.sweep_act(mut a, glasstide.json.get(m, "op"), glasstide.json.get(m, "path"))
         "dev_size" => glasstide.bridge.send(["dev_dock", a.settings.get("dev.dock"), "${std.num.clamp(glasstide.json.int(m, "size"), 260, 1400)}"])
         "network" => glasstide.bridge.send(["filter", "report", glasstide.app.n(id), who.clone()])
         "dev" => {
@@ -775,7 +794,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
             a.go(tab, "http${g[5..g.len()]}")
         }
         "judge" => { let o = glasstide.json.Obj.of("judged"); o.raw("risk", std.json.encode(glasstide.threat.judge_url(g))); o.text("host", glasstide.addr.host_of(g)); glasstide.app.to_page(who, o.end()) }
-        "leave" => { if a.at(tab) is .Some(i) { if a.tabs[i].back { glasstide.bridge.send(["back", glasstide.app.n(tab)]) } else { a.go(tab, "glasstide://newtab/") } } }
+        "leave" => { if a.at(tab) is .Some(i) { if a.tabs[i].back && !a.tabs[i].url.contains("why=scare") { glasstide.bridge.send(["back", glasstide.app.n(tab)]) } else { a.go(tab, "glasstide://newtab/") } } }
         "alerts_clear" => { a.alerts = []; a.save_guard(); shield(a, who) }
         "say_test" => glasstide.bridge.send(["speak", "This is how I sound when something needs your attention.", a.settings.get("voice.rate"), a.settings.get("voice.volume")])
         "hush" => glasstide.bridge.send(["hush"])
@@ -939,7 +958,7 @@ pub fn state(a: glasstide.app.App) -> str {
     o.num("total", a.blocked_total)
     if a.update.state == "ready" || a.update.state == "available" { o.text("update", a.update.state); o.text("update_to", a.update.version) }
     let live: u64 = 0
-    for f in a.files { if f.state == "active" { live += 1 } }
+    for f in a.files { if f.state == "active" || f.state == "checking" { live += 1 } }
     o.num("downloading", live.to_i64())
     o.end()
 }

@@ -29,4 +29,8 @@ void StopTor();
 void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address
 void CopyText(const std::string& text);
 void OpenInFiles(const std::string& path);
+void StepBack();  // this thread's work can wait for everyone else's
+// What the system knows about a file, in lines: "virus=" clean, bad or none (no antivirus answered), "sign=" ok, none,
+// altered (changed after it was signed) or refused, and "by=" the name on a good signature. May take a while.
+std::string Opinion(const std::string& path);
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

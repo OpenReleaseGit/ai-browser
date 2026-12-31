@@ -67,7 +67,9 @@ pub fn all() -> Vec<Def> {
         toggle("guard.sites", "Threat monitor", "Stop look-alike sites", "Checks every address for misspelled and disguised names before it loads. Works offline.", true),
         toggle("guard.clipboard", "Threat monitor", "Stop pages that plant commands", "Blocks a page from copying a harmful command for you to paste.", true),
         toggle("guard.password", "Threat monitor", "Warn when a password is reused", "Warns when a password you use on one site is typed on another. Only a short scrambled print is kept, on this computer.", true),
-        toggle("guard.files", "Threat monitor", "Inspect downloads", "Checks what a file really is and holds back disguised programs.", true),
+        toggle("guard.files", "Threat monitor", "Inspect downloads", "Opens every file you download and looks inside: archives, programs, documents and scripts. Dangerous ones are held back. Files never leave this computer.", true),
+        toggle("guard.windows", "Threat monitor", "Ask this computer's antivirus too", "A second opinion on each download from Windows' own protection, or the antivirus you installed.", true),
+        toggle("guard.scares", "Threat monitor", "Close fake virus warnings", "Closes pages that fill the screen or blare, claim your computer is infected and give a number to call.", true),
         toggle("guard.malware", "Threat monitor", "Block known malware and mining sites", "", true),
 
         toggle("guard.network", "Threat monitor", "Watch network activity", "Follows what each page sends and fetches. Warns when a password or card number you typed goes to another site, when a page searches your home network, and cuts off look-alike servers. Nothing leaves this computer.", true),

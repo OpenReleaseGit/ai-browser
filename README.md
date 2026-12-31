@@ -31,7 +31,10 @@ The threat monitor is on by default, and so is its voice:
 - Stops look-alike sites before they load
 - Stops pages that copy a harmful command for you to paste
 - Warns when a password is reused, or a Google password is typed somewhere else
-- Checks what a download really is and holds back disguised programs
+- Has its own antivirus for downloads. Each file is opened and read before it gets its real name: what an archive holds, whether a photo is really a program, whether a document hides macros, whether a script turns off your protection or deletes backups. Dangerous files are held back until you decide
+- Asks your computer's own antivirus for a second opinion on files up to 64 MB, and shows who signed a program. A program changed after it was signed is held back
+- Check now in the threat monitor looks through everything already in your Downloads folder
+- Closes fake virus warnings: pages that take over the screen or the sound, say your computer is infected and give a number to call
 - Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
 - Stops pop-ups and detours a click was not meant for: windows opened by clicking on nothing, invisible covers over the page, links that open something else than they say, tabs swapped for an ad, and chains that end at an ad network. A new window stays hidden until it has been judged, by its address alone, so a site that is stopped is never contacted. Lume also never connects ahead of a click. A window to another site opens only when you clicked a link to it, or for signing in, paying and well-known sites. Fake download buttons open nothing, and a click caught by an invisible cover goes to the button under it. A small card lets you open what was stopped or allow it on that site
 - Points out ads dressed up as a download button, and stops a click on one
@@ -72,6 +75,7 @@ See [docs/building.md](docs/building.md) to build it.
 - Unlocking your details with a real face, finger or PIN, and with a real security chip. The build machine has neither, so only the encryption, the recovery code and the Windows account layer are checked there
 - Filling in forms inside a frame from another site, such as most card payment boxes. These are left alone
 - Pop-up and fake button blocking on real download sites. It was tried on stand-in pages with the usual tricks. Fake buttons drawn inside a frame from another site are not marked, but the windows and detours they start are stopped
+- The antivirus against real malware. It was tried on harmless stand-ins and the standard test virus. It cannot see inside RAR and 7z archives or files behind a password, and it does not watch programs while they run, so keep Windows' own protection on
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
 - Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens
 - Long sessions, many tabs, several screens

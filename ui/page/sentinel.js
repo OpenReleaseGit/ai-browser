@@ -250,6 +250,26 @@
   for (const ev of ['play', 'pause', 'ended', 'volumechange', 'emptied'])
     document.addEventListener(ev, () => send({ t: 'media', on: media() }), true);
 
+  // A page that says the computer is infected and gives a number to call. It is only read when it also takes over
+  // the screen, the pointer or the sound, so ordinary pages, and news about such scams, cost nothing here.
+  const PLIGHT = /virus|infect|malware|spyware|trojan|ransomware|hacked|compromised|infizier|infectad|infecté|infett|(computer|pc|access|system)[^.]{0,30}(blocked|locked|disabled|suspended)/i;
+  const CLAIM = /windows|microsoft|defender|apple|mac ?os|icloud|norton|mcafee|security (cent|alert|warning)|firewall/i;
+  const NUMBER = /(\+|\b)\d[\d\s().\u2010-\u2015-]{7,16}\d\b/;
+  const HELP = /call|dial|contact|support|help ?(line|desk)|toll.?free|llam|appel|anruf|chiam|lig(ue|ar)/i;
+  let scared = false;
+  const scare = (el) => {
+    if (scared || !el) return;
+    const words = (el.innerText || '').slice(0, 8000) + ' ' + document.title;
+    // Long texts are articles.
+    if (words.length > 6000 || !PLIGHT.test(words) || !CLAIM.test(words) || !NUMBER.test(words) || !HELP.test(words)) return;
+    scared = true;
+    send({ t: 'scare' });
+  };
+  const whole = () => { const f = document.fullscreenElement; if (f && !/^(VIDEO|IFRAME)$/.test(f.tagName)) setTimeout(() => document.fullscreenElement && scare(document.fullscreenElement), 250); };
+  document.addEventListener('fullscreenchange', whole, true);
+  document.addEventListener('pointerlockchange', () => document.pointerLockElement && scare(document.body), true);
+  document.addEventListener('play', (e) => { const m = e.target; if (m.localName === 'audio' && !m.controls && !m.muted) setTimeout(() => scare(document.body), 250); }, true);
+
   // What the assistant uses to read the page and find things in it.
   let refs = [];
   const seen = (el) => {

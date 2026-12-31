@@ -14,12 +14,12 @@ priv fn begin(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     let _ = try std.sys.Fs.make_dir_all(dir)
     let path = free_path(dir, name)
     // Until it is checked, a file carries an ending nothing opens.
-    a.files.retain { f => f.id != engine || f.state == "done" || f.state == "held" }
+    a.files.retain { f => f.id != engine || f.state == "done" || f.state == "held" || f.state == "checking" }
     for f in mut a.files { if f.id == engine { f.id = f.id + 1_000_000 + f.at.to_u64() } }
     let tab = glasstide.app.id_of(m[2])
     let hush = if a.at(tab) is .Some(i) { a.tabs[i].sealed } else { false }
     let lone = m.len() > 7 && m[7] == "1" && a.at(tab).is_some()
-    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, tab: if lone { tab } else { 0u64 }, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
+    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, made: m[3].starts_with("blob:") || m[3].starts_with("data:"), tab: if lone { tab } else { 0u64 }, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
     let ask = a.settings.on("files.ask")
     glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path.clone() } else { "$path.checking" }, if ask { "1" } else { "0" }])
     a.changed = true
@@ -113,30 +113,115 @@ priv fn reason(code: i64) -> str {
     }
 }
 
+/// The file is here. It keeps its harmless ending until the scanner has looked into it.
 priv fn done(mut a: glasstide.app.App, i: u64, actual: str) needs { glasstide.app.Live } {
     let f = a.files[i].clone()
-    let from = if actual.is_empty() { "${f.path}.checking" } else { actual }
+    let from = if actual.is_empty() { "${f.path}.checking" } else { actual.replace("\\", "/") }
     let final_path = if from.ends_with(".checking") { f.path.clone() } else { from.clone() }
-    let r = glasstide.threat.Risk {}
-    if a.settings.on("guard.files") { r = glasstide.threat.judge_file(leaf(final_path), head_of(from), f.url) }
     a.files[i].name = leaf(final_path)
+    a.files[i].path = final_path
+    a.files[i].speed = 0
+    if !a.settings.on("guard.files") { finish(mut a, i, from, glasstide.threat.Risk {}); return }
+    a.files[i].state = "checking"
+    a.files[i].wait = from
+    a.files[i].why = []
+    inspect(a, a.files[i])
+}
+
+priv fn inspect(a: glasstide.app.App, f: glasstide.app.File) needs { glasstide.app.Live } {
+    glasstide.bridge.send(["scan", f.wait.clone(), f.name.clone(), f.url.clone(), if f.made { "1" } else { "0" }, if a.settings.on("guard.windows") { "1" } else { "0" }])
+}
+
+/// Files whose check was cut short when the browser closed.
+pub fn resume(a: glasstide.app.App) needs { glasstide.app.Live } { for f in a.files { if f.state == "checking" { inspect(a, f) } } }
+
+/// The scanner's answer: file, score, reasons, who signed it, what the computer's antivirus said.
+pub fn scanned(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
+    if m.len() < 6 { return }
+    let r = glasstide.threat.Risk { score: std.num.parse_u64(m[2]) ?? 0, reasons: std.json.decode<Vec<str>>(m[3]) ?? [] }
+    if a.sweep.on && m[1] == a.sweep_now { swept(mut a, m[1], r); return }
+    let .Some(i) = a.files.find_index({ f => f.state == "checking" && f.wait == m[1] }) else { return }
+    a.files[i].wait = ""
+    a.files[i].signer = m[4].clone()
+    a.files[i].by = if m[5] == "clean" || m[5] == "bad" { "both" } else { "lume" }
+    if m[5] == "gone" {
+        a.files[i].state = "failed"
+        a.files[i].why = ["It disappeared before I could check it. The computer's antivirus may have removed it."]
+    } else { finish(mut a, i, m[1], r) }
+    a.changed = true
+    a.save_files()
+    tell_all(a)
+}
+
+/// Gives a checked file its real name, or holds it back.
+priv fn finish(mut a: glasstide.app.App, i: u64, from: str, r: glasstide.threat.Risk) needs { glasstide.app.Live } {
+    let f = a.files[i].clone()
     a.files[i].score = r.score
     a.files[i].why = r.reasons.clone()
-    a.files[i].speed = 0
+    let site = if f.made { "" } else { glasstide.addr.host_of(f.url) }
     if r.score >= glasstide.threat.STOP {
         // It stays under its harmless ending until the person decides.
-        let held = "$final_path.held"
+        let held = "${f.path}.held"
         let _ = try std.sys.Fs.rename(from, held)
         a.files[i].path = held
         a.files[i].state = "held"
-        a.alert("danger", "file", "I am holding back a download", "${leaf(final_path)}: ${std.text.join(r.reasons, " ")}", glasstide.addr.host_of(f.url))
+        a.blocked_total += 1
+        a.blocked_kinds.insert("file", (a.blocked_kinds.get_cloned("file") ?? 0) + 1)
+        a.alert_as("danger", "file", "I am holding back a download", "${f.name}: ${std.text.join(r.reasons, " ")}", site, f.hush)
         return
     }
-    if from != final_path { let _ = try std.sys.Fs.rename(from, final_path) }
-    a.files[i].path = final_path.clone()
+    if from != f.path { let _ = try std.sys.Fs.rename(from, f.path) }
     a.files[i].state = "done"
-    mark_from_web(a, final_path, if f.hush { "about:internet" } else { f.url })
-    if r.score >= glasstide.threat.CAUTION { a.alert("warning", "file", "Look twice at this download", "${leaf(final_path)}: ${std.text.join(r.reasons, " ")}", glasstide.addr.host_of(f.url)) }
+    mark_from_web(a, f.path, if f.hush || f.made { "about:internet" } else { f.url })
+    if r.score >= glasstide.threat.CAUTION { a.alert_as("warning", "file", "Look twice at this download", "${f.name}: ${std.text.join(r.reasons, " ")}", site, f.hush) }
+}
+
+// ---- looking through the whole folder ----
+
+pub fn sweep(mut a: glasstide.app.App, on: bool) needs { glasstide.app.Live } {
+    if a.sweep.on == on { return }
+    if !on { a.sweep.on = false; a.sweep_left = []; a.sweep_now = ""; tell_sweep(a); return }
+    let dir = a.settings.get("files.folder")
+    if dir.trim().is_empty() { dir = a.downloads.clone() }
+    a.sweep_left = []
+    for d in std.sys.Fs.list(dir) ?? [] {
+        if d.kind != .File || d.hidden || d.name.ends_with(".held") || d.name.ends_with(".checking") || d.name.ends_with(".crdownload") || d.name.ends_with(".part") { continue }
+        a.sweep_left.push("$dir/${d.name}")
+    }
+    a.sweep = glasstide.app.Sweep { on: true, total: a.sweep_left.len(), at: glasstide.app.wall_s() }
+    sweep_next(mut a)
+}
+
+/// One at a time, so that a fresh download never waits behind a full folder.
+priv fn sweep_next(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.sweep_left.len() == 0 { a.sweep.on = false; a.sweep_now = "" }
+    else {
+        a.sweep_now = a.sweep_left[a.sweep_left.len() - 1].clone()
+        a.sweep_left.truncate(a.sweep_left.len() - 1)
+        glasstide.bridge.send(["scan", a.sweep_now.clone(), leaf(a.sweep_now), "", "0", if a.settings.on("guard.windows") { "1" } else { "0" }])
+    }
+    tell_sweep(a)
+}
+
+priv fn swept(mut a: glasstide.app.App, path: str, r: glasstide.threat.Risk) needs { glasstide.app.Live } {
+    a.sweep.seen += 1
+    if r.score >= glasstide.threat.CAUTION { a.sweep.bad.push(glasstide.app.Bad { path: path.clone(), name: leaf(path), score: r.score, why: r.reasons.clone() }) }
+    sweep_next(mut a)
+}
+
+/// Deletes or shows a file the look through the folder found. Nothing else can be named here.
+pub fn sweep_act(mut a: glasstide.app.App, op: str, path: str) needs { glasstide.app.Live } {
+    let .Some(i) = a.sweep.bad.find_index({ b => b.path == path }) else { return }
+    if op == "reveal" { glasstide.bridge.send(["reveal", path.clone()]); return }
+    if op == "delete" { if (try std.sys.Fs.remove(path)).is_err() { return }; a.files.retain { f => f.path != path }; a.save_files(); tell_all(a) }
+    let _ = try a.sweep.bad.remove(i)
+    tell_sweep(a)
+}
+
+pub fn tell_sweep(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("sweep")
+    o.raw("sweep", std.json.encode(a.sweep))
+    a.to_all(o.end())
 }
 
 /// Windows warns before running files that carry this note. Renaming keeps it, but a file that
@@ -145,18 +230,8 @@ priv fn mark_from_web(a: glasstide.app.App, path: str, url: str) needs { std.sys
     if a.platform == "windows" { let _ = try std.sys.write_text("$path:Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=$url\r\n") }
 }
 
-priv fn head_of(path: str) -> Vec<u8> needs { std.sys.Fs } {
-    let out = std.bytes.Bytes.new()
-    try {
-        let fd = std.sys.Fs.open(path, .Read)?
-        defer std.sys.Fs.close_quiet(move fd)
-        let _ = std.sys.Fs.read_at(fd, 0, 512, mut out)?
-    } catch { std.sys.IoError { .. } => {} }
-    out.into_vec()
-}
-
 pub fn act(mut a: glasstide.app.App, op: str, id: u64) needs { glasstide.app.Live } {
-    if op == "clear" { a.files.retain { f => f.state == "active" || f.state == "paused" || f.state == "held" }; a.save_files(); tell_all(a); return }
+    if op == "clear" { a.files.retain { f => f.state == "active" || f.state == "paused" || f.state == "held" || f.state == "checking" }; a.save_files(); tell_all(a); return }
     let .Some(i) = a.files.find_index({ f => f.id == id }) else { return }
     let f = a.files[i].clone()
     match op {
@@ -172,14 +247,14 @@ pub fn act(mut a: glasstide.app.App, op: str, id: u64) needs { glasstide.app.Liv
             for e in [".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".mp4", ".mp3", ".webm"] { if low.ends_with(e) { here = true } }
             if f.state == "done" && here { let _ = a.open(file_url(f.path), true, false, 0) } else { glasstide.bridge.send(["reveal", f.path.clone()]) }
         }
-        "retry" => { if f.url.is_empty() || f.hush { return }; a.files.retain { x => x.id != id }; glasstide.bridge.send(["download", glasstide.app.n(a.active), f.url.clone()]) }
+        "retry" => { if f.url.is_empty() || f.hush || f.made { return }; a.files.retain { x => x.id != id }; glasstide.bridge.send(["download", glasstide.app.n(a.active), f.url.clone()]) }
         "delete" => { let _ = try std.sys.Fs.remove(f.path); a.files.retain { x => x.id != id } }
         "forget" => a.files.retain { x => x.id != id }
         "keep" => {
             if f.state == "held" && f.path.ends_with(".held") {
                 let to = f.path[0..f.path.len() - 5].clone()
                 let _ = try std.sys.Fs.rename(f.path, to)
-                mark_from_web(a, to, if f.hush { "about:internet" } else { f.url })
+                mark_from_web(a, to, if f.hush || f.made { "about:internet" } else { f.url })
                 a.files[i].path = to
                 a.files[i].state = "done"
             }

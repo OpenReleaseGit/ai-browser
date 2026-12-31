@@ -116,7 +116,7 @@ pub struct App {
     pub sentinel: str = ""
     pub event_name: str = ""
     pub panel: bool = false
-    pub panel_w: i64 = 380
+    pub panel_w: i64 = 420
     /// The strip above docked developer tools exists.
     pub tools: bool = false
     pub pop: str = ""

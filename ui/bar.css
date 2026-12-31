@@ -4,38 +4,39 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 #strip button, .tab { -webkit-app-region: no-drag; }
 #left, #right { display: flex; gap: 2px; flex: none; align-items: center; }
 .icon { width: 34px; height: 34px; border-radius: 50%; }
-#room { flex: 1 0 28px; align-self: stretch; }
 
-#tabs { display: flex; align-items: center; gap: 4px; height: 56px; flex: 0 1 auto; min-width: 120px; overflow: hidden; position: relative; padding: 0 2px; }
-.tab { position: relative; flex: 0 1 auto; width: 190px; min-width: 40px; height: 38px; border-radius: 19px; display: flex; align-items: center; gap: 9px; padding: 0 11px 0 12px; color: var(--soft); overflow: hidden; font-size: 13px; z-index: 1; }
+/* bar.js says where each tab goes: the open one in the middle of the window, the others on either side. */
+#tabs { height: 56px; flex: 1; min-width: 0; position: relative; }
+#tabs > * { position: absolute; top: 9px; left: 0; } #plus { top: 11px; }
+.moves #tabs.go .tab, .moves #tabs.go #plus, .moves #tabs.go #more { transition: left .26s cubic-bezier(.2,.9,.25,1), width .26s cubic-bezier(.2,.9,.25,1); }
+#more { height: 38px; width: 40px; border-radius: 19px; font-size: 12px; font-weight: 600; color: var(--soft); } #more:hover { background: var(--hover); color: var(--ink); }
+.tab { height: 38px; border-radius: 19px; display: flex; align-items: center; gap: 9px; padding: 0 11px 0 12px; color: var(--soft); overflow: hidden; font-size: 13px; z-index: 1; }
 .tab:hover { background: #ffffff0f; color: var(--ink); }
 .tab .pic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; } .tab .pic svg.i { width: 16px; height: 16px; }
 .tab .name { flex: 1; min-width: 0; }
 .tab .x { width: 22px; height: 22px; border-radius: 50%; flex: none; display: none; place-items: center; margin-right: -4px; color: var(--soft); } .tab .x svg { width: 13px; height: 13px; }
 .tab:hover .x { display: grid; } .tab .x:hover { background: var(--press); color: var(--ink); }
-.tab.pinned { flex: 0 0 auto; width: 40px; } .tab.pinned .name, .tab.pinned .x { display: none !important; }
+.tab.pinned .name, .tab.pinned .x { display: none !important; }
 .tab.asleep { opacity: .55; } .tab.sealed .pic { color: var(--accent); } .tab.masked .pic, .tab.masked .site { color: #c3b0ff; }
 .tab.tight .name { display: none; } .tab.tight { padding: 0; justify-content: center; } .tab.tight .x { display: none !important; }
 #tabs .tab.drag { z-index: 5; background: #1b1e28; color: var(--ink); box-shadow: 0 8px 22px #000a; transition: none !important; }
 .moves #tabs.sorting .tab { transition: transform .16s ease-out; }
 
 /* The tab you are on is also the address. */
-.tab.on { flex: 0 1 auto; width: 460px; min-width: 210px; padding: 0 5px 0 5px; gap: 4px; color: var(--ink); background: radial-gradient(120% 130% at 50% 118%, color-mix(in srgb, var(--tint, #8fdcff) 34%, transparent), transparent 68%), #ffffff0d; }
+.tab.on { padding: 0 5px; gap: 4px; color: var(--ink); background: radial-gradient(120% 130% at 50% 118%, color-mix(in srgb, var(--tint, #8fdcff) 34%, transparent), transparent 68%), #ffffff0d; }
 .tab.on .x { display: grid; width: 28px; height: 28px; margin: 0; } .tab.on .x svg { width: 15px; height: 15px; }
 .tab.on > .pic, .tab.on > .name { display: none; }
-.tab.on.own { width: 230px; }
 .tab:not(.on) .here { display: none; }
 .here { flex: 1; min-width: 0; display: flex; align-items: center; height: 100%; gap: 2px; }
 .site { height: 28px; min-width: 30px; padding: 0 8px; border-radius: 14px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--soft); flex: none; }
 .site:hover, .star:hover { background: var(--hover); color: var(--ink); } .site svg.i { width: 16px; height: 16px; }
 .site.warn { color: var(--warn); background: var(--warn-soft); } .site.bad { color: var(--bad); background: var(--bad-soft); }
-.addr { flex: 1; min-width: 0; height: 100%; text-align: left; font-size: 13.500px; color: var(--faint); cursor: text; } .addr b { font-weight: 550; color: var(--ink); }
+.addr { flex: 1; min-width: 0; height: 100%; padding: 0 2px 0 28px; text-align: center; font-size: 13.500px; color: var(--faint); cursor: text; } .addr b { font-weight: 550; color: var(--ink); } .own .addr { padding-left: 2px; }
 .star { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--faint); } .star svg { width: 16px; height: 16px; } .star.on { color: var(--accent); } .star.on svg { fill: currentColor; }
 
-/* Light under the open tab. It slides to the next one, takes the page's color, and sweeps while it loads. */
-#beam { position: absolute; left: 0; bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; z-index: 2; pointer-events: none; overflow: hidden;
+/* Light under the open tab. It takes the page's color, and sweeps while it loads. */
+#tabs > #beam { top: auto; bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; z-index: 2; pointer-events: none; overflow: hidden;
   background: linear-gradient(90deg, transparent, var(--tint, #8fdcff) 22%, #fff 50%, var(--tint, #8fdcff) 78%, transparent); }
-.moves #beam.go { transition: transform .32s cubic-bezier(.2,.9,.25,1); }
 #beam::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #07080c 0 30%, transparent 48% 52%, #07080c 70%); opacity: 0; }
 #beam.load::after { opacity: .92; } .moves #beam.load::after { animation: sweep 1.05s ease-in-out infinite alternate; }
 @keyframes sweep { from { transform: translateX(-42%) scaleX(1.900); } to { transform: translateX(42%) scaleX(1.900); } }
@@ -49,10 +50,11 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 #win button:hover { background: var(--hover); color: var(--ink); } #win button:last-child:hover { background: #e0372f; color: #fff; }
 #marks { height: 32px; padding: 0 12px; display: flex; align-items: center; overflow: hidden; gap: 2px; border-bottom: 1px solid #ffffff12; }
 #marks button { display: flex; align-items: center; gap: 7px; padding: 0 9px; height: 26px; border-radius: 13px; max-width: 170px; flex: none; font-size: 12px; color: var(--soft); } #marks button:hover { background: var(--hover); color: var(--ink); }
-.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff26; border-top-color: #fff; } .moves .spin { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
 .fresh::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ember); }
-@media (max-width: 900px) { #bot span { display: none; } #bot { padding: 0 5px; } .tab.on { width: 380px; } }
-@media (max-width: 700px) { .extra { display: none; } .tab.on { min-width: 150px; } #room { flex-basis: 12px; } }
+@media (max-width: 900px) { #bot span { display: none; } #bot { padding: 0 5px; } }
+@media (max-width: 1180px) { .spare { display: none; } }
+@media (max-width: 1000px) { .site { font-size: 0; gap: 0; } .addr { padding: 0 2px; } }
+@media (max-width: 700px) { .extra { display: none; } }
 .icon.kept { color: var(--accent); }
 
 .tab.job:not(.on) { opacity: .62; } .tab.job:not(.on)::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #8fdcff; flex: none; margin-right: 4px; }

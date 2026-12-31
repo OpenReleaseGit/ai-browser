@@ -1,0 +1,23 @@
+.settings main > * { max-width: 720px; }
+.settings .title { margin: 30px 0 4px; } .settings .title h2 { margin: 0; } .settings .title p { color: var(--soft); font-size: 14px; margin-top: 6px; }
+.settings main h3 { font-size: 14px; color: var(--ink); margin: 28px 4px 10px; } .settings main h3 button { padding: 0; font-weight: 600; } .settings main h3 button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.settings .set { padding: 15px 20px; min-height: 64px; } .settings .set .grow > div:first-child { font-size: 14px; } .settings .set .soft { font-size: 13px; margin-top: 2px; max-width: 460px; text-wrap: pretty; }
+.settings .set select, .settings .set input:not([type=range]) { height: 36px; max-width: 280px; } .settings .set select, .settings .set > input:not([type=range]) { width: 230px; } .settings .set textarea { font: inherit; resize: vertical; } .settings .set output { width: 96px; }
+.settings #accounts .set.person input { max-width: 220px; min-width: 0; }
+
+/* Search sits above the page and stays in reach. */
+.find { position: sticky; top: -28px; z-index: 1; margin: -28px 0 0; padding: 22px 0 10px; background: var(--page); } .find svg { position: absolute; left: 15px; top: 34px; color: var(--faint); } .find .q { padding-left: 42px; }
+
+/* Pick by looking */
+.seg { display: flex; padding: 3px; border-radius: 13px; background: var(--page); border: 1px solid var(--line); flex: none; } .seg button { height: 30px; padding: 0 14px; border-radius: 10px; color: var(--soft); white-space: nowrap; } .seg button:hover { color: var(--ink); } .seg button[aria-checked=true] { background: var(--press); color: var(--ink); font-weight: 550; }
+.hues { display: flex; gap: 12px; } .hues button { width: 26px; height: 26px; padding: 0; border-radius: 50%; background: var(--c); border: 1px solid var(--line); } .hues button[aria-checked=true] { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--ink); } .hues .c-white { --c: #f4f5fa; } :root[data-theme=light] .hues .c-white { --c: #0d0f16; }
+.scenes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 12px; } .scenes button { padding: 0; text-align: left; color: var(--soft); } .scenes i { display: block; aspect-ratio: 16 / 10; border-radius: 12px; background: #07080c center / cover; border: 1px solid var(--line); margin-bottom: 6px; } .scenes button:hover, .scenes [aria-checked=true] { color: var(--ink); } .scenes [aria-checked=true] i { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+
+/* A list of sites, one tag each */
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; } .tag { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 12px; border-radius: 15px; background: var(--press); max-width: 100%; } .tag button { width: 22px; height: 22px; padding: 0; border-radius: 50%; display: grid; place-items: center; color: var(--soft); flex: none; } .tag button:hover { background: var(--hover); color: var(--ink); } .tag svg { width: 13px; height: 13px; }
+.adds { display: flex; gap: 8px; margin-top: 12px; } .settings .set .adds input { flex: 1; min-width: 0; max-width: 320px; }
+
+details.more { margin-top: 28px; } details.more summary { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 14px 0 10px; border-radius: 18px; color: var(--soft); font-weight: 550; list-style: none; cursor: default; } details.more summary::-webkit-details-marker { display: none; } details.more summary:hover { background: var(--hover); color: var(--ink); } details.more summary svg { width: 15px; height: 15px; transform: rotate(180deg); } details.more[open] summary svg { transform: rotate(270deg); } details.more h3:first-of-type { margin-top: 14px; }
+
+.about { display: flex; align-items: center; gap: 20px; padding: 24px; border-bottom: 1px solid var(--line); } .about img { width: 56px; height: 56px; } .about b { display: block; font: 600 19px var(--display); letter-spacing: -.015em; } .about .acts { display: flex; gap: 8px; }
+@media (max-width: 860px) { .settings { grid-template-columns: 190px 1fr; } .settings main { padding-left: 24px; padding-right: 24px; } .settings .set:not(.tall):not(.person) { flex-wrap: wrap; } .settings .set:not(.tall) > .grow { min-width: 220px; } .scenes { grid-template-columns: 1fr 1fr; } }

@@ -101,11 +101,11 @@ pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 }
 
 pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live } {
-    if !a.lead { say(mut a, "failed", "Another account's window is looking after updates. Check there."); return }
+    if !a.lead { say(mut a, "failed", "Another account is open and takes care of updates. Check for updates in its window."); return }
     a.update.asked = asked || a.update.asked
     if a.update.state == "checking" || a.update.state == "loading" { return }
     a.update.checked_at = glasstide.app.wall_s()
-    if a.update.mine == "dev" { say(mut a, "failed", "This copy was built by hand, so it does not update itself."); return }
+    if a.update.mine == "dev" { say(mut a, "failed", "This is a test copy, so it does not update itself."); return }
     if a.update.state != "ready" { a.update.state = "checking"; tell(a) }
     let _ = a.fetch("update", "GET", a.update.feed, "", "")
 }
@@ -113,7 +113,7 @@ pub fn check(mut a: glasstide.app.App, asked: bool) needs { glasstide.app.Live }
 pub fn arrived(mut a: glasstide.app.App, status: i64, text: str) needs { glasstide.app.Live } {
     let was_ready = a.update.state == "ready"
     if status != 200 {
-        if !was_ready { say(mut a, "failed", if status == 404 { "No update information is published yet." } else { "Could not reach the update server. I will try again later." }) }
+        if !was_ready { say(mut a, "failed", if status == 404 { "There are no updates to show yet." } else { "Lume could not check for updates. Check your internet connection. It will try again later." }) }
         return
     }
     let news = match read_news(text, !a.update.feed.starts_with(HOME)) {
@@ -156,7 +156,7 @@ pub fn landed(mut a: glasstide.app.App, status: i64) needs { glasstide.app.Live 
     if sha != a.update.sha || sha.is_empty() {
         let _ = try std.sys.Fs.remove_tree(folder(a))
         if status == 200 { a.alert("warning", "update", "I threw away a bad update", "The file did not match its published SHA-256, so I deleted it. Nothing was installed.", "") }
-        say(mut a, "failed", if status == 200 { "The download did not match its published SHA-256, so I deleted it." } else { "The download stopped. I will try again later." })
+        say(mut a, "failed", if status == 200 { "The update did not pass its safety check, so Lume deleted it. It will try again later." } else { "The update did not finish downloading. Lume will try again later." })
         return
     }
     let _ = try std.sys.Fs.rename(part, file(a))

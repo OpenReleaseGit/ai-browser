@@ -27,6 +27,10 @@ void RunInstaller(const std::string& path, bool reopen);
 void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended);
 void StopTor();
 void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address
+// Asks for a folder and calls `done` from another thread. False where there is no such dialog.
+bool PickFolder(void* owner, const std::string& title, const std::string& start, std::function<void(const std::string&)> done);
 void CopyText(const std::string& text);
+void CopySecret(const std::string& text);  // stays out of the clipboard history and the cloud
+void WipeSecret();                         // unless something else was copied since
 void OpenInFiles(const std::string& path);
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

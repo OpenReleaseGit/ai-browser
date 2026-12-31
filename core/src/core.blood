@@ -211,7 +211,14 @@ priv fn blocked(mut a: glasstide.app.App, i: u64, url: str, why: str, nav: bool)
     let host = glasstide.addr.host_of(url)
     if why == "mask" { glasstide.mask.divert(mut a, i, url); return }
     if why == "popup" { return }
-    if why == "detour" { a.tabs[i].loading = false; a.tabs[i].going = ""; a.changed = true; stopped(mut a, id, "detour", url, ""); return }
+    if why == "detour" || why == "fake" || why == "unseen" {
+        a.tabs[i].loading = false
+        a.tabs[i].going = ""
+        a.changed = true
+        if why == "unseen" { let _ = a.ask_page(id, "K.clear()") }
+        stopped(mut a, id, if why == "fake" { "fake" } else { "detour" }, url, "")
+        return
+    }
     a.tabs[i].blocked += 1
     a.blocked_total += 1
     let n = a.blocked_kinds.get_cloned(why) ?? 0
@@ -267,9 +274,9 @@ priv fn judged(mut a: glasstide.app.App, id: u64, opener: u64, url: str, why: st
         if a.early.len() > 20 { a.early.drop_front(1) }
     }
     if ok { return }
-    // Take the cover away, so that the next click lands on what is under it.
+    // Take the cover away and hand the click to what is under it.
     if why == "unseen" { let _ = a.ask_page(opener, "K.clear()") }
-    stopped(mut a, opener, "popup", url, "")
+    stopped(mut a, opener, if why == "fake" { "fake" } else { "popup" }, url, "")
 }
 
 /// Counts what was stopped and says so quietly, with a way to have it after all. `what` is `popup`, `detour` or `fake`.
@@ -320,7 +327,7 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
         "hello" => { a.tabs[i].world = glasstide.json.get(p, "executionContextId"); let site = glasstide.addr.site_of(host); if !a.settings.on("shield.fakes") || a.trusted.contains(site) || a.windows.contains(site) { let _ = a.ask_page(id, "K.easy()") }; if a.lesson.on { glasstide.routines.watch(mut a, id) } }
         "taught" => glasstide.routines.saw(mut a, id, m)
         "typed" => a.tabs[i].typed = true
-        "press" => glasstide.bridge.send(["filter", "press", glasstide.app.n(id), glasstide.json.get(m, "kind"), glasstide.json.get(m, "href"), if glasstide.json.yes(m, "unseen") { "1" } else { "0" }])
+        "press" => glasstide.bridge.send(["filter", "press", glasstide.app.n(id), glasstide.json.get(m, "kind"), glasstide.json.get(m, "href"), if glasstide.json.yes(m, "unseen") { "1" } else { "0" }, if glasstide.json.yes(m, "bait") { "1" } else { "0" }, glasstide.json.get(m, "names")])
         "doubt" => glasstide.bridge.send(["filter", "doubt", glasstide.app.n(id), glasstide.json.get(m, "hosts")])
         "fake" => stopped(mut a, id, "fake", glasstide.json.get(m, "url"), glasstide.json.get(m, "name"))
         "product" => { a.tabs[i].product = glasstide.json.yes(m, "on"); a.changed = true; if a.tabs[i].product { glasstide.shop.visited(mut a, i) } }

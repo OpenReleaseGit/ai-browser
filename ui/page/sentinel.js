@@ -28,8 +28,10 @@
   const PRESSABLE = 'button,input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[contenteditable=""],[contenteditable=true],[onclick]';
   const from = (e) => { const n = e.composedPath()[0]; return n && n.nodeType === 1 ? n : n && n.parentElement; };
   const linkOf = (el) => { for (let e = el; e; e = e.parentElement || (e.getRootNode && e.getRootNode().host)) if (e.localName === 'a' && e.href) return e; return null; };
-  const site = (h) => h.split('.').slice(-2).join('.');
-  const away = (a) => /^https?:$/.test(a.protocol) && site(a.hostname) !== site(location.hostname);
+  const site = (h) => { const p = h.split('.'), n = p.length; return p.slice(n > 2 && p[n - 1].length === 2 && p[n - 2].length <= 3 ? -3 : -2).join('.'); };
+  // A frame without an address of its own belongs to the page around it.
+  const home = (() => { try { return window.top.location.hostname; } catch { return location.hostname; } })();
+  const away = (a) => /^https?:$/.test(a.protocol) && site(a.hostname) !== site(home);
   const clear = (c) => c === 'transparent' || /[,/]\s*0?(\.0\d*)?\)$/.test(c) && /rgba|\//.test(c);
   const paints = (el) => {
     const s = getComputedStyle(el);
@@ -59,45 +61,88 @@
     const pile = document.elementsFromPoint(x, y), at = pile.indexOf(el);
     return pile.slice(at + 1).some((e) => e.closest('a[href],button,video,iframe,[role=button]') && !e.contains(top) && !top.contains(e));
   };
-  let covers = [];
+  let covers = [], spot = null;
   const lift = (el) => { el.style.setProperty('pointer-events', 'none', 'important'); };
-  K.clear = () => { covers.forEach(lift); covers = []; };
+  // Hands a click that a cover caught to what the person was looking at.
+  const pass = (x, y) => {
+    let el = under(x, y);
+    for (let n = 0; el && n < 6 && cover(el, x, y); n++) { lift(linkOf(el) || el); el = under(x, y); }
+    if (!el || el === document.body || el === document.documentElement) return;
+    const a = linkOf(el);
+    if (a && trap(a)) return send({ t: 'fake', url: a.href, name: says(a).slice(0, 60) });
+    press(el, x, y);
+    const on = a || el.closest(PRESSABLE) || el;
+    if (on.click) on.click(); else on.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }));
+  };
+  K.clear = () => { covers.forEach(lift); covers = []; const p = spot; spot = null; if (p) pass(p.x, p.y); };
+  const squeeze = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const names = (el) => { const h = document.querySelector('h1'); return squeeze(says(el).slice(0, 160)) + ' ' + squeeze(document.title.slice(0, 160)) + ' ' + squeeze(h ? h.textContent.slice(0, 160) : ''); };
   const press = (el, x, y) => {
     const a = linkOf(el), web = a && /^https?:$/.test(a.protocol) && !(a.getAttribute('href') || '').startsWith('#');
     const kind = web ? 'link' : el.closest('video') ? 'media'
       : a || el.closest(PRESSABLE) || el.localName.includes('-') || /^(canvas|iframe|object|embed)$/.test(el.localName) || getComputedStyle(el).cursor === 'pointer' ? 'button' : 'none';
     const unseen = x !== undefined && cover(el, x, y);
     covers = unseen ? [a || el] : [];
-    send({ t: 'press', kind, href: web ? a.href.slice(0, 2000) : '', unseen });
+    const on = a || el.closest(PRESSABLE) || el, sends = !web && on.form && /^(submit|image)$/.test(on.type) ? on.getAttribute('formaction') ? on.formAction : new URL(on.form.getAttribute('action') || '', document.baseURI).href : '';
+    send({ t: 'press', kind, href: (web ? a.href : sends).slice(0, 2000), unseen, bait: kind !== 'none' && strong(on), names: names(on) });
   };
-  window.addEventListener('pointerdown', (e) => { const el = e.isTrusted && from(e); if (el) press(el, e.clientX, e.clientY); }, true);
+  window.addEventListener('pointerdown', (e) => {
+    const el = e.isTrusted && from(e);
+    if (!el) return;
+    const a = !calm() && e.button === 0 && linkOf(el);
+    // A cover that is a link would open by itself. It gets nothing, and the click goes to what is under it.
+    if (a && (away(a) || a.target === '_blank') && cover(el, e.clientX, e.clientY)) {
+      lift(a); spot = null; caught = { x: e.clientX, y: e.clientY };
+      e.preventDefault(); e.stopImmediatePropagation();
+      return;
+    }
+    caught = null;
+    if (a && trap(a)) return;
+    spot = { x: e.clientX, y: e.clientY };
+    press(el, e.clientX, e.clientY);
+  }, true);
+  // Nothing that happens inside a frame from another site is seen here, only that the person went there.
+  window.addEventListener('blur', () => { const f = document.activeElement; if (f && f.localName === 'iframe' && /^https?:/.test(f.src)) send({ t: 'press', kind: 'frame', href: f.src.slice(0, 500), unseen: false, bait: false, names: '' }); });
   window.addEventListener('keydown', (e) => { const el = e.isTrusted && (e.key === 'Enter' || e.key === ' ') && from(e); if (el) press(el); }, true);
 
-  // Ads dressed up as the download button. A button counts as one only when several things say so.
+  // Ads dressed up as the download button. One that looks like a button, talks of a download and leads to a
+  // site that nothing on the page names is taken for one. Otherwise several things have to say so.
+  const STRONG = /\b(downloads?|install|get (it|file|link)|open file|free scan|update now|(play|watch) now|t[eé]l[eé]charger|descargar|baixar|scarica|herunterladen|скачать)\b/i;
+  const WELCOME = '__WELCOME__';
+  const strong = (el) => { const s = says(el); return s.length < 160 && (STRONG.test(s) || (!/\p{L}{3}/u.test(s) && /download|\bdl[-_]?btn/i.test(el.id + ' ' + el.getAttribute('class')))); };
+  const welcome = (h) => WELCOME.includes(' ' + site(h) + ' ') || /(^|\.)(google\.[a-z.]{2,6}|goo\.gl|youtube\.com)$/.test(h);
+  const named = (a) => { const l = site(a.hostname).split('.')[0].replace(/-/g, '').replace(/downloads?|install|setup|file|free|get|now|play|start|click|app/g, ''); return l.length > 2 && names(a).includes(l); };
+  const boxy = (a) => /\b(btn|button)/i.test(a.getAttribute('class')) || paints(a) || [...a.querySelectorAll('*')].slice(0, 12).some(paints);
   const BAIT = /\b(downloads?|install|play( now)?|watch now|start( now| here)?|continue|get (it|file|link)|open file|free scan|update now|t[eé]l[eé]charger|descargar|baixar|scarica|herunterladen|скачать)\b/i;
   const FILE = /\.(exe|msi|msix|zip|7z|rar|tar|t?gz|xz|bz2|dmg|pkg|iso|img|deb|rpm|apk|appimage|jar|pdf|epub|docx?|xlsx?|pptx?|mp[34]|mkv|torrent)$/i;
   const AD_BOX = 'ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[id^="taboola"],[id^="ad-"],[id^="ads-"],[id^="ad_"],[id^="ads_"],[class~="ad"],[class~="ads"],[class*="ad-banner"],[class*="ad-slot"],[class*="ad-container"],[class*="advert"],[id*="advert"],[class*="sponsor"],[id*="sponsor"],[data-ad],[data-ad-slot],[aria-label*="advert" i]';
   const COUNTER = /[?&](click_?id|zone_?id|sub_?id\d?|aff_?(id|sub)|banner_?id|pub_?id|campaign_?id|utm_medium=(cpc|cpm|banner|display|ads?|native|popunder))\b/i;
   const THROWAWAY = /\.(top|tk|ml|ga|cf|gq|icu|cyou|rest|click|cam|sbs|buzz|lol|quest|monster|bond|cfd)$/;
   const fakes = new Map(), bad = new Set(), judged = new WeakSet();
-  let easy = false;
-  const says = (a) => [a.innerText, a.getAttribute('aria-label'), a.title, ...[...a.querySelectorAll('img')].slice(0, 3).map((i) => i.alt + ' ' + (i.currentSrc || i.src).split('/').pop().slice(0, 80).replace(/[_\W\d]+/g, ' '))].join(' ').replace(/\s+/g, ' ').trim();
-  const bait = (a) => { const s = says(a); return s.length < 160 && BAIT.test(s); };
-  const real = (a) => a.hasAttribute('download') || FILE.test(a.pathname) || !away(a);
+  let easy = false, caught = null;
+  // Off for sites the person trusts, and in frames we cannot tell the page around of.
+  const calm = () => { if (easy || top) return easy; try { return window.top.K.calm(); } catch { return true; } };
+  K.calm = calm;
+  const says = (a) => [a.innerText || a.value, a.getAttribute('aria-label'), a.title, ...[...a.querySelectorAll('img')].slice(0, 3).map((i) => i.alt + ' ' + (i.currentSrc || i.src).split('/').pop().slice(0, 80).replace(/[_\W\d]+/g, ' '))].join(' ').replace(/\s+/g, ' ').trim();
+  const bait = (a) => { const s = says(a); return (s.length < 160 && BAIT.test(s)) || strong(a); };
   const listed = (a) => [...bad].some((h) => a.hostname === h || a.hostname.endsWith('.' + h));
   const fake = (a, rival) => {
-    if (easy || !away(a) || a.hasAttribute('download') || FILE.test(a.pathname) || !bait(a)) return false;
+    if (calm() || !away(a) || !bait(a) || (welcome(a.hostname) && !listed(a))) return false;
+    const file = a.hasAttribute('download') || FILE.test(a.pathname);
     let n = listed(a) ? 2 : 0;
+    if (!file && !named(a) && boxy(a)) n += strong(a) ? 2 : 1;
     if (/sponsored/i.test(a.rel) || a.closest(AD_BOX)) n += 2;
     if (COUNTER.test(a.search)) n++;
     if (THROWAWAY.test(a.hostname)) n++;
     if (rival) n++;
     const box = a.parentElement, near = box && box.innerText.length < 200 ? box.innerText : '';
     if (/(^|\n)\s*(ad|ads|advertisement|sponsored|anzeige|publicidad|publicité)\s*(\n|$)/i.test(near)) n += 2;
-    return n >= 2;
+    return n >= (file ? 3 : 2);
   };
   // The page has a download of its own.
   const rivals = () => [...document.links].filter((a) => (a.hasAttribute('download') || !away(a)) && a.getAttribute('href') !== '#' && bait(a)).length > 0;
+  // Judged at the moment it matters, whatever the page did to it since.
+  const trap = (a) => { if (!fakes.has(a) && fake(a, rivals())) mark(a); return fakes.has(a); };
   let tags = null;
   const place = () => { for (const [a, tag] of fakes) {
     const r = a.getBoundingClientRect();
@@ -126,34 +171,46 @@
   };
   let asked = '';
   const hunt = () => {
-    if (easy || !document.body) return;
-    const all = [...document.links].slice(0, 1500).filter((a) => away(a) && !real(a) && bait(a) && seen(a)).slice(0, 60);
+    if (calm() || !document.body) return;
+    const all = [...document.links].slice(0, 1500).filter((a) => away(a) && bait(a) && seen(a)).slice(0, 60);
     if (all.length) {
       const rival = rivals(), hosts = [...new Set(all.map((a) => a.hostname))].join(' ');
       for (const a of all) if (fake(a, rival)) mark(a);
       if (hosts !== asked) { asked = hosts; send({ t: 'doubt', hosts }); }
     }
+    for (const f of [...document.querySelectorAll('iframe')].slice(0, 60)) sheer(f);
     place();
   };
+  // A frame from another site keeps the clicks it gets to itself, so one that cannot be seen goes before the first.
+  const sheer = (f) => { const r = f.getBoundingClientRect(); if (!calm() && r.width > 9 && r.height > 9 && cover(f, r.left + r.width / 2, r.top + r.height / 2)) lift(f); };
+  document.addEventListener('load', (e) => { if (e.target.localName === 'iframe') sheer(e.target); }, true);
   K.listed = (hosts) => { hosts.split(' ').forEach((h) => bad.add(h)); hunt(); };
   K.easy = () => { easy = true; for (const [a, tag] of fakes) { tag.remove(); a.style.removeProperty('opacity'); a.style.removeProperty('filter'); } fakes.clear(); };
-  if (top) {
+  {
     addEventListener('load', () => { setTimeout(hunt, 700); setTimeout(hunt, 3500); }, { once: true });
     // Looks at a link once, when the pointer reaches it, so that late ones are caught without watching the page.
     window.addEventListener('pointerover', (e) => {
-      const el = e.isTrusted && !easy && from(e), a = el && linkOf(el);
+      const el = e.isTrusted && !calm() && from(e), a = el && linkOf(el);
+      if (el && el.localName === 'iframe' && cover(el, e.clientX, e.clientY)) return lift(el);
       if (!a || judged.has(a) || !away(a)) return;
       judged.add(a);
       if (cover(el, e.clientX, e.clientY)) lift(a);
       else if (bait(a) && fake(a, rivals())) mark(a);
     }, true);
     const stop = (e) => {
-      const el = e.isTrusted && !easy && fakes.size && from(e), a = el && linkOf(el);
-      if (!a || !fakes.has(a) || e.button === 2) return;
+      if (!e.isTrusted || calm()) return;
+      if (caught && !/^(pointerdown|keydown)$/.test(e.type)) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (e.type === 'click') { const p = caught; caught = null; pass(p.x, p.y); }
+        return;
+      }
+      if (e.type === 'keydown' && e.key !== 'Enter') return;
+      const el = from(e), a = el && linkOf(el);
+      if (!a || e.button === 2 || !(/^(pointerdown|keydown|click|auxclick)$/.test(e.type) ? trap(a) : fakes.has(a))) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      if (e.type === 'click' || e.type === 'auxclick') send({ t: 'fake', url: a.href, name: says(a).slice(0, 60) });
+      if (/click|keydown/.test(e.type)) send({ t: 'fake', url: a.href, name: says(a).slice(0, 60) });
     };
-    for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick']) window.addEventListener(ev, stop, { capture: true, passive: false });
+    for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick', 'keydown']) window.addEventListener(ev, stop, { capture: true, passive: false });
   }
 
   let typed = false;

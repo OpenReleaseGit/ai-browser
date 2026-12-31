@@ -46,8 +46,9 @@ pub fn all() -> Vec<Def> {
         toggle("shield.https", "Shield", "Always use secure connections", "", true),
         toggle("shield.strip", "Shield", "Remove tracking tags from links", "", true),
         toggle("shield.signal", "Shield", "Tell sites not to sell or share my data", "Sends the Global Privacy Control signal.", true),
-        toggle("shield.popups", "Shield", "Block pop-ups and detours", "Stops windows and ad pages a click was not meant for, and invisible covers that catch your click. Sign-in, payment and download windows still open.", true),
-        toggle("shield.fakes", "Shield", "Point out fake download buttons", "Marks ads dressed up as a download or play button, and stops a click on one.", true),
+        toggle("shield.popups", "Shield", "Block pop-ups and detours", "Stops windows and ad pages a click was not meant for before anything is loaded, and lifts invisible covers off the page. Sign-in and payment windows still open.", true),
+        toggle("shield.strict", "Shield", "Only open other sites I clicked a link to", "A button that opens a site it did not name is stopped too. A card lets you open it anyway.", true),
+        toggle("shield.fakes", "Shield", "Block fake download buttons", "Marks ads dressed up as a download or play button. A click on one opens nothing.", true),
         words("shield.rules", "Shield", "My blocked sites", "One domain per line. EasyList domain rules work too.", "lines", ""),
         words("shield.lists", "Shield", "Filter list addresses", "Downloaded once a day.", "lines", "https://easylist.to/easylist/easylist.txt\nhttps://easylist.to/easylist/easyprivacy.txt\nhttps://urlhaus.abuse.ch/downloads/hostfile/"),
 

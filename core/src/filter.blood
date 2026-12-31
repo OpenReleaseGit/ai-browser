@@ -81,6 +81,13 @@ pub fn Rules.set_own(mut r: Rules, text: str) {
     }
 }
 
+/// Options that still mean the whole site.
+priv fn wide(opts: str) -> bool {
+    let all = opts.replace("$$", "")
+    for o in all.split(",") { if !" third-party 3p all popup document doc important ".contains(" $o ") { return false } }
+    true
+}
+
 /// Reads a filter list: hosts files (`0.0.0.0 ads.example`), plain domains, and the domain rules
 /// of EasyList (`||ads.example^`, `@@||fine.example^`). Rules this blocker cannot honor exactly,
 /// such as page-specific or cosmetic ones, are skipped rather than guessed. Returns how many it took.
@@ -96,7 +103,7 @@ pub fn Rules.add_list(mut r: Rules, text: str, kind: str) -> u64 {
             let rest = body[2..body.len()].clone()
             let end = rest.find("^") ?? 0
             let opts = if end + 1 < rest.len() { rest[end + 1..rest.len()].clone() } else { "" }
-            if end > 0 && (opts.is_empty() || opts == "$$third-party" || opts == "$$3p" || opts == "$$all" || opts == "$$popup") {
+            if end > 0 && (opts.is_empty() || (opts.starts_with("$$") && wide(opts))) {
                 name = rest[0..end].clone()
             }
         } else if body.starts_with("0.0.0.0 ") || body.starts_with("127.0.0.1 ") {

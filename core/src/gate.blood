@@ -1,16 +1,19 @@
 /// The gate: decides which new windows a page may open and where it may send a tab. It weighs what the
 /// person pressed (see `press` in ui/page/sentinel.js) against where the page wants to go. Runs in the
-/// filter thread, so no page in a pop-up runs before it has passed. A download can look just like a pop-up,
-/// so in doubt the answer decides: a file may come, a page may not.
+/// filter thread and goes by the address alone, so that a site that is stopped never hears from us.
 namespace glasstide.gate
 
 /// What the person pressed last in a tab.
 pub struct Press {
-    /// `link`, `button`, `media` or `none` for a spot where nothing is offered.
+    /// `link`, `button`, `media`, `none` for a spot where nothing is offered, or `frame` for something embedded.
     pub kind: str = "none"
     pub href: str = ""
     /// It landed on something that covers the page and cannot be seen.
     pub unseen: bool = false
+    /// It calls itself a download, and nothing on the page names where it goes.
+    pub bait: bool = false
+    /// Words on the button and the title of the page, squeezed together.
+    pub names: str = ""
     /// The document it happened in.
     pub page: str = ""
     pub at: u64 = 0
@@ -25,8 +28,6 @@ pub struct Hold {
     pub until: u64
     /// Opened empty. The page says later where it goes.
     pub blank: bool = false
-    /// Why it will be stopped if it turns out to be a page. Empty while it only waits.
-    pub probe: str = ""
     /// Its requests, waiting.
     pub parked: Vec<Vec<str>> = []
 }
@@ -35,15 +36,24 @@ pub struct Hold {
 pub struct Fate { pub id: str, pub opener: str, pub url: str, pub why: str, pub parked: Vec<Vec<str>> = [] }
 
 /// A window that was let through and that the person has not touched yet.
-struct Young { opener: str, page: str, blank: bool }
+struct Young { opener: str, page: str, blank: bool, bait: bool }
 struct Opened { at: u64, url: str }
+/// A move the engine says a click is behind, while we have not heard of that click.
+struct Late { tab: str, url: str, page: str, post: bool, redirect: bool, until: u64, parked: Vec<Vec<str>> = [] }
 struct Refusal { url: str, why: str }
 
 pub struct Gate {
     pub on: bool = true
+    /// Stops every window to another site, unless it was plainly asked for.
+    pub strict: bool = true
     /// Sites where the person wants pop-ups.
     pub allowed: Map<str, bool>
     pub holds: Vec<Hold> = []
+    /// Requests to look at again, now that it is clear what to say.
+    pub back: Vec<Vec<str>> = []
+    priv late: Vec<Late> = []
+    /// Address of the embedded part of the page that was pressed last.
+    priv frames: Map<str, str>
     priv presses: Map<str, Press>
     priv young: Map<str, Young>
     priv opened: Map<str, Opened>
@@ -54,24 +64,24 @@ pub struct Gate {
     /// Tabs whose current journey is the person's own, through all its redirects.
     priv free: Map<str, bool>
     priv refused: Map<str, Refusal>
-    /// Tabs on their way to a doubtful place, and the page they are still on.
-    priv probes: Map<str, str>
 }
 
 pub fn Gate.new() -> Gate {
-    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new(), probes: Map.new() }
+    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new(), frames: Map.new() }
 }
 
 /// How long a press explains what the page does next.
 const FRESH: u64 = 1500
+/// As long as the engine lets a page open a window after a click.
+const LATE: u64 = 5200
 /// How long a doubtful window waits for the page to show what the click was really for.
 const DOUBT: u64 = 350
 const BLANK: u64 = 700
-/// How long a doubtful address gets to answer.
-const ANSWER: u64 = 20000
+/// How long word of a click may take to get here.
+const WORD: u64 = 300
 
 /// Sites whose pop-ups are wanted: signing in, sharing, paying, calls.
-const WELCOME: str = " apple.com icloud.com microsoft.com live.com office.com facebook.com instagram.com github.com gitlab.com bitbucket.org twitter.com x.com linkedin.com discord.com amazon.com yahoo.com slack.com spotify.com twitch.tv steampowered.com steamcommunity.com reddit.com telegram.org t.me whatsapp.com pinterest.com tumblr.com line.me kakao.com naver.com vk.com zoom.us webex.com plaid.com dropbox.com box.com notion.so figma.com atlassian.com openai.com chatgpt.com anthropic.com claude.ai salesforce.com wordpress.com id.me login.gov calendly.com docusign.com docusign.net mega.nz mediafire.com sourceforge.net archive.org "
+pub const WELCOME: str = " apple.com icloud.com microsoft.com live.com office.com facebook.com instagram.com github.com gitlab.com bitbucket.org twitter.com x.com linkedin.com discord.com amazon.com yahoo.com slack.com spotify.com twitch.tv steampowered.com steamcommunity.com reddit.com telegram.org t.me whatsapp.com pinterest.com tumblr.com line.me kakao.com naver.com vk.com zoom.us webex.com plaid.com dropbox.com box.com notion.so figma.com atlassian.com openai.com chatgpt.com anthropic.com claude.ai salesforce.com wordpress.com id.me login.gov calendly.com docusign.com docusign.net mega.nz mediafire.com sourceforge.net archive.org disqus.com paypal.me venmo.com cash.app patreon.com ko-fi.com buymeacoffee.com eventbrite.com ticketmaster.com booking.com wikipedia.org mozilla.org python.org nodejs.org videolan.org adobe.com nvidia.com intel.com amd.com jetbrains.com oracle.com java.com epicgames.com ea.com ubisoft.com gog.com itch.io roblox.com minecraft.net opera.com brave.com signal.org obsproject.com 7-zip.org audacityteam.org gimp.org blender.org libreoffice.org ubuntu.com debian.org fedoraproject.org docker.com fosshub.com softpedia.com filehippo.com gofile.io wetransfer.com pixeldrain.com 1fichier.com huggingface.co npmjs.com pypi.org "
 const ENDINGS: str = " exe msi msix appx zip 7z rar tar gz tgz xz bz2 dmg pkg iso img deb rpm apk appimage jar pdf epub mobi doc docx xls xlsx ppt pptx csv txt mp3 mp4 mkv avi mov flac wav ttf otf bin torrent "
 const THROWAWAY: str = " top tk ml ga cf gq icu cyou rest click cam sbs buzz lol quest monster bond cfd autos skin hair makeup boats beauty "
 
@@ -79,7 +89,7 @@ priv fn same(a: str, b: str) -> bool {
     a == b || glasstide.addr.site_of(a) == glasstide.addr.site_of(b) || (glasstide.addr.is_google(a) && glasstide.addr.is_google(b))
 }
 
-priv fn welcome(url: str, host: str) -> bool {
+pub fn welcome(url: str, host: str) -> bool {
     let site = glasstide.addr.site_of(host)
     if glasstide.addr.is_google(host) || glasstide.addr.is_local(host) || WELCOME.contains(" $site ") { return true }
     if glasstide.watch.SIGN_IN.contains(" $site ") || glasstide.watch.PAYMENT.contains(" $site ") { return true }
@@ -92,11 +102,13 @@ pub fn is_file(url: str) -> bool {
     let end = std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())
     let from = (url.find("://") ?? 0) + 3
     let slash = url.find_from("/", from) ?? url.len()
-    if slash >= end { return false }
+    if slash >= end { return url.contains("response-content-disposition=") }
     let path = url[slash..end].clone()
     let parts = path.split("/")
     let name = parts[parts.len() - 1].clone()
     let last = name.split(".")
+    // Storage services put the name of the file in the question.
+    if url.contains("response-content-disposition=") { return true }
     last.len() > 1 && ENDINGS.contains(" ${std.text.ascii_lower_str(last[last.len() - 1])} ")
 }
 
@@ -109,6 +121,14 @@ priv fn throwaway(host: str) -> bool {
 priv fn promised(href: str, url: str, host: str) -> bool {
     let to = glasstide.addr.host_of(href)
     !to.is_empty() && (same(to, host) || url.contains(to))
+}
+
+/// The button or the page says the name of the site, as "Download 7-Zip" does for 7-zip.org.
+pub fn named(names: str, host: str) -> bool {
+    let label = glasstide.addr.site_of(host).split(".")[0].replace("-", "")
+    // "download-now.top" is not a name.
+    for w in ["downloads", "download", "install", "setup", "file", "free", "get", "now", "play", "start", "click", "app"] { label = label.replace(w, "") }
+    label.len() >= 3 && names.contains(label)
 }
 
 priv fn Gate.passes(g: Gate, r: glasstide.filter.Rules, page: str) -> bool {
@@ -126,25 +146,25 @@ priv fn Gate.catch_site(mut g: Gate, page: str) {
 }
 
 /// The press that explains what `tab` does at `now`, if there is one.
-priv fn Gate.fresh(g: Gate, tab: str, now: u64) -> Option<Press> {
+priv fn Gate.fresh(g: Gate, tab: str, now: u64, reach: u64) -> Option<Press> {
     let .Some(p) = g.presses.get_view(tab) else { return .None }
-    if now > p.at + FRESH { return .None }
-    .Some(Press { kind: p.kind.clone(), href: p.href.clone(), unseen: p.unseen, page: p.page.clone(), at: p.at })
+    if now > p.at + reach { return .None }
+    .Some(Press { kind: p.kind.clone(), href: p.href.clone(), unseen: p.unseen, bait: p.bait, names: p.names.clone(), page: p.page.clone(), at: p.at })
 }
 
 pub fn Gate.pressed(mut g: Gate, r: glasstide.filter.Rules, tab: str, move p: Press, now: u64) -> Vec<Fate> {
     let _ = g.young.remove(tab)
-    g.presses.insert(tab.clone(), move p)
+    if p.kind == "frame" { g.frames.insert(tab.clone(), p.href.clone()) }
+    else { let _ = g.frames.remove(tab); g.presses.insert(tab.clone(), move p) }
+    if g.late.find_index({ x => x.tab == tab }) is .Some(i) { g.decide(r, i, now) }
     // A page can open its window a moment before we hear of the press that did it.
     let out: Vec<Fate> = []
     let i: u64 = 0
     while i < g.holds.len() {
         let why = if g.holds[i].opener == tab { g.weigh(r, tab, g.holds[i].url, g.holds[i].page, "", now) } else { "" }
-        if why.is_empty() || why == "?" || !g.holds[i].probe.is_empty() { i += 1; continue }
+        if why.is_empty() || why == "?" { i += 1; continue }
         let to = g.holds[i].url.clone()
-        let n = g.holds.len()
-        g.verdict(i, why, to, now, mut out)
-        if g.holds.len() == n { i += 1 }
+        if g.release(i, why, to, now) is .Some(f) { out.push(move f) }
     }
     out
 }
@@ -159,7 +179,6 @@ pub fn Gate.forget(mut g: Gate, tab: str) {
     let _ = g.own.remove(tab)
     let _ = g.free.remove(tab)
     let _ = g.refused.remove(tab)
-    let _ = g.probes.remove(tab)
     g.holds.retain { h => h.id != tab }
 }
 
@@ -172,31 +191,44 @@ pub fn Gate.weigh(g: Gate, r: glasstide.filter.Rules, tab: str, url: str, page_u
     let page = glasstide.addr.host_of(page_url)
     if g.passes(r, page) { return "" }
     let host = glasstide.addr.host_of(url)
-    let press = g.fresh(tab, now)
+    let press = g.fresh(tab, now, LATE)
+    let frame = glasstide.addr.host_of(frame_url)
+    let inside = !frame.is_empty() && !same(frame, page)
+    // A cover never opens anything, not even a place that is fine by itself.
+    if !inside { if press is .Some(p) { if p.unseen { return "unseen" } } }
     if host.is_empty() {
-        if press is .Some(p) { if p.unseen { return "unseen" } }
-        return ""
+        if g.strict && !inside { if press is .Some(p) { if p.kind == "none" || p.kind == "media" { return "dead" } } }
+        return if inside && r.kind_of(frame) == "a" { "ad" } else { "" }
     }
     let kind = r.kind_of(host)
     if kind == "a" || kind == "x" || kind == "u" { return "ad" }
-    if same(host, page) || welcome(url, host) { return "" }
-    let frame = glasstide.addr.host_of(frame_url)
-    if !frame.is_empty() && !same(frame, page) {
+    if same(host, page) {
+        // The page opens itself again, to send this tab somewhere else meanwhile.
+        if g.strict && !inside && bare(url) == bare(page_url) { if press is .Some(p) { if p.kind != "link" { return "twin" } } }
+        return ""
+    }
+    if welcome(url, host) { return "" }
+    if inside {
         // Something embedded, such as a video or an ad. What was pressed inside it is not known.
-        if same(host, frame) { return "" }
         if r.kind_of(frame) == "a" { return "ad" }
-        return if g.pushy(page) || throwaway(host) { "pushy" } else { "" }
+        if same(host, frame) { return if g.strict && !welcome(frame_url, frame) && g.pushy(page) { "frame" } else { "" } }
+        return if (g.strict && !welcome(frame_url, frame)) || g.pushy(page) || throwaway(host) { "frame" } else { "" }
     }
     let .Some(p) = press else { return if g.pushy(page) || throwaway(host) { "pushy" } else { "?" } }
-    if p.unseen { return "unseen" }
     if p.kind == "link" && promised(p.href, url, host) { return "" }
     // The link itself goes to another site than the window does.
     if p.kind == "link" && !same(glasstide.addr.host_of(p.href), page) { return "swap" }
     if p.kind == "none" || p.kind == "media" { return "dead" }
+    // A form says where it goes, as a link does.
+    if !p.bait && !g.pushy(page) && promised(p.href, url, host) { return "" }
     if g.pushy(page) || throwaway(host) { return "pushy" }
     if is_file(url) { return "" }
+    if p.bait && !named(p.names, host) { return "fake" }
+    if g.strict && !named(p.names, host) { return "stray" }
     "?"
 }
+
+priv fn bare(url: str) -> str { url[0..url.find("#") ?? url.len()].clone() }
 
 /// A page opened a window. Returns what to do with it, or nothing while that is still open.
 pub fn Gate.popup(mut g: Gate, r: glasstide.filter.Rules, id: str, opener: str, url: str, page: str, frame: str, now: u64) -> Option<Fate> {
@@ -206,54 +238,15 @@ pub fn Gate.popup(mut g: Gate, r: glasstide.filter.Rules, id: str, opener: str, 
         g.holds.push(Hold { id: id.clone(), opener: opener.clone(), url: url.clone(), page: page.clone(), until: now + (if blank { BLANK } else { DOUBT }), blank })
         return .None
     }
-    if id != "0" && doubtful(why) {
-        g.holds.push(Hold { id: id.clone(), opener: opener.clone(), url: url.clone(), page: page.clone(), until: now + ANSWER, probe: why.clone() })
-        return .None
-    }
     .Some(g.settle(id, opener, url, page, why, now, false))
-}
-
-/// Reasons that could also fit a real download.
-priv fn doubtful(why: str) -> bool { why == "dead" || why == "swap" || why == "pushy" || why == "double" || why == "under" }
-
-/// Stops a waiting window, or if it could still be a file, lets it ask first.
-priv fn Gate.verdict(mut g: Gate, i: u64, why: str, url: str, now: u64, mut out: Vec<Fate>) {
-    if doubtful(why) && g.holds[i].id != "0" {
-        g.holds[i].probe = why.clone()
-        g.holds[i].blank = false
-        g.holds[i].url = url.clone()
-        g.holds[i].until = now + ANSWER
-        let h = g.holds[i].id.clone()
-        let parked = std.mem.take(mut g.holds[i].parked)
-        if parked.len() > 0 { out.push(Fate { id: h, opener: g.holds[i].opener.clone(), url: url.clone(), why: "?", parked: move parked }) }
-        return
-    }
-    if g.release(i, why, url, now) is .Some(f) { out.push(move f) }
-}
-
-/// Whether `tab` may only fetch a file right now.
-pub fn Gate.probing(g: Gate, tab: str) -> bool {
-    let .Some(i) = g.holds.find_index({ h => h.id == tab }) else { return false }
-    !g.holds[i].probe.is_empty()
-}
-
-/// The doubtful address answered, with a file or with a page.
-pub fn Gate.answered(mut g: Gate, tab: str, file: bool, now: u64) -> Option<Fate> {
-    if g.holds.find_index({ h => h.id == tab }) is .Some(i) {
-        let why = if file { "" } else { g.holds[i].probe.clone() }
-        let url = g.holds[i].url.clone()
-        return g.release(i, why, url, now)
-    }
-    let page = g.probes.remove(tab) ?? ""
-    if !file { g.catch_site(page) }
-    .None
 }
 
 priv fn Gate.settle(mut g: Gate, id: str, opener: str, url: str, page: str, why: str, now: u64, blank: bool) -> Fate {
     if why.is_empty() {
-        if id != "0" { g.young.insert(id.clone(), Young { opener: opener.clone(), page: page.clone(), blank }) }
-        g.opened.insert(opener.clone(), Opened { at: now, url: url.clone() })
-    } else { g.catch_site(glasstide.addr.host_of(page)) }
+        if id != "0" { g.young.insert(id.clone(), Young { opener: opener.clone(), page: page.clone(), blank, bait: if g.fresh(opener, now, LATE) is .Some(p) { p.bait } else { false } }) }
+    } else if why != "stray" && why != "frame" { g.catch_site(glasstide.addr.host_of(page)) }
+    // Also when it was stopped: what the page does with this tab next is part of the same trick.
+    g.opened.insert(opener.clone(), Opened { at: now, url: url.clone() })
     Fate { id: id.clone(), opener: opener.clone(), url: url.clone(), why: why.clone() }
 }
 
@@ -265,14 +258,31 @@ priv fn Gate.release(mut g: Gate, i: u64, why: str, url: str, now: u64) -> Optio
     .Some(f)
 }
 
+/// Settles a move that waited for word of its click.
+priv fn Gate.decide(mut g: Gate, r: glasstide.filter.Rules, i: u64, now: u64) {
+    let x = try { g.late.remove(i)? } catch { NotFound => { return } }
+    let page = glasstide.addr.host_of(x.page)
+    let why = g.weigh_leave(r, x.tab, x.url, glasstide.addr.host_of(x.url), page, x.redirect, x.post, true, now)
+    if why == "?" { why = "frame" }
+    if !why.is_empty() { g.refuse(x.tab, x.url, page, why) }
+    for m in x.parked { g.back.push(m.clone()) }
+}
+
+priv fn Gate.refuse(mut g: Gate, tab: str, url: str, page: str, why: str) {
+    if why != "frame" { g.catch_site(page) }
+    g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: if why == "fake" || why == "unseen" { why.clone() } else { "detour" } })
+}
+
 /// Windows that have waited long enough without anything speaking against them.
-pub fn Gate.due(mut g: Gate, now: u64) -> Vec<Fate> {
+pub fn Gate.due(mut g: Gate, r: glasstide.filter.Rules, now: u64) -> Vec<Fate> {
+    while g.late.find_index({ x => x.until <= now }) is .Some(i) { g.decide(r, i, now) }
     let out: Vec<Fate> = []
     let i: u64 = 0
     while i < g.holds.len() {
         if g.holds[i].until > now { i += 1; continue }
         let url = g.holds[i].url.clone()
-        let why = g.holds[i].probe.clone()
+        // Nothing was pressed that explains it.
+        let why = if g.strict && !g.holds[i].blank && g.fresh(g.holds[i].opener, now, LATE).is_none() { "stray" } else { "" }
         if g.release(i, why, url, now) is .Some(f) { out.push(move f) }
     }
     out
@@ -282,29 +292,40 @@ pub fn Gate.due(mut g: Gate, now: u64) -> Vec<Fate> {
 pub fn Gate.wait_ms(g: Gate, now: u64) -> i64 {
     let w: i64 = 60000
     for h in g.holds { w = std.num.min(w, if h.until > now { (h.until - now).to_i64() } else { 1i64 }) }
+    for x in g.late { w = std.num.min(w, if x.until > now { (x.until - now).to_i64() } else { 1i64 }) }
     w
 }
 
 /// Puts a request of a waiting window aside. False when the window is not waiting.
 pub fn Gate.park(mut g: Gate, tab: str, m: Vec<str>) -> bool {
-    let .Some(i) = g.holds.find_index({ h => h.id == tab }) else { return false }
-    if !g.holds[i].probe.is_empty() { return false }
+    let .Some(i) = g.holds.find_index({ h => h.id == tab }) else {
+        // The page that is there may go on. Only the move waits.
+        let .Some(n) = g.late.find_index({ x => x.tab == tab }) else { return false }
+        if m[5] != "0" { return false }
+        g.late[n].parked.push(m.clone())
+        return true
+    }
     g.holds[i].parked.push(m.clone())
     true
 }
 
 /// A tab is about to load another page. Remembers a refusal for the request that follows, and returns
 /// the windows whose fate this decides.
-pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, page_url: str, redirect: bool, post: bool, now: u64) -> Vec<Fate> {
+pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, page_url: str, redirect: bool, post: bool, hand: bool, now: u64) -> Vec<Fate> {
     let out: Vec<Fate> = []
     let _ = g.refused.remove(tab)
+    if g.late.find_index({ x => x.tab == tab }) is .Some(i) {
+        // The page changed its mind.
+        let x = try { g.late.remove(i)? } catch { NotFound => { return out } }
+        for m in x.parked { g.back.push(m.clone()) }
+    }
     let host = glasstide.addr.host_of(url)
     if host.is_empty() { return out }
     if g.holds.find_index({ h => h.id == tab }) is .Some(i) {
         if g.holds[i].blank {
             // Now it is known where the empty window goes.
             let why = g.weigh(r, g.holds[i].opener, url, g.holds[i].page, "", g.holds[i].until - BLANK)
-            if why != "?" { g.verdict(i, why, url, now, mut out) }
+            if why != "?" { if g.release(i, why, url, now) is .Some(f) { out.push(move f) } }
             else { g.holds[i].blank = false; g.holds[i].url = url.clone(); g.holds[i].until = now + DOUBT }
         } else {
             let kind = r.kind_of(host)
@@ -320,8 +341,17 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
             let kind = r.kind_of(host)
             if kind == "a" || kind == "x" { why = "ad" }
             else if y.blank { why = g.weigh(r, opener, url, from, "", now) }
+            else if g.strict && redirect && page_url.is_empty() && y.bait && !welcome(url, host) && !is_file(url) {
+                // The site's own download link, handed on to somewhere else at once.
+                if g.fresh(opener, now, LATE) is .Some(p) { if bare_bait(p, glasstide.addr.host_of(from)) && !named(p.names, host) { why = "hop" } }
+            }
+            else if g.strict && (y.bait || g.pushy(glasstide.addr.host_of(from))) && !page_url.is_empty() && !same(host, glasstide.addr.host_of(page_url)) && !welcome(url, host) && !is_file(url) {
+                // Our own site first, somewhere else a moment later. A link the person saw may do that.
+                let kept = if g.fresh(opener, now, LATE) is .Some(p) { p.kind == "link" && promised(p.href, url, host) } else { false }
+                if !kept { why = "hop" }
+            }
         }
-        if !redirect { g.young.insert(tab.clone(), Young { opener: opener.clone(), page: from.clone(), blank: false }) }
+        if !redirect { g.young.insert(tab.clone(), Young { opener: opener.clone(), page: from.clone(), blank: false, bait: y.bait }) }
         if why.is_empty() || why == "?" { return out }
         g.catch_site(glasstide.addr.host_of(from))
         g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: "popup" })
@@ -338,54 +368,78 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
             // One click, two places: the window that opened along the way was not what the click was for.
             let i: u64 = 0
             while i < g.holds.len() {
-                if g.holds[i].opener != tab || !g.holds[i].probe.is_empty() || same(glasstide.addr.host_of(g.holds[i].url), host) { i += 1; continue }
+                if g.holds[i].opener != tab || same(glasstide.addr.host_of(g.holds[i].url), host) { i += 1; continue }
                 let to = g.holds[i].url.clone()
                 doubled = true
-                let n = g.holds.len()
-                g.verdict(i, "double", to, now, mut out)
-                if g.holds.len() == n { i += 1 }
+                if g.release(i, "double", to, now) is .Some(f) { out.push(move f) }
             }
         }
     }
     if g.free.get_cloned(tab) ?? false { return out }
     if page.is_empty() || same(host, page) || g.passes(r, page) { return out }
-    let why = g.weigh_leave(r, tab, url, host, page, redirect, post, now)
+    let why = g.weigh_leave(r, tab, url, host, page, redirect, post, hand, now)
+    if why == "?" {
+        g.late.push(Late { tab: tab.clone(), url: url.clone(), page: page_url.clone(), post, redirect, until: now + WORD })
+        return out
+    }
     if why.is_empty() && doubled && !post && !welcome(url, host) && !is_file(url) {
         // Neither place is the one the person was promised.
-        let kept = if g.fresh(tab, now) is .Some(p) { p.kind == "link" && promised(p.href, url, host) } else { false }
+        let kept = if g.fresh(tab, now, LATE) is .Some(p) { p.kind == "link" && promised(p.href, url, host) } else { false }
         if !kept { why = "under" }
     }
     if !why.is_empty() {
-        if doubtful(why) { g.probes.insert(tab.clone(), page.clone()) } else { g.catch_site(page) }
-        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: if doubtful(why) { "maybe" } else { "detour" } })
+        g.refuse(tab, url, page, why)
     }
     out
 }
 
-priv fn Gate.weigh_leave(g: Gate, r: glasstide.filter.Rules, tab: str, url: str, host: str, page: str, redirect: bool, post: bool, now: u64) -> str {
-    let press = g.fresh(tab, now)
+/// `hand` is whether the engine saw a click or key behind this.
+priv fn Gate.weigh_leave(g: Gate, r: glasstide.filter.Rules, tab: str, url: str, host: str, page: str, redirect: bool, post: bool, hand: bool, now: u64) -> str {
+    // A window opened by the same click can hold up the page for seconds.
+    let press = g.fresh(tab, now, if g.strict { LATE } else { FRESH })
     let kind = r.kind_of(host)
     if kind == "a" {
         // Reading about an ad company and following a link to it is fine. Its counters are not.
         if press is .Some(p) { if p.kind == "link" && !p.unseen && !url.contains("?") && promised(p.href, url, host) { return "" } }
         return "ad"
     }
-    // Where a site's own link leads in the end is up to that link.
-    if redirect || post { return "" }
     if press is .Some(p) { if p.unseen { return "unseen" } }
-    if welcome(url, host) || is_file(url) { return "" }
+    if post || welcome(url, host) || is_file(url) { return "" }
+    if redirect {
+        // Where a site's own link leads in the end is up to that link, unless it calls itself a download.
+        if press is .Some(p) { if g.strict && (bare_bait(p, page) || (g.pushy(page) && p.kind != "link")) && !promised(p.href, url, host) && !named(p.names, host) { return "hop" } }
+        return ""
+    }
     if press is .Some(p) {
         if p.kind == "link" && promised(p.href, url, host) { return "" }
-        if g.opened.get_view(tab) is .Some(o) { if now <= o.at + 2500 && o.at + 50 >= p.at && !welcome(o.url, glasstide.addr.host_of(o.url)) { return "under" } }
+        if g.opened.get_view(tab) is .Some(o) { if now <= o.at + LATE && o.at + 50 >= p.at && !welcome(o.url, glasstide.addr.host_of(o.url)) { return "under" } }
         if p.kind == "link" && !same(glasstide.addr.host_of(p.href), page) { return "swap" }
-        if g.pushy(page) && (p.kind == "none" || p.kind == "media" || throwaway(host)) { return "pushy" }
-        return ""
+        if p.kind == "none" || p.kind == "media" { return if g.strict || g.pushy(page) { "dead" } else { "" } }
+        if named(p.names, host) { return "" }
+        if p.bait { return "fake" }
+        return if g.pushy(page) || throwaway(host) { "pushy" } else { "" }
+    }
+    // A button that says download and waits a while before it goes.
+    if g.fresh(tab, now, 30000) is .Some(p) { if p.bait && p.kind != "link" && !named(p.names, host) { return "fake" } }
+    // Pressed somewhere we cannot look, which means inside something embedded.
+    if g.strict {
+        if g.frames.get_view(tab) is .Some(f) {
+            let from = glasstide.addr.host_of(f)
+            return if welcome(f, from) || (same(from, host) && !g.pushy(page)) { "" } else { "frame" }
+        }
+        if hand && g.fresh(tab, now, LATE).is_none() { return "?" }
     }
     // Link shorteners and sign-ins move on by themselves too, so only a site that was caught before is stopped.
     if g.pushy(page) { "pushy" } else { "" }
 }
 
-/// The reason this page load was refused a moment ago, `maybe` if only a file may come, or "".
+/// A download button of the page itself, which says nothing about leading elsewhere.
+priv fn bare_bait(p: Press, page: str) -> bool {
+    let to = glasstide.addr.host_of(p.href)
+    p.bait && (to.is_empty() || same(to, page))
+}
+
+/// The reason this page load was refused a moment ago, or "".
 pub fn Gate.refusal(mut g: Gate, tab: str) -> str {
     let .Some(x) = g.refused.remove(tab) else { return "" }
     x.why.clone()
@@ -420,20 +474,24 @@ test "windows nobody asked for do not" {
     assert after(press("none", "", true), "about:blank") == "unseen"
     assert after(press("link", "https://maker.example/app", false), "https://prizes.example/win") == "swap"
     assert after(press("button", "", false), "https://prizes.top/win") == "pushy"
-    assert after(press("button", "", false), "https://partner.example/") == "?"
+    assert after(press("button", "", false), "https://partner.example/") == "stray"
+    assert after(press("button", "", false), SITE) == "twin"
+    assert after(press("none", "", true), "https://github.com/") == "unseen"
+    let p = press("button", "", false)
+    p.names = "openthepartnerportal"
+    assert after(move p, "https://partner.example/") == "?"
 }
 
 test "one click that goes two ways keeps only the page's own" {
     let g = Gate.new()
+    g.strict = false
     let r = glasstide.filter.Rules.new()
     let _ = g.pressed(r, "1", press("link", "https://files.example/get/app.zip", false), 1000)
     assert g.popup(r, "9", "1", "https://prizes.example/win", SITE, SITE, 1080).is_none()
     assert g.park("9", ["req", "5"])
-    let f = g.leave(r, "1", "https://files.example/get/app.zip", SITE, false, false, 1085)
-    assert f.len() == 1 && f[0].id == "9" && f[0].why == "?" && f[0].parked.len() == 1
-    assert g.refusal("1") == "" && g.probing("9")
-    let .Some(end) = g.answered("9", false, 1300) else { assert false; return }
-    assert end.why == "double" && g.holds.len() == 0
+    let f = g.leave(r, "1", "https://files.example/get/app.zip", SITE, false, false, false, 1085)
+    assert f.len() == 1 && f[0].id == "9" && f[0].why == "double" && f[0].parked.len() == 1
+    assert g.refusal("1") == "" && g.holds.len() == 0
     // The same site gets no second chance.
     let _ = g.pressed(r, "1", Press { kind: "button", at: 5000 }, 5000)
     assert g.weigh(r, "1", "https://other.example/", SITE, SITE, 5050) == "pushy"
@@ -441,28 +499,15 @@ test "one click that goes two ways keeps only the page's own" {
 
 test "a doubtful window opens when nothing else happens" {
     let g = Gate.new()
+    g.strict = false
     let r = glasstide.filter.Rules.new()
     let _ = g.pressed(r, "1", press("button", "", false), 1000)
     assert g.popup(r, "9", "1", "https://partner.example/", SITE, SITE, 1080).is_none()
-    assert g.due(1100).len() == 0 && g.wait_ms(1100) == 330
-    let f = g.due(1430)
+    assert g.due(r, 1100).len() == 0 && g.wait_ms(1100) == 330
+    let f = g.due(r, 1430)
     assert f.len() == 1 && f[0].why == ""
     // What it is sent on to still counts.
-    assert g.leave(r, "9", "https://x.popcash.net/go", "", true, false, 1600).len() == 1
-}
-
-test "a file that looks like a pop-up still arrives" {
-    let g = Gate.new()
-    let r = glasstide.filter.Rules.new()
-    g.catch_site("files.example")
-    let _ = g.pressed(r, "1", press("button", "", false), 1000)
-    assert g.popup(r, "9", "1", "https://store.example/get?id=5", SITE, SITE, 1080).is_none()
-    assert g.probing("9") && !g.park("9", ["req", "5"])
-    let .Some(f) = g.answered("9", true, 1300) else { assert false; return }
-    assert f.why == "" && !g.probing("9")
-    // Started by the page itself, a while after the click.
-    let _ = g.leave(r, "1", "https://store.example/get?id=6", SITE, false, false, 9000)
-    assert g.refusal("1") == "maybe"
+    assert g.leave(r, "9", "https://x.popcash.net/go", "", true, false, false, 1600).len() == 1
 }
 
 test "a tab is not swapped for an ad" {
@@ -471,12 +516,11 @@ test "a tab is not swapped for an ad" {
     let _ = g.pressed(r, "1", press("link", "https://files.example/get/app.zip", false), 1000)
     // The page opens itself again and moves the first tab away.
     assert g.popup(r, "9", "1", "https://files.example/get/app", SITE, SITE, 1080) is .Some(_)
-    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1200)
-    assert g.refusal("1") == "maybe"
-    assert g.answered("1", false, 1250).is_none() && g.pushy("files.example")
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, false, 1200)
+    assert g.refusal("1") == "detour" && g.pushy("files.example")
     // Typed by the person, the same address is fine.
     g.sent("1", 1300)
-    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1310)
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, false, 1310)
     assert g.refusal("1") == ""
 }
 
@@ -484,12 +528,49 @@ test "ordinary links, checkouts and sign-ins leave freely" {
     let g = Gate.new()
     let r = glasstide.filter.Rules.new()
     for u in ["https://maker.example/app", "https://bank.example/3ds", "https://t.co/abc"] {
-        let _ = g.leave(r, "1", u, SITE, false, false, 9000)
+        let _ = g.leave(r, "1", u, SITE, false, false, false, 9000)
         assert g.refusal("1") == ""
     }
     let _ = g.pressed(r, "1", press("link", "https://www.reddit.com/", false), 1000)
-    let _ = g.leave(r, "1", "https://www.reddit.com/", SITE, false, false, 1100)
+    let _ = g.leave(r, "1", "https://www.reddit.com/", SITE, false, false, false, 1100)
     assert g.refusal("1") == ""
-    let _ = g.leave(r, "1", "https://ad.doubleclick.net/clk?x=1", SITE, true, false, 1200)
+    let _ = g.leave(r, "1", "https://ad.doubleclick.net/clk?x=1", SITE, true, false, false, 1200)
     assert g.refusal("1") == "detour"
+}
+
+test "a button that says download goes to a file or nowhere" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let bait = press("button", "", false)
+    bait.bait = true
+    bait.names = "downloadnowphototool"
+    let _ = g.pressed(r, "1", move bait, 1000)
+    let _ = g.leave(r, "1", "https://cdn.other.example/setup.exe", SITE, false, false, true, 1100)
+    assert g.refusal("1") == ""
+    let _ = g.leave(r, "1", "https://photo-tool.example/get", SITE, false, false, true, 1100)
+    assert g.refusal("1") == ""
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, true, 1100)
+    assert g.refusal("1") == "fake"
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, true, 9000)
+    assert g.refusal("1") == "fake"
+}
+
+test "what a frame does to the page is not trusted" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, true, 9000)
+    let req: Vec<str> = ["req", "7", "1", "https://prizes.example/win", "", "0"]
+    assert g.refusal("1") == "" && g.park("1", req) && g.wait_ms(9000) == 300
+    assert g.due(r, 9300).len() == 0 && g.back.len() == 1 && g.refusal("1") == "detour"
+    // Word of the click came a moment later.
+    let _ = g.leave(r, "1", "https://bank.example/", SITE, false, false, true, 20000)
+    assert g.park("1", req)
+    let _ = g.pressed(r, "1", Press { kind: "link", href: "https://bank.example/", at: 20020 }, 20020)
+    assert g.back.len() == 2 && g.refusal("1") == "" && !g.park("1", req)
+    // The payment form inside the page sends the tab to a bank.
+    let _ = g.pressed(r, "1", press("frame", "https://js.stripe.com/v3", false), 40000)
+    let _ = g.leave(r, "1", "https://bank.example/", SITE, false, false, true, 40100)
+    assert g.refusal("1") == "" && !g.park("1", req)
+    assert g.weigh(r, "1", "https://prizes.example/", SITE, "https://banner.example/x", 9000) == "frame"
+    assert g.weigh(r, "1", "https://news.example/", SITE, "https://platform.twitter.com/x", 9000) == ""
 }

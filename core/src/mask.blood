@@ -1,0 +1,415 @@
+/// Masked tabs: a made-up identity for sites that watch too closely. Each has its own cookies, a common
+/// machine, a chosen place, and a route that hides the network address. The host applies what this file
+/// decides before the first byte leaves, and a masked tab whose route is down loads nothing.
+namespace glasstide.mask
+
+/// Where a masked tab claims to be. `land` is the country Tor should come out in.
+pub struct Place { pub id: str, pub land: str, pub lat: str, pub lon: str, pub zone: str, pub lang: str }
+
+priv fn place(id: str, land: str, lat: str, lon: str, zone: str, lang: str) -> Place {
+    Place { id: id.clone(), land: land.clone(), lat: lat.clone(), lon: lon.clone(), zone: zone.clone(), lang: lang.clone() }
+}
+
+pub const PLACES: str = "none=Nowhere in particular|newyork=New York|losangeles=Los Angeles|toronto=Toronto|saopaulo=São Paulo|london=London|paris=Paris|amsterdam=Amsterdam|berlin=Berlin|zurich=Zurich|stockholm=Stockholm|mumbai=Mumbai|singapore=Singapore|tokyo=Tokyo|sydney=Sydney"
+
+pub fn places() -> Vec<Place> {
+    [
+        place("none", "", "", "", "UTC", "en-US"),
+        place("newyork", "us", "40.7580", "-73.9855", "America/New_York", "en-US"),
+        place("losangeles", "us", "34.0522", "-118.2437", "America/Los_Angeles", "en-US"),
+        place("toronto", "ca", "43.6532", "-79.3832", "America/Toronto", "en-CA"),
+        place("saopaulo", "br", "-23.5505", "-46.6333", "America/Sao_Paulo", "pt-BR"),
+        place("london", "gb", "51.5074", "-0.1278", "Europe/London", "en-GB"),
+        place("paris", "fr", "48.8566", "2.3522", "Europe/Paris", "fr-FR"),
+        place("amsterdam", "nl", "52.3676", "4.9041", "Europe/Amsterdam", "nl-NL"),
+        place("berlin", "de", "52.5200", "13.4050", "Europe/Berlin", "de-DE"),
+        place("zurich", "ch", "47.3769", "8.5417", "Europe/Zurich", "de-CH"),
+        place("stockholm", "se", "59.3293", "18.0686", "Europe/Stockholm", "sv-SE"),
+        place("mumbai", "in", "19.0760", "72.8777", "Asia/Kolkata", "en-IN"),
+        place("singapore", "sg", "1.3521", "103.8198", "Asia/Singapore", "en-SG"),
+        place("tokyo", "jp", "35.6762", "139.6503", "Asia/Tokyo", "ja-JP"),
+        place("sydney", "au", "-33.8688", "151.2093", "Australia/Sydney", "en-AU"),
+    ]
+}
+
+pub fn place_of(id: str) -> Place {
+    for p in places() { if p.id == id { return p.clone() } }
+    place("none", "", "", "", "UTC", "en-US")
+}
+
+/// The way out to the internet that masked tabs share.
+pub struct Route {
+    /// `off`, `starting`, `ready`, `failed` or `missing`. Only Tor has states; other routes are always ready.
+    pub state: str = "off"
+    pub percent: i64 = 0
+    pub why: str = ""
+    /// Tor's first port. Every identity uses one of the `PORTS` from here on, and Tor never lets two ports share a path.
+    pub port: u64 = 0
+    /// The country the running Tor was told to come out in.
+    pub land: str = ""
+    pub since: u64 = 0
+    pub looked: u64 = 0
+    pub used: u64 = 0
+    pub tries: u64 = 0
+    pub next_who: u64 = 1
+    pub engine: str = "152"
+    pub engine_full: str = "152.0.0.0"
+}
+
+const PORTS: u64 = 8
+
+/// `socks5://` or `http(s)://` with a host and a port, or nothing when the text is neither.
+pub fn proxy_of(text: str) -> str {
+    let t = std.text.ascii_lower_str(text.trim())
+    if t.is_empty() || t.contains("@") || t.contains(" ") || t.contains(",") || t.contains(";") || t.contains("=") { return "" }
+    let u = if t.contains("://") { t } else { "socks5://$t" }
+    let cut = (u.find("://") ?? 0) + 3
+    let kind = u[0..cut].clone()
+    if kind != "socks5://" && kind != "http://" && kind != "https://" { return "" }
+    let rest = u[cut..u.len()].clone()
+    if rest.ends_with("/") { rest = rest[0..rest.len() - 1].clone() }
+    let colon = rest.rfind(":") ?? 0
+    let port = if colon > 0 { std.num.parse_u64(rest[colon + 1..rest.len()]) ?? 0 } else { 0 }
+    if colon == 0 || port == 0 || port > 65535 || rest.contains("/") { return "" }
+    "$kind$rest"
+}
+
+/// Two numbers someone typed as a spot on the map, or nothing.
+pub fn spot_of(text: str) -> Option<(str, str)> {
+    let p = text.split(",")
+    if p.len() != 2 { return .None }
+    let lat = std.num.parse_f64(p[0].trim()) ?? 999.0
+    let lon = std.num.parse_f64(p[1].trim()) ?? 999.0
+    if !(lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0) { return .None }
+    .Some(("$lat", "$lon"))
+}
+
+/// Whether one of the sites in `lines` covers `host`.
+pub fn listed(lines: str, host: str) -> bool {
+    for w in lines.lines() {
+        let s = std.text.ascii_lower_str(w.trim())
+        if s.contains("://") { s = glasstide.addr.host_of(s) }
+        if s.starts_with("www.") { s = s[4..s.len()].clone() }
+        if !s.is_empty() && glasstide.addr.under(host, s) { return true }
+    }
+    false
+}
+
+// ---- who a masked tab says it is ----
+
+priv fn brand(who: str, ver: str) -> str {
+    let o = glasstide.json.Obj.new()
+    o.text("brand", who)
+    o.text("version", ver)
+    o.end()
+}
+
+/// Chrome names itself in three parts whose order and odd middle name change with every version.
+pub fn brands(major: str, full: str) -> str {
+    let n = std.num.parse_u64(major) ?? 0
+    let odd = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"]
+    let name = "Not${odd[n % 11]}A${odd[(n + 1) % 11]}Brand"
+    let v = ["8", "99", "24"][n % 3].clone()
+    let long = full.contains(".")
+    let parts = [brand(name, if long { "$v.0.0.0" } else { v }), brand("Chromium", full), brand("Google Chrome", full)]
+    let order: Vec<Vec<u64>> = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+    let out: Vec<str> = ["", "", ""]
+    for i in 0..3u64 { out[order[n % 6][i]] = parts[i].clone() }
+    glasstide.json.list(out)
+}
+
+/// The most common screen that the window fits on.
+pub fn screen_for(w: i64, h: i64) -> (i64, i64) {
+    for (a, b) in [(1920i64, 1080i64), (2560i64, 1440i64), (3840i64, 2160i64)] { if w <= a && h <= b { return (a, b) } }
+    (w, h)
+}
+
+priv fn step(mut out: Vec<str>, to: str, how: str, what: str) { out.push(to.clone()); out.push(how.clone()); out.push(what.clone()) }
+
+/// The disguise for the host, step by step: which kind of target it is for (`p` pages, `w` workers,
+/// `b` both), the engine's method, and its parameters.
+priv fn steps(mut a: glasstide.app.App, seed: u64) -> Vec<str> needs { glasstide.app.Live } {
+    let s = a.settings
+    let mac = s.get("mask.machine") == "mac"
+    let here = place_of(s.get("mask.place"))
+    let lang = if s.get("mask.language") == "place" { here.lang.clone() } else { "en-US" }
+    let v = a.mask.engine.clone()
+    let out: Vec<str> = []
+
+    let meta = glasstide.json.Obj.new()
+    meta.raw("brands", brands(v, v))
+    meta.raw("fullVersionList", brands(v, a.mask.engine_full))
+    meta.text("platform", if mac { "macOS" } else { "Windows" })
+    meta.text("platformVersion", if mac { "15.6.0" } else { "19.0.0" })
+    meta.text("architecture", if mac { "arm" } else { "x86" })
+    meta.text("bitness", "64")
+    meta.text("model", "")
+    meta.flag("mobile", false)
+    meta.flag("wow64", false)
+    let ua = glasstide.json.Obj.new()
+    ua.text("userAgent", "Mozilla/5.0 (${if mac { "Macintosh; Intel Mac OS X 10_15_7" } else { "Windows NT 10.0; Win64; x64" }}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v.0.0.0 Safari/537.36")
+    ua.text("platform", if mac { "MacIntel" } else { "Win32" })
+    ua.text("acceptLanguage", languages(lang))
+    ua.raw("userAgentMetadata", meta.end())
+    step(mut out, "p", "Page.enable", "{}")
+    step(mut out, "b", "Emulation.setUserAgentOverride", ua.end())
+    step(mut out, "b", "Emulation.setHardwareConcurrencyOverride", "{\"hardwareConcurrency\":8}")
+    step(mut out, "p", "Emulation.setTimezoneOverride", "{\"timezoneId\":\"${here.zone}\"}")
+    step(mut out, "p", "Emulation.setLocaleOverride", "{\"locale\":\"$lang\"}")
+    // Without a spot, asking for the location fails the way it does on a machine that cannot tell.
+    let spot = spot_of(s.get("mask.spot")) ?? (here.lat.clone(), here.lon.clone())
+    step(mut out, "p", "Emulation.setGeolocationOverride", if spot.0.is_empty() { "{}" } else { "{\"latitude\":${spot.0},\"longitude\":${spot.1},\"accuracy\":35}" })
+    let (w, h) = screen_for(a.window_w, a.window_h)
+    step(mut out, "p", "Emulation.setDeviceMetricsOverride", "{\"width\":0,\"height\":0,\"deviceScaleFactor\":0,\"mobile\":false,\"screenWidth\":$w,\"screenHeight\":$h}")
+
+    let c = glasstide.json.Obj.new()
+    c.num("seed", (seed % 2147483647).to_i64())
+    c.flag("blur", s.on("mask.blur"))
+    c.num("wide", w)
+    c.num("high", h)
+    c.text("os", if mac { "MacIntel" } else { "Win32" })
+    c.num("bar", if mac { 34 } else { 48 })
+    c.raw("gl", if mac { "[\"Google Inc. (Apple)\",\"ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)\"]" } else { "[\"Google Inc. (Intel)\",\"ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)\"]" })
+    let js = (std.sys.Fs.read_text("${a.ui}/page/mask.js") ?? "").replace("__MASK__", c.end())
+    let p = glasstide.json.Obj.new()
+    p.text("source", js)
+    p.flag("runImmediately", true)
+    step(mut out, "p", "Page.addScriptToEvaluateOnNewDocument", p.end())
+    let r = glasstide.json.Obj.new()
+    r.text("expression", js)
+    step(mut out, "w", "Runtime.evaluate", r.end())
+    out
+}
+
+/// `de-DE` as Chrome lists it: `de-DE,de,en-US,en`.
+pub fn languages(lang: str) -> str {
+    let short = lang.split("-")[0].clone()
+    if lang == "en-US" { "en-US,en" } else if short == "en" { "$lang,en-US,en" } else { "$lang,$short,en-US,en" }
+}
+
+// ---- opening ----
+
+/// A new identity: its own cookies, its own noise, its own path through Tor.
+priv fn identity(mut a: glasstide.app.App) -> u64 needs { glasstide.app.Live } {
+    let who = a.mask.next_who
+    a.mask.next_who += 1
+    let b: Vec<u8> = std.sys.Random.bytes(4) ?? [1, 2, 3, 4]
+    let seed: u64 = 1
+    for x in b { seed = seed * 256 + x.to_u64() }
+    let kind = a.settings.get("mask.route")
+    // Nothing answers on port 1, so a proxy that makes no sense stops everything instead of letting it through.
+    let way = if kind == "tor" { "socks5://127.0.0.1:${tor_port(mut a) + who % PORTS}" } else if kind == "proxy" { let p = proxy_of(a.settings.get("mask.proxy")); if p.is_empty() { "socks5://127.0.0.1:1" } else { p } } else { "" }
+    let here = place_of(a.settings.get("mask.place"))
+    let m: Vec<str> = ["mask_new", glasstide.app.n(who), way, languages(if a.settings.get("mask.language") == "place" { here.lang } else { "en-US" })]
+    m.append_cloned(steps(mut a, seed))
+    glasstide.bridge.send(m)
+    who
+}
+
+/// Opens a masked tab. Tabs opened from one share its identity, as the page expects.
+pub fn open(mut a: glasstide.app.App, url: str, show: bool, opener: u64) -> u64 needs { glasstide.app.Live } {
+    let who: u64 = 0
+    if a.at(opener) is .Some(i) { who = a.tabs[i].who }
+    if who == 0 { who = identity(mut a) }
+    start(mut a)
+    a.open_as(waiting(a, url), show, true, opener, who)
+}
+
+/// The address to load now: the page itself, or our own page that waits for the route.
+pub fn waiting(a: glasstide.app.App, url: str) -> str {
+    if ready(a) || !url.starts_with("http") { return url.clone() }
+    let q = ""
+    std.url.encode_component(mut q, url)
+    "glasstide://mask/?url=$q"
+}
+
+pub fn ready(a: glasstide.app.App) -> bool {
+    let kind = a.settings.get("mask.route")
+    if kind == "tor" { a.mask.state == "ready" } else if kind == "proxy" { !proxy_of(a.settings.get("mask.proxy")).is_empty() } else { true }
+}
+
+/// Whether an ordinary tab may not open this address.
+pub fn wanted(a: glasstide.app.App, url: str) -> bool {
+    let host = glasstide.addr.host_of(url)
+    if host.is_empty() || glasstide.addr.is_local(host) { return false }
+    listed(a.settings.get("mask.sites"), host) || (a.settings.get("mask.when") == "all" && !listed(a.settings.get("mask.except"), host))
+}
+
+/// What the assistant hears instead of such a page. Masked tabs are private from it, so opening one would only lose its place.
+pub fn refusal(url: str) -> str { "${glasstide.addr.host_of(url)} only opens in a masked tab, and masked tabs are private from you. Tell the person. They can open it themselves, or change this under Settings, Mask." }
+
+/// A site on the person's list was about to open in an ordinary tab. Nothing was sent to it yet.
+pub fn divert(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.app.Live } {
+    let id = a.tabs[i].id
+    let shown = id == a.active
+    a.tabs[i].loading = false
+    a.tabs[i].going = ""
+    if glasstide.jobs.owns(a, id) { a.changed = true; return }
+    let empty = a.tabs[i].went.is_empty() || a.tabs[i].went.starts_with("glasstide://")
+    let _ = open(mut a, url, shown, id)
+    if empty { a.close(id) }
+    a.changed = true
+}
+
+/// The same page as somebody else.
+pub fn fresh(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(id) else { return }
+    let who = a.tabs[i].who
+    if who == 0 { return }
+    let url = target(a.tabs[i].url)
+    let _ = open(mut a, url, true, 0)
+    for t in a.tabs.clone() { if t.who == who { a.close(t.id) } }
+}
+
+/// The page a waiting or failed tab is really about.
+pub fn target(url: str) -> str {
+    if url.starts_with("glasstide://mask/") || url.starts_with("glasstide://error/") {
+        let to = glasstide.signin.param(url, "url")
+        if !to.is_empty() { return to }
+        return "glasstide://newtab/"
+    }
+    url.clone()
+}
+
+// ---- Tor ----
+
+priv fn tor_port(mut a: glasstide.app.App) -> u64 needs { glasstide.app.Live } {
+    if a.mask.port == 0 {
+        let b: Vec<u8> = std.sys.Random.bytes(2) ?? [7, 7]
+        a.mask.port = 20000 + (b[0].to_u64() * 256 + b[1].to_u64()) % 28000
+    }
+    a.mask.port
+}
+
+priv fn home(a: glasstide.app.App) -> str { if a.ui.ends_with("/ui") { "${a.ui[0..a.ui.len() - 3]}/tor" } else { "${a.ui}/tor" } }
+
+pub fn start(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.mask.used = glasstide.app.now_ms()
+    if a.settings.get("mask.route") != "tor" || a.mask.state == "starting" || a.mask.state == "ready" { return }
+    a.mask.tries = 0
+    run(mut a)
+}
+
+priv fn run(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let dir = home(a)
+    let exe = "$dir/${if a.platform == "windows" { "tor.exe" } else { "tor" }}"
+    a.mask.percent = 0
+    a.mask.why = ""
+    if !(std.sys.Fs.exists(exe) ?? false) { a.mask.state = "missing"; tell(a); return }
+    let _ = try std.sys.Fs.make_dir_all("${a.data}/tor")
+    let _ = try std.sys.Fs.remove("${a.data}/tor/log.txt")
+    a.mask.land = place_of(a.settings.get("mask.place")).land
+    let port = tor_port(mut a)
+    a.write("tor/torrc", torrc(port, a.mask.land))
+    a.mask.state = "starting"
+    a.mask.since = glasstide.app.now_ms()
+    a.mask.tries += 1
+    glasstide.bridge.send(["tor", exe, "${a.data}/tor/torrc"])
+    tell(a)
+}
+
+/// Paths are relative to the folder this file is in: Tor cannot open a full path with letters outside the
+/// computer's old code page, as in many user names.
+pub fn torrc(port: u64, land: str) -> str {
+    let t = "ClientOnly 1\nAvoidDiskWrites 1\nDataDirectory .\nLog notice file log.txt\n"
+    // Two ports never share a path through the network, so two identities cannot be matched by address.
+    for i in 0..PORTS { t.push("SocksPort 127.0.0.1:${port + i} IsolateDestAddr\n") }
+    if !land.is_empty() { t.push("ExitNodes {$land}\nStrictNodes 1\n") }
+    t
+}
+
+/// How far Tor says it is, 0 to 100.
+pub fn progress(log: str) -> i64 {
+    let at = log.rfind("Bootstrapped ") ?? log.len()
+    if at + 13 >= log.len() { return 0 }
+    let end = log.find_from("%", at) ?? at + 13
+    std.num.parse_i64(log[at + 13..end]) ?? 0
+}
+
+/// Tor ended by itself. A port that was taken gets another try somewhere else.
+pub fn ended(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.mask.state != "starting" && a.mask.state != "ready" { return }
+    let log = a.read("tor/log.txt")
+    if log.contains("Could not bind") && a.mask.tries < 4 && !a.tabs_masked() { a.mask.port = 0; run(mut a); return }
+    a.mask.state = "failed"
+    a.mask.why = if log.contains("Could not bind") { "Another program is using the port it needs." } else { "Tor stopped by itself." }
+    tell(a)
+}
+
+/// Follows Tor while it connects, and lets it go when nobody has used it for a while.
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let now = glasstide.app.now_ms()
+    if a.mask.state == "starting" && now - std.num.min(now, a.mask.looked) >= 300 {
+        a.mask.looked = now
+        let was = a.mask.percent
+        a.mask.percent = progress(a.read("tor/log.txt"))
+        if a.mask.percent >= 100 { a.mask.state = "ready"; release(mut a) }
+        let slow = now - std.num.min(now, a.mask.since) > 60000
+        if slow && a.mask.why.is_empty() { a.mask.why = "This is taking long. Your network may be blocking Tor."; tell(a) }
+        if a.mask.percent != was { tell(a) }
+    }
+    if a.tabs_masked() { a.mask.used = now }
+    if a.mask.state == "ready" && now - std.num.min(now, a.mask.used) > 600000 { stop(mut a) }
+}
+
+pub fn stop(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.mask.state == "starting" || a.mask.state == "ready" { glasstide.bridge.send(["tor_stop"]) }
+    a.mask.state = "off"
+}
+
+/// The route is open: every tab that waited goes where it wanted to.
+priv fn release(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.mask.why = ""
+    for t in a.tabs.clone() {
+        if t.who > 0 && t.url.starts_with("glasstide://mask/?url=") { a.go(t.id, target(t.url)) }
+    }
+}
+
+pub fn changed(mut a: glasstide.app.App, key: str) needs { glasstide.app.Live } {
+    if key == "mask.place" && (a.mask.state == "ready" || a.mask.state == "starting") && place_of(a.settings.get("mask.place")).land != a.mask.land {
+        stop(mut a)
+        if a.tabs_masked() { start(mut a) }
+    }
+    if key == "mask.route" && a.settings.get("mask.route") != "tor" && !a.tabs_masked() { stop(mut a) }
+}
+
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("mask")
+    let kind = a.settings.get("mask.route")
+    o.text("route", kind)
+    o.text("state", if kind == "tor" { a.mask.state.clone() } else if ready(a) { "ready" } else { "failed" })
+    o.num("percent", a.mask.percent)
+    o.text("why", a.mask.why)
+    o.text("place", a.settings.get("mask.place"))
+    o.text("machine", a.settings.get("mask.machine"))
+    let here = place_of(a.settings.get("mask.place"))
+    let spot = spot_of(a.settings.get("mask.spot")) ?? (here.lat.clone(), here.lon.clone())
+    o.text("spot", if spot.0.is_empty() { "" } else { "${spot.0}, ${spot.1}" })
+    a.to_all(o.end())
+}
+
+test "proxies people type" {
+    assert proxy_of("127.0.0.1:1080") == "socks5://127.0.0.1:1080" && proxy_of(" HTTP://proxy.example:8080/ ") == "http://proxy.example:8080"
+    for bad in ["", "proxy.example", "ftp://a.b:1", "user:pw@a.b:1", "a.b:0", "a.b:99999", "a.b:80/x", "a.b:80,direct://"] { std.r#test.assert_eq(bad, proxy_of(bad) == "", true) }
+}
+
+test "spots on the map" {
+    assert spot_of("48.8584, 2.2945").is_some() && spot_of("").is_none() && spot_of("95, 2").is_none() && spot_of("a,b").is_none()
+}
+
+test "sites on the list" {
+    let l = "reddit.com\nhttps://www.example.org/x\n\n"
+    assert listed(l, "www.reddit.com") && listed(l, "old.reddit.com") && listed(l, "example.org") && !listed(l, "notreddit.com") && !listed("", "a.com")
+}
+
+test "every place can be chosen, and Tor's words are understood" {
+    for p in places() { assert PLACES.contains("${p.id}=") }
+    std.r#test.assert_eq("count", places().len(), PLACES.split("|").len())
+    assert progress("x Bootstrapped 5% (conn): a\ny Bootstrapped 45% (load): b\n") == 45 && progress("") == 0 && progress("Bootstrapped 100% (done): Done") == 100
+    assert torrc(9000, "de").contains("ExitNodes {de}\nStrictNodes 1") && !torrc(9000, "").contains("ExitNodes")
+}
+
+test "brands follow Chrome's own order" {
+    assert brands("152", "152") == "[{\"brand\":\"Chromium\",\"version\":\"152\"},{\"brand\":\"Not?A_Brand\",\"version\":\"24\"},{\"brand\":\"Google Chrome\",\"version\":\"152\"}]"
+    assert languages("en-US") == "en-US,en" && languages("de-DE") == "de-DE,de,en-US,en" && languages("en-GB") == "en-GB,en-US,en"
+}

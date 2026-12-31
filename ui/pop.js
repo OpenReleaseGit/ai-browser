@@ -34,12 +34,12 @@ const DRAW = {
     const t = s.tabs.find((x) => x.id === m.id);
     if (!t) return close();
     const pic = pictures.get(t.id);
-    show('peek', h('div.shot', { style: pic ? `background-image:url(${pic})` : '' }, !pic && (t.url.startsWith('glasstide:') ? orb(44, true) : favicon(t.icon, hostOf(t.url)))), h('b', null, t.title || hostOf(t.url)), h('div.soft.cut', null, t.asleep ? 'Asleep, using no memory' : t.sealed ? 'Sealed tab' : hostOf(t.url)));
+    show('peek', h('div.shot', { style: pic ? `background-image:url(${pic})` : '' }, !pic && (t.url.startsWith('glasstide:') ? orb(44, true) : favicon(t.icon, hostOf(t.url)))), h('b', null, t.title || hostOf(t.url)), h('div.soft.cut', null, t.asleep ? 'Asleep, using no memory' : t.masked ? 'Masked tab' : t.sealed ? 'Sealed tab' : hostOf(t.url)));
   },
   grid() { gridQ = ''; drawAll(true); },
   menu() {
     const z = s.zoom || 0, pct = Math.round(Math.pow(1.2, z * 0.5) * 100);
-    show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
+    show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('veil', 'New masked tab', act('mask_new'), 'Ctrl+Shift+K'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
       row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this form', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
       row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('key', 'Your details', act('you_page')), sep(),
@@ -48,7 +48,7 @@ const DRAW = {
   tab(m) {
     const t = s.tabs.find((x) => x.id === m.id);
     if (!t) return close();
-    show('', row('reload', 'Reload', act('reload', { id: t.id })), ...(/^https?:/.test(t.url) ? [row('doc', 'Copy address', () => { const c = h('input', { value: t.url }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); close(); })] : []), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
+    show('', row('reload', 'Reload', act('reload', { id: t.id })), ...(/^https?:/.test(t.url) ? [row('doc', 'Copy address', () => { const c = h('input', { value: t.url }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); close(); })] : []), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), ...(t.masked ? [row('veil', 'Reload as someone new', act('mask_fresh', { id: t.id }))] : /^https?:/.test(t.url) ? [row('veil', 'Open in a masked tab', act('mask_this', { id: t.id }))] : []), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
       row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
   },
   site(m) {
@@ -57,9 +57,11 @@ const DRAW = {
     show('', h('div.p', null, h('h3', null, m.host), h('div.facts', null,
       m.secure ? fact('lock', 'The connection is encrypted') : fact('open', 'Not encrypted. Others on the network can read this page', 'warn'),
       warn ? m.risk.reasons.map((r) => fact('alert', r, bad ? 'bad' : 'warn')) : fact('check', 'The address has no signs of a fake site'),
+      m.masked && fact('veil', 'Masked: separate cookies, a disguised machine and address'),
       m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : '')),
       !m.google && h('div.r', { style: 'padding:4px 0;margin-top:8px' }, h('span.grow', null, 'Block ads and trackers here'), flip(!m.trusted, (on) => { send('trust', { site: m.site, on: !on }); close(); }))),
-      sep(), row('net', 'See what this page talks to', act('open', { url: `glasstide://network/?tab=${s.active}` })), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
+      h('div.r', { style: 'padding:4px 12px' }, h('span.grow', null, 'Always wear a mask here'), flip(m.listed, (on) => { send('mask_site', { site: m.site, on }); close(); })),
+      sep(), ...(m.masked ? [row('reload', 'Reload as someone new', act('mask_fresh', { id: s.active })), row('eye', 'See what sites see', act('go', { text: 'glasstide://mask/' }))] : []), row('net', 'See what this page talks to', act('open', { url: `glasstide://network/?tab=${s.active}` })), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
   },
   permission(m) {
     const say = (ok) => () => send('permission', { id: m.id, ok });
@@ -156,7 +158,7 @@ const bar = omni(url, $('#list'), {
   held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), url: first }] : null),
   idle: () => {
     const open = s.tabs.filter((t) => t.id !== s.active).slice(-5).reverse().map((t) => ({ kind: 'tab', id: t.id, title: t.title, url: t.url, icon: t.icon }));
-    return [...open, ...DO.slice(0, open.length > 3 ? 2 : 4).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];
+    return [...open, ...DO.slice(0, open.length > 3 ? 3 : 5).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];
   },
 });
 url.addEventListener('input', () => {

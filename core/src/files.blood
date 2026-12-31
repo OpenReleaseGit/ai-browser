@@ -16,7 +16,8 @@ priv fn begin(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     // Until it is checked, a file carries an ending nothing opens.
     a.files.retain { f => f.id != engine || f.state == "done" || f.state == "held" }
     for f in mut a.files { if f.id == engine { f.id = f.id + 1_000_000 + f.at.to_u64() } }
-    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
+    let hush = if a.at(glasstide.app.id_of(m[2])) is .Some(i) { a.tabs[i].sealed } else { false }
+    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
     let ask = a.settings.on("files.ask")
     glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path } else { "$path.checking" }, if ask { "1" } else { "0" }])
     a.changed = true
@@ -106,7 +107,7 @@ priv fn done(mut a: glasstide.app.App, i: u64, actual: str) needs { glasstide.ap
     if from != final_path { let _ = try std.sys.Fs.rename(from, final_path) }
     a.files[i].path = final_path.clone()
     a.files[i].state = "done"
-    mark_from_web(a, final_path, f.url)
+    mark_from_web(a, final_path, if f.hush { "about:internet" } else { f.url })
     if r.score >= glasstide.threat.CAUTION { a.alert("warning", "file", "Look twice at this download", "${leaf(final_path)}: ${std.text.join(r.reasons, " ")}", glasstide.addr.host_of(f.url)) }
 }
 
@@ -143,14 +144,14 @@ pub fn act(mut a: glasstide.app.App, op: str, id: u64) needs { glasstide.app.Liv
             for e in [".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".txt", ".mp4", ".mp3", ".webm"] { if low.ends_with(e) { here = true } }
             if f.state == "done" && here { let _ = a.open(file_url(f.path), true, false, 0) } else { glasstide.bridge.send(["reveal", f.path.clone()]) }
         }
-        "retry" => { a.files.retain { x => x.id != id }; glasstide.bridge.send(["download", glasstide.app.n(a.active), f.url.clone()]) }
+        "retry" => { if f.url.is_empty() || f.hush { return }; a.files.retain { x => x.id != id }; glasstide.bridge.send(["download", glasstide.app.n(a.active), f.url.clone()]) }
         "delete" => { let _ = try std.sys.Fs.remove(f.path); a.files.retain { x => x.id != id } }
         "forget" => a.files.retain { x => x.id != id }
         "keep" => {
             if f.state == "held" && f.path.ends_with(".held") {
                 let to = f.path[0..f.path.len() - 5].clone()
                 let _ = try std.sys.Fs.rename(f.path, to)
-                mark_from_web(a, to, f.url)
+                mark_from_web(a, to, if f.hush { "about:internet" } else { f.url })
                 a.files[i].path = to
                 a.files[i].state = "done"
             }
@@ -199,4 +200,9 @@ test "names from servers are made safe" {
     assert safe_name("NUL.txt") == "_NUL.txt"
     assert safe_name(".bashrc") == "bashrc"
     assert safe_name("") == "download"
+}
+
+test "a list from an older copy still opens" {
+    let old = std.json.decode<Vec<glasstide.app.File>>("[{\"id\":1,\"name\":\"a.zip\",\"url\":\"https://a.com/a.zip\"}]") ?? []
+    assert old.len() == 1 && !old[0].hush
 }

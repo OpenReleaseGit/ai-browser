@@ -396,7 +396,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             doing(mut a, "Checking $where")
             let .Some(i) = a.at(tab) else { return }
             let last: Vec<str> = []
-            for x in a.alerts { if x.site == where || last.len() < 5 { last.push("${x.level}: ${x.title}. ${x.detail}") } }
+            for x in a.alerts { if x.hush { continue }; if x.site == where || last.len() < 5 { last.push("${x.level}: ${x.title}. ${x.detail}") } }
             reply(mut a, "Site: $where\nEncrypted: ${a.tabs[i].url.starts_with("https://")}\nRisk score: ${a.tabs[i].risk.score} of 100\nReasons: ${std.text.join(a.tabs[i].risk.reasons, " ")}\nAds and trackers blocked on this page: ${a.tabs[i].blocked}\nRecent alerts:\n${std.text.join(last, "\n")}")
         }
         "shopping_list" => { doing(mut a, "Reading your shopping list"); reply_page(mut a, "shopping list", glasstide.shop.describe(a)) }
@@ -713,6 +713,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         "open_tab" => {
             let url = glasstide.addr.from_input(told(s.args, "address"), glasstide.memory.engine(a))
             if !url.starts_with("http") { reply(mut a, "Only web addresses can be opened."); return }
+            if glasstide.mask.wanted(a, url) { reply(mut a, glasstide.mask.refusal(url)); return }
             let alone = a.ai.id > 0
             let id = a.open(url, !alone && !glasstide.json.yes(s.args, "background"), false, if alone { 0 } else { a.active })
             if alone { a.ai.tabs.push(id) }
@@ -726,6 +727,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
                 _ => {
                     let url = glasstide.addr.from_input(to, glasstide.memory.engine(a))
                     if !url.starts_with("http") { reply(mut a, "Only web addresses can be opened."); return }
+                    if glasstide.mask.wanted(a, url) { reply(mut a, glasstide.mask.refusal(url)); return }
                     a.go(tab, url)
                 }
             }

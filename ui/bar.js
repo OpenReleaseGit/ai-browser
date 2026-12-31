@@ -100,7 +100,7 @@ function grab(e, id, start) {
 const order = () => s.tabs.forEach((t, i) => { const e = els.get(t.id); if (list.children[i + 1] !== e) list.insertBefore(e, list.children[i + 1] || null); });
 
 // Our error and warning pages stand in for the address that did not open.
-const place = (t) => { if (t.going) return t.going; const m = /^glasstide:\/\/(error|blocked)\//.test(t.url) && new URLSearchParams(t.url.split('?')[1]).get('url'); return m || t.url; };
+const place = (t) => { if (t.going) return t.going; const m = /^glasstide:\/\/(error|blocked|mask)\//.test(t.url) && new URLSearchParams(t.url.split('?')[1]).get('url'); return m || t.url; };
 const nice = (t) => {
   const m = /^(https?):\/\/(www\.)?([^/?#]*)(.*)$/.exec(place(t));
   if (!m) return [h('b', null, titled(t))];
@@ -112,21 +112,21 @@ function drawTab(t) {
   let e = els.get(t.id);
   if (!e) els.set(t.id, (e = make(t.id)));
   const on = t.id === s.active, at = place(t), own = at.startsWith('glasstide:');
-  for (const k of ['pinned', 'asleep', 'sealed', 'job']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
+  for (const k of ['pinned', 'asleep', 'sealed', 'masked', 'job']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
   e.classList.toggle('on', on); e.classList.toggle('own', own); e.setAttribute('aria-selected', on);
   if (on) e.style.flex = held > 1 ? `0 0 ${held}px` : '';
   const name = titled(t);
   if (e._name !== name) { e._name = name; $('.name', e).textContent = name; e.setAttribute('aria-label', name); }
-  const pic = t.loading ? 'spin' : t.live ? 'cam' : t.muted ? 'mute' : t.playing ? 'sound' : t.sealed ? 'mask' : own ? 'own' : 'f' + t.icon + hostOf(t.url);
-  if (e._pic !== pic) { e._pic = pic; $('.pic', e).replaceChildren(pic === 'spin' ? h('div.spin') : ['cam', 'mute', 'sound', 'mask'].includes(pic) ? icon(pic) : own ? orb(16, true) : favicon(t.icon, hostOf(t.url))); }
+  const pic = t.loading ? 'spin' : t.live ? 'cam' : t.muted ? 'mute' : t.playing ? 'sound' : t.masked ? 'veil' : t.sealed ? 'mask' : own ? 'own' : 'f' + t.icon + hostOf(t.url);
+  if (e._pic !== pic) { e._pic = pic; $('.pic', e).replaceChildren(pic === 'spin' ? h('div.spin') : ['cam', 'mute', 'sound', 'mask', 'veil'].includes(pic) ? icon(pic) : own ? orb(16, true) : favicon(t.icon, hostOf(t.url))); }
   if (!on) return;
   const http = /^http:\/\/(?!localhost|127\.)/.test(at), risk = s.risk >= 40 && !t.going;
-  const lock = t.sealed && (own || !(risk || http)) ? 'mask' : own ? 'find' : risk ? 'alert' : http ? 'open' : 'lock', key = [at, name, lock, s.risk].join('|');
+  const lock = t.sealed && (own || !(risk || http)) ? (t.masked ? 'veil' : 'mask') : own ? 'find' : risk ? 'alert' : http ? 'open' : 'lock', key = [at, name, lock, s.risk, t.masked].join('|');
   if (e._addr !== key) {
     e._addr = key;
     e.addr.replaceChildren(...nice(t)); e.addr.title = own ? '' : at;
     e.site.className = 'site' + (s.risk >= 70 ? ' bad' : risk || http ? ' warn' : '');
-    e.site.replaceChildren(icon(lock), ...(risk ? ['Be careful'] : http ? ['Not secure'] : []));
+    e.site.replaceChildren(icon(lock), ...(risk ? ['Be careful'] : http ? ['Not secure'] : t.masked ? ['Masked'] : []));
   }
   e.star.hidden = own; e.star.classList.toggle('on', !!s.marked); e.star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
 }

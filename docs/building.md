@@ -25,6 +25,8 @@ GitHub builds it on every push: see `.github/workflows/windows.yml`. The result 
 
 To build it yourself, open a Visual Studio 2022 x64 developer prompt with lld-link, cmake, ninja and Blood on `PATH`, unpack the 64-bit Windows CEF distribution, and run:
 
-    pwsh tools/build-windows.ps1 -Cef path\to\cef
+    pwsh tools/build-windows.ps1 -Cef path\to\cef -Tor path\to\tor-expert-bundle
+
+`-Tor` is the unpacked [Tor Expert Bundle](https://www.torproject.org/download/tor/). It ends up in a `tor` folder beside `lume.exe`. Without it, masked tabs need a proxy or a VPN. On Linux, put `tor`, `geoip` and `geoip6` in `tor/` beside the program.
 
 CEF's `bootstrap.exe` ships as `lume.exe`. It loads `lume.dll` and calls `RunWinMain`, which keeps Chromium's sandbox on. `tools/setup.iss` makes the installer with Inno Setup 6.

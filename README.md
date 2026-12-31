@@ -15,6 +15,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates
 - Several accounts, such as Personal and Work, each in its own window with its own website and ChatGPT sign-ins, history, bookmarks and settings. Switch with the round button in the strip or Ctrl+Shift+M
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
+- Masked tabs (Ctrl+Shift+K) for sites that watch too closely. Each one has its own cookies, goes out through Tor, your own proxy or your VPN, and answers with a common computer, screen, graphics card, time zone, language and a place you pick. Sites on your list, Reddit to begin with, always open masked, or you can mask everything. If the hidden route is down, nothing loads
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. Give it a task and it carries it out: it opens pages, clicks, types, drags, and runs tabs, downloads, bookmarks and settings. You see its steps as a checklist and can press Stop at any time
 - It asks before it buys, sends or deletes, and before anything it read in your mail, files or history could go to another site. The Assistant activity page lists everything it did
@@ -34,6 +35,8 @@ The threat monitor is on by default, and so is its voice:
 - Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI
+
+What a mask cannot do: if you sign in, the site knows it is you. Window size, installed fonts and the way you write can still give hints. Tor Browser hides more. Video calls do not work in masked tabs, because they would show your address. Websites never see a hardware (MAC) address, only your own network does, and Windows can change it: Settings, Mask links to the switch. The assistant cannot see masked tabs, and does not open sites that must be masked.
 
 ## Your details
 

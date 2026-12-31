@@ -9,6 +9,7 @@
 #include <cstring>
 #include <deque>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -27,6 +28,7 @@
 #include "include/cef_image.h"
 #include "include/cef_parser.h"
 #include "include/cef_urlrequest.h"
+#include "include/cef_version.h"
 #include "include/views/cef_box_layout.h"
 #include "include/views/cef_browser_view.h"
 #include "include/views/cef_fill_layout.h"
@@ -108,7 +110,7 @@ int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
 bool Internal(const string& url) { return url.rfind("glasstide://", 0) == 0; }
 
 // Requests paused while the filter thread decides.
-struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav; };
+struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav, masked; };
 std::mutex g_held_mu;
 std::map<uint64_t, Held> g_held;
 uint64_t g_next_held = 1;
@@ -119,6 +121,8 @@ class Client;
 struct Tab {
   int id = 0;
   bool sealed = false;
+  int mask = 0;        // the identity it wears, 0 for none
+  string first;        // where a masked tab goes once its disguise is on
   CefRefPtr<CefBrowserView> view;
   CefRefPtr<CefBrowser> browser;
   CefRefPtr<CefRegistration> cdp;
@@ -127,7 +131,14 @@ struct Tab {
   string dev_session;             // their line to the page, separate from the core's
   CefPoint dev_at;                // the spot to inspect once they are ready
 };
+// A made-up identity: its own cookies and route, and the engine calls that disguise a page or worker.
+struct Mask {
+  struct Step { char to; string method, params; };
+  CefRefPtr<CefRequestContext> ctx;
+  std::vector<Step> steps;
+};
 struct App {
+  std::map<int, Mask> masks;
   string ui_dir;
   CefRefPtr<CefWindow> window;
   // row: [mid: [content, dev_box: [dev_bar, dev_stack]], panel]
@@ -335,6 +346,29 @@ class SchemeFactory : public CefSchemeHandlerFactory {
   IMPLEMENT_REFCOUNTING(SchemeFactory);
 };
 
+// ---- masks ----------------------------------------------------------------------------------
+
+// Puts the disguise on a page, or with a session on a frame or worker inside it. Those are held still until
+// the last call here lets them go, so none of their code runs undisguised.
+int Disguise(CefRefPtr<CefBrowser> b, int mask, const string& session, char kind) {
+  static int id = 1100000000;
+  int script = 0;
+  auto it = g.masks.find(mask);
+  auto say = [&](const string& method, const string& params) {
+    string m = "{\"id\":" + S(id++) + ",\"method\":\"" + method + "\",\"params\":" + params + (session.empty() ? "}" : ",\"sessionId\":\"" + session + "\"}");
+    b->GetHost()->SendDevToolsMessage(m.data(), m.size());
+  };
+  if (it != g.masks.end() && kind != '-') {
+    for (auto& s : it->second.steps) if (s.to == 'b' || s.to == kind) {
+      say(s.method, s.params);
+      if (s.method == "Page.addScriptToEvaluateOnNewDocument") script = id - 1;
+    }
+    say("Target.setAutoAttach", "{\"autoAttach\":true,\"waitForDebuggerOnStart\":true,\"flatten\":true}");
+  }
+  if (!session.empty()) say("Runtime.runIfWaitingForDebugger", "{}");
+  return script;  // once the page's process answers this one, all before it is in place
+}
+
 // ---- devtools bus: how the core reads and drives pages ---------------------------------------
 
 void ToolsHeard(int tab, int id, const string& result);
@@ -346,19 +380,42 @@ void Ask(CefRefPtr<CefBrowser> b, const string& m) {
 
 class Cdp : public CefDevToolsMessageObserver {
  public:
-  explicit Cdp(int tab) : tab_(tab) {}
-  // Whatever belongs to a session is for the docked developer tools, not for the core.
-  bool OnDevToolsMessage(CefRefPtr<CefBrowser>, const void* p, size_t n) override {
-    auto it = g.tabs.find(tab_);
-    if (it == g.tabs.end() || it->second.dev_session.empty()) return false;
+  explicit Cdp(int tab, int mask, std::function<void()> dressed) : tab_(tab), mask_(mask), dressed_(std::move(dressed)) {}
+  void Await(int id) { last_ = id; }
+  bool OnDevToolsMessage(CefRefPtr<CefBrowser> b, const void* p, size_t n) override {
     std::string_view m(static_cast<const char*>(p), n);
     // Chromium puts the session last: ,"sessionId":"<32 letters>"}
-    if (m.size() < 48 || m.substr(m.size() - 48, 14) != ",\"sessionId\":\"") return false;
-    if (m.substr(0, 12) == "{\"id\":100000") return true;
-    auto v = CefValue::Create();
-    v->SetString(string(m));
-    ToolsSay(tab_, "__tools.heard(" + CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")");
-    return true;
+    const bool within = m.size() >= 48 && m.substr(m.size() - 48, 14) == ",\"sessionId\":\"";
+    // Whatever belongs to a session is for the docked developer tools, not for the core, unless a mask opened it.
+    if (within && !inside_.count(string(m.substr(m.size() - 34, 32)))) {
+      auto it = g.tabs.find(tab_);
+      if (it == g.tabs.end() || it->second.dev_session.empty()) return false;
+      if (m.substr(0, 12) == "{\"id\":100000") return true;
+      auto v = CefValue::Create();
+      v->SetString(string(m));
+      ToolsSay(tab_, "__tools.heard(" + CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")");
+      return true;
+    }
+    if (!mask_) return false;
+    // In a masked tab every frame and worker reports here before it runs.
+    if (m.rfind("{\"method\":\"Target.attachedToTarget\"", 0) == 0) {
+      auto v = CefParseJSON(string(m), JSON_PARSER_RFC);
+      auto d = v ? v->GetDictionary()->GetDictionary("params") : nullptr;
+      auto t = d ? d->GetDictionary("targetInfo") : nullptr;
+      if (!t) return true;
+      string session = d->GetString("sessionId"), type = t->GetString("type");
+      // The developer tools opened their own line to the page.
+      if (type == "page" && !d->GetBool("waitingForDebugger")) return true;
+      inside_.insert(session);
+      // One worker can be reported through several frames. It gets one disguise.
+      if (!known_.insert(t->GetString("targetId")).second) type = "again";
+      char kind = type == "iframe" || type == "page" ? 'p' : type.find("worker") != string::npos ? 'w' : '-';
+      // From a fresh task: the engine is still in the middle of telling us.
+      CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowser> b, int mask, string session, char kind) { Disguise(b, mask, session, kind); }, b, mask_, session, kind));
+      return true;
+    }
+    if (last_ && m.rfind("{\"id\":" + S(last_) + ",\"result\"", 0) == 0) { last_ = 0; dressed_(); return true; }
+    return within;
   }
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool ok, const void* r, size_t n) override {
     if (id >= 1000000000) { if (ok) ToolsHeard(tab_, id, string(static_cast<const char*>(r), n)); return; }
@@ -370,7 +427,9 @@ class Cdp : public CefDevToolsMessageObserver {
       Emit({"cdp_event", S(tab_), m, string(static_cast<const char*>(p), n)});
   }
  private:
-  int tab_;
+  int tab_, mask_, last_ = 0;
+  std::function<void()> dressed_;
+  std::set<string> inside_, known_;
   IMPLEMENT_REFCOUNTING(Cdp);
 };
 
@@ -402,7 +461,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
                public CefContextMenuHandler, public CefFindHandler, public CefDragHandler,
                public CefFocusHandler {
  public:
-  explicit Client(int id) : id_(id) {}
+  explicit Client(int id, int mask = 0) : id_(id), mask_(mask) {
+    if (mask) g_requests.Push(Pack({"masked", S(id)}));  // before its first request
+  }
   int id() const { return id_; }
   bool tab() const { return id_ > 0; }
   CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -431,7 +492,14 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     auto& t = g.tabs[id_];
     t.id = id_;
     t.browser = b;
-    t.cdp = b->GetHost()->AddDevToolsMessageObserver(new Cdp(id_));
+    t.mask = mask_;
+    CefRefPtr<Client> me = this;
+    CefRefPtr<Cdp> bus = new Cdp(id_, mask_, [me] { me->Dressed(); });
+    t.cdp = b->GetHost()->AddDevToolsMessageObserver(bus);
+    if (mask_) {
+      bus->Await(Disguise(b, mask_, "", 'p'));
+      if (!t.first.empty()) b->GetMainFrame()->LoadURL(t.first);
+    }
     Emit({"tab_ready", S(id_), t.sealed ? "1" : "0"});
   }
   // A page that closes itself takes its tab with it, never the window.
@@ -446,6 +514,8 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       g.drag_page.erase(id_);
       { std::lock_guard<std::mutex> l(g_top_mu); g_top.erase(id_); }
       if (g.active == id_) g.active = 0;
+      // An identity ends with its last tab, and its cookies with it.
+      if (mask_ && std::none_of(g.tabs.begin(), g.tabs.end(), [&](auto& t) { return t.second.mask == mask_; })) g.masks.erase(mask_);
       Emit({"tab_closed", S(id_)});
     }
     if (--g.live <= 0) CefQuitMessageLoop();
@@ -459,7 +529,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Emit({"open", S(id_), url.ToString(), "1"}); return true; }
     // Real popups keep their opener, which Google and other sign-in windows rely on. They become
     // tabs in OnPopupBrowserViewCreated.
-    client = new Client(g.next_adopted++);
+    client = new Client(g.next_adopted++, mask_);
     return false;
   }
 
@@ -472,8 +542,27 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnTitleChange(CefRefPtr<CefBrowser>, const CefString& t) override {
     if (tab()) Emit({"title", S(id_), t.ToString()});
   }
-  void OnFaviconURLChange(CefRefPtr<CefBrowser>, const std::vector<CefString>& u) override {
-    if (tab() && !u.empty()) Emit({"favicon", S(id_), u[0].ToString()});
+  void OnFaviconURLChange(CefRefPtr<CefBrowser> b, const std::vector<CefString>& u) override {
+    if (!tab() || u.empty()) return;
+    auto it = g.tabs.find(id_);
+    if (!mask_ && (it == g.tabs.end() || !it->second.sealed)) { Emit({"favicon", S(id_), u[0].ToString()}); return; }
+    // The strip would fetch the address itself, outside this tab's cookies and route. So the tab fetches it.
+    class Got : public CefDownloadImageCallback {
+     public:
+      explicit Got(int id) : id_(id) {}
+      void OnDownloadImageFinished(const CefString&, int, CefRefPtr<CefImage> i) override {
+        int w = 0, h = 0;
+        auto png = i ? i->GetAsPNG(1.0f, true, w, h) : nullptr;
+        if (!png || !png->GetSize()) return;
+        std::vector<char> raw(png->GetSize());
+        png->GetData(raw.data(), raw.size(), 0);
+        Emit({"favicon", S(id_), "data:image/png;base64," + CefBase64Encode(raw.data(), raw.size()).ToString()});
+      }
+     private:
+      int id_;
+      IMPLEMENT_REFCOUNTING(Got);
+    };
+    b->GetHost()->DownloadImage(u[0], true, 32, false, new Got(id_));
   }
   void OnFullscreenModeChange(CefRefPtr<CefBrowser>, bool on) override;
   void OnStatusMessage(CefRefPtr<CefBrowser>, const CefString& v) override {
@@ -498,11 +587,19 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   }
 
   // requests
-  bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r, bool,
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> b, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r, bool,
                       bool redirect) override {
     // The end of "Continue with ChatGPT". The answer stays inside the browser; nothing listens on a port.
     if (tab() && f->IsMain() && r->GetURL().ToString().rfind(kSignInBack, 0) == 0) {
       Emit({"signed_in", S(id_), r->GetURL().ToString()});
+      return true;
+    }
+    // A pop-up starts loading by itself, and its page would run before the disguise. So it goes there a
+    // moment later. A form it was opened with cannot be sent twice and is let through.
+    if (id_ > 1000000 && mask_ && !dressed_ && f->IsMain() && !r->GetPostData() && r->GetURL().ToString().rfind("http", 0) == 0) {
+      early_ = r->GetURL();
+      // The page's process takes the disguise only once it has a page.
+      CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowser> b) { b->GetMainFrame()->LoadURL("about:blank"); }, b));
       return true;
     }
     // A website may not send a tab to a Lume page.
@@ -552,7 +649,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       }
     }
     uint64_t id;
-    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav}; }
+    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav, mask_ != 0}; }
     g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType()),
                           nav ? top : f ? f->GetURL().ToString() : "", S(sent), body}));
     return RV_CONTINUE_ASYNC;
@@ -602,13 +699,13 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     if (e.type != KEYEVENT_RAWKEYDOWN) return false;
     static const std::set<string> known = {
         "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
-        "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+B",
+        "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+K", "CS+B",
         "CS+I", "CS+J", "CS+C", "CS+F", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
         "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
     string combo = Combo(e);
     if (!known.count(combo)) return false;
     // Typing can start before the core has answered, so the box in the overlay takes the keyboard now.
-    if (combo == "C+T" || combo == "CS+N" || combo == "C+L" || combo == "C+K" || combo == "F6") {
+    if (combo == "C+T" || combo == "CS+N" || combo == "CS+K" || combo == "C+L" || combo == "C+K" || combo == "F6") {
       if (g.pop && g.focused != kPop && g.pop->GetBrowser()) {
         g.pop->GetBrowser()->GetMainFrame()->ExecuteJavaScript("window.__core&&window.__core({t:'hold'})", "", 0);
         g.pop->RequestFocus();
@@ -665,8 +762,20 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   void OnGotFocus(CefRefPtr<CefBrowser>) override { g.focused = id_; }
 
  private:
+  void Dressed() {
+    dressed_ = true;
+    auto it = g.tabs.find(id_);
+    if (early_.empty() || it == g.tabs.end() || !it->second.browser) return;
+    auto v = CefValue::Create();
+    v->SetString(early_);
+    early_.clear();
+    // From inside, so that the window keeps its tie to the page that opened it.
+    it->second.browser->GetMainFrame()->ExecuteJavaScript("location.replace(" + CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")", "", 0);
+  }
+  string early_;  // where a masked pop-up wanted to go before its disguise was on
+  bool dressed_ = false;
   int find_at_ = 0;
-  const int id_;
+  const int id_, mask_;
   IMPLEMENT_REFCOUNTING(Client);
 };
 
@@ -905,11 +1014,11 @@ class RowDelegate : public CefPanelDelegate {
   IMPLEMENT_REFCOUNTING(RowDelegate);
 };
 
-CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefRequestContext> ctx = nullptr) {
+CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefRequestContext> ctx = nullptr, int mask = 0) {
   CefBrowserSettings s;
   // Websites that set no color of their own expect white.
   s.background_color = id == kPop ? 0 : id > 0 ? 0xFFFFFFFF : g.bg;
-  return CefBrowserView::CreateBrowserView(new Client(id), url, s, nullptr, ctx, new ViewDelegate(id));
+  return CefBrowserView::CreateBrowserView(new Client(id, mask), url, s, nullptr, ctx, new ViewDelegate(id));
 }
 
 class DevBoxDelegate : public CefPanelDelegate {
@@ -956,7 +1065,8 @@ void OpenDev(int tab, const string& what, CefPoint at) {
   t.dev_at = at;
   if (!open && g.dock != "window") {
     s.background_color = g.bg;
-    t.dev = CefBrowserView::CreateBrowserView(new DevClient(tab, what, true), "about:blank", s, nullptr, nullptr, new ViewDelegate(0));
+    // In the page's own context, so that what the tools fetch takes the same route.
+    t.dev = CefBrowserView::CreateBrowserView(new DevClient(tab, what, true), "about:blank", s, nullptr, t.browser->GetHost()->GetRequestContext(), new ViewDelegate(0));
     t.dev->SetVisible(false);
     g.dev_stack->AddChildView(t.dev);
     PlaceDev();
@@ -1164,11 +1274,46 @@ void Run(Msg m) {
     // Never run core messages inside a website.
     if (to && Internal(to->GetMainFrame()->GetURL().ToString()))
       to->GetMainFrame()->ExecuteJavaScript("window.__core&&window.__core(" + arg(2) + ")", "", 0);
-  } else if (c == "tab_new") {  // id, url, sealed
+  } else if (c == "mask_new") {  // identity, proxy, languages, then target, method and parameters of each step
+    CefRequestContextSettings rs;
+    auto ctx = CefRequestContext::CreateContext(rs, nullptr);
+    ctx->RegisterSchemeHandlerFactory(kScheme, "", new SchemeFactory);
+    CefString err;
+    auto set = [&](const char* name, std::function<void(CefRefPtr<CefValue>)> fill) {
+      auto v = CefValue::Create();
+      fill(v);
+      if (ctx->SetPreference(name, v, err)) return true;
+      fprintf(stderr, "lume: %s: %s\n", name, err.ToString().c_str());
+      return false;
+    };
+    bool ok = set("webrtc.ip_handling_policy", [](auto v) { v->SetString("disable_non_proxied_udp"); }) &&
+              set("net.network_prediction_options", [](auto v) { v->SetInt(2); }) &&  // no guessing, so no early lookups
+              set("intl.accept_languages", [&](auto v) { v->SetString(arg(3)); });
+    if (!arg(2).empty()) ok &= set("proxy", [&](auto v) {
+      auto d = CefDictionaryValue::Create();
+      d->SetString("mode", "fixed_servers");
+      d->SetString("server", arg(2));
+      d->SetString("bypass_list", "<-loopback>");  // not even this computer is reached around it
+      v->SetDictionary(d);
+    });
+    if (!ok) return;  // no identity: its tabs are refused below
+    auto& k = g.masks[static_cast<int>(N(arg(1)))];
+    k.ctx = ctx;
+    for (size_t i = 4; i + 2 < m.size(); i += 3) k.steps.push_back({arg(i)[0], arg(i + 1), arg(i + 2)});
+  } else if (c == "tor") {  // program, settings file
+    RunTor(arg(1), arg(2), [] { Emit({"tor_end"}); });
+  } else if (c == "tor_stop") { StopTor();
+  } else if (c == "system") { OpenSystemPage(arg(1));
+  } else if (c == "tab_new") {  // id, url, sealed, identity
     if (!g.content) return;
     int id = static_cast<int>(N(arg(1)));
     CefRefPtr<CefRequestContext> ctx;
-    if (arg(3) == "1") {
+    int mask = static_cast<int>(N(arg(4)));
+    if (mask) {
+      // Never an ordinary tab in place of a masked one.
+      if (!g.masks.count(mask)) { Emit({"tab_done", S(id)}); return; }
+      ctx = g.masks[mask].ctx;
+    } else if (arg(3) == "1") {
       // A sealed tab gets its own in-memory profile that disappears with it.
       CefRequestContextSettings rs;
       ctx = CefRequestContext::CreateContext(rs, nullptr);
@@ -1178,7 +1323,9 @@ void Run(Msg m) {
     auto& t = g.tabs[id];
     t.id = id;
     t.sealed = arg(3) == "1";
-    t.view = MakeView(id, arg(2), ctx);
+    t.mask = mask;
+    if (mask) t.first = arg(2);
+    t.view = MakeView(id, mask ? "" : arg(2), ctx, mask);
     t.view->SetVisible(false);
     g.content->AddChildView(t.view);
   } else if (c == "tab_show") {
@@ -1403,7 +1550,7 @@ void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
     h.callback->Cancel();
     return;
   }
-  if (code == 1) h.request->SetHeaderByName("Sec-GPC", "1", true);
+  if (code == 1 && !h.masked) h.request->SetHeaderByName("Sec-GPC", "1", true);
   if (code == 3) h.request->SetURL(text);
   h.callback->Continue();
 }
@@ -1512,6 +1659,7 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   Emit({"account", g.root, g.account});
   Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform,
         cl->GetSwitchValue("update-feed").ToString()});
+  Emit({"engine", MAKE_STRING(CHROME_VERSION_MAJOR), MAKE_STRING(CHROME_VERSION_MAJOR) "." MAKE_STRING(CHROME_VERSION_MINOR) "." MAKE_STRING(CHROME_VERSION_BUILD) "." MAKE_STRING(CHROME_VERSION_PATCH)});
   MarkRunning();
   if (!CefInitialize(args, s, app, sandbox)) return CefGetExitCode();
 
@@ -1532,7 +1680,8 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   g_vault.Close();
   vt.join();
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
-  g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear();
+  g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear(); g.masks.clear();
+  StopTor();
   CefShutdown();
   // While another account is open its files are in use. That window takes over and installs it later.
   if (!g.install.empty() && (g.reopen || OtherOpenAccounts().empty())) RunInstaller(g.install, g.reopen);

@@ -43,6 +43,8 @@ pub struct Tab {
     /// The execution context of Lume's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
+    /// The identity of a masked tab, or 0. Masked tabs are sealed as well.
+    pub who: u64 = 0
     /// The page sells something.
     pub product: bool = false
     /// Given a size of its own, because the assistant works in it while it is out of sight.
@@ -56,7 +58,7 @@ pub struct Mark { pub url: str, pub title: str, pub icon: str = "" }
 pub struct Visit { pub url: str, pub title: str, pub at: i64, pub times: u64 = 1 }
 
 @derive(std.Json)
-pub struct Alert { pub at: i64, pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str }
+pub struct Alert { pub at: i64, pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str, pub hush: bool = false }
 
 @derive(std.Json)
 pub struct File {
@@ -72,6 +74,8 @@ pub struct File {
     pub at: i64 = 0
     pub score: u64 = 0
     pub why: Vec<str> = []
+    /// Came from a sealed or masked tab: its address is not written down, and a retry would go out in the open.
+    pub hush: bool = false
 }
 
 pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
@@ -175,6 +179,7 @@ pub struct App {
     /// The clock on the wall, as the panel wrote it. The assistant needs it for words like "yesterday".
     pub local_time: str = ""
     pub login: glasstide.signin.Login
+    pub mask: glasstide.mask.Route = glasstide.mask.Route {}
     pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
@@ -214,6 +219,14 @@ pub fn App.current(a: App) -> str {
 }
 
 pub fn App.open(mut a: App, url: str, show: bool, sealed: bool, opener: u64) -> u64 needs { glasstide.bridge.Host, std.sys.Clock } {
+    // What a masked tab opens stays behind the same mask.
+    let who = if sealed && a.at(opener) is .Some(i) { a.tabs[i].who } else { 0u64 }
+    a.open_as(url, show, sealed, opener, who)
+}
+
+pub fn App.tabs_masked(a: App) -> bool { a.tabs.find_index({ t => t.who > 0 }).is_some() }
+
+pub fn App.open_as(mut a: App, url: str, show: bool, sealed: bool, opener: u64, who: u64) -> u64 needs { glasstide.bridge.Host, std.sys.Clock } {
     let id = a.next_id
     a.next_id += 1
     let where = a.tabs.len()
@@ -221,9 +234,9 @@ pub fn App.open(mut a: App, url: str, show: bool, sealed: bool, opener: u64) -> 
         where = i + 1
         while where < a.tabs.len() && a.tabs[where].opener == opener { where += 1 }
     }
-    let t = Tab { id, url: url.clone(), title: "", sealed, opener, seen: now_ms() }
+    let t = Tab { id, url: url.clone(), title: "", sealed, opener, who, seen: now_ms() }
     a.tabs.insert(where, move t) catch { NotFound => {} }
-    glasstide.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }])
+    glasstide.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }, n(who)])
     if show { a.show(id) }
     a.changed = true
     a.save_session = true
@@ -308,6 +321,10 @@ pub fn App.go(mut a: App, id: u64, url: str) needs { glasstide.bridge.Host, std.
     if low.starts_with("chrome://") { glasstide.bridge.send(["chrome_page", url.clone()]); return }
     let .Some(i) = a.at(id) else { let _ = a.open(url, true, false, 0); return }
     if a.tabs[i].asleep { a.tabs[i].url = url.clone(); a.show(id); return }
+    if a.tabs[i].who > 0 {
+        let to = glasstide.mask.waiting(a, url)
+        if to != url { glasstide.bridge.send(["nav", n(id), to]); return }
+    }
     a.tabs[i].loading = true
     if low.starts_with("http") { a.tabs[i].going = url.clone() }
     glasstide.bridge.send(["nav", n(id), url.clone()])
@@ -405,11 +422,17 @@ pub fn App.save_guard(a: App) needs { std.sys.Fs } {
     let k = glasstide.json.Obj.new()
     a.blocked_kinds.for_each { kind, v => k.num(kind, v) }
     o.raw("kinds", k.end())
-    o.raw("alerts", std.json.encode(a.alerts))
+    let kept = a.alerts.clone()
+    kept.retain { x => !x.hush }
+    o.raw("alerts", std.json.encode(kept))
     a.write("guard.json", o.end())
 }
 
-pub fn App.save_files(a: App) needs { std.sys.Fs } { a.write("downloads.json", std.json.encode(a.files)) }
+pub fn App.save_files(a: App) needs { std.sys.Fs } {
+    let kept = a.files.clone()
+    for f in mut kept { if f.hush { f.url = "" } }
+    a.write("downloads.json", std.json.encode(kept))
+}
 pub fn App.save_marks(a: App) needs { std.sys.Fs } { a.write("bookmarks.json", std.json.encode(a.marks)) }
 
 pub fn App.save_tabs(a: App) needs { std.sys.Fs } {
@@ -490,10 +513,19 @@ pub fn App.unseal(a: App, name: str) -> Vec<u8> needs { std.sys.Fs, glasstide.br
 
 /// `level` is `danger`, `warning` or `note`. Shows it, speaks it and writes it down.
 pub fn App.alert(mut a: App, level: str, kind: str, title: str, detail: str, site: str) needs { glasstide.bridge.Host, std.sys.Clock, std.sys.Fs } {
+    let hush = false
+    if !site.is_empty() {
+        for t in a.tabs { if t.sealed && (t.id == a.active || glasstide.addr.host_of(t.url) == site || glasstide.addr.host_of(t.going) == site) { hush = true } }
+    }
+    a.alert_as(level, kind, title, detail, site, hush)
+}
+
+/// `hush` marks what a sealed or masked tab ran into. It is shown, but never written down.
+pub fn App.alert_as(mut a: App, level: str, kind: str, title: str, detail: str, site: str, hush: bool) needs { glasstide.bridge.Host, std.sys.Clock, std.sys.Fs } {
     let now = wall_s()
     // The same warning again within ten seconds adds nothing.
     for p in a.alerts { if p.title == title && p.site == site && now - p.at < 10 { return } }
-    let it = Alert { at: now, level: level.clone(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), site: site.clone() }
+    let it = Alert { at: now, level: level.clone(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), site: site.clone(), hush }
     let o = glasstide.json.Obj.of("alert")
     o.raw("alert", std.json.encode(it))
     let json = o.end()
@@ -524,6 +556,7 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }
     for s in a.accepted { glasstide.bridge.send(["filter", "accept", s.clone()]) }
     glasstide.bridge.send(["filter", "list", "u", a.settings.get("shield.rules")])
+    glasstide.bridge.send(["filter", "mask", a.settings.get("mask.when"), a.settings.get("mask.sites"), a.settings.get("mask.except"), if a.settings.on("mask.onion") && a.settings.get("mask.route") == "tor" { "1" } else { "0" }])
 }
 
 // ---- layout ----

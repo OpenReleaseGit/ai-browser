@@ -250,7 +250,8 @@ priv fn go(mut a: glasstide.app.App, what: str) needs { glasstide.app.Live } {
 /// The page has a form. Offers to fill it, once per page and only when there is something to give.
 pub fn noticed(mut a: glasstide.app.App, i: u64) needs { glasstide.app.Live } {
     let t = a.tabs[i].clone()
-    if !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || (a.you.state != "open" && a.you.state != "locked") { return }
+    // Real details would undo a mask, so there it only fills when asked.
+    if t.who > 0 || !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || (a.you.state != "open" && a.you.state != "locked") { return }
     if shady(a, i) || plain(t.url) || a.you.shown.contains(t.url.split("#")[0]) { return }
     let id = a.ask_page(t.id, "K.form()")
     if id > 0 { a.you.calls.insert(id, "look") }
@@ -423,7 +424,7 @@ pub fn is_pdf(url: str) -> bool {
 pub fn paper_seen(mut a: glasstide.app.App, i: u64) needs { glasstide.app.Live } {
     let t = a.tabs[i].clone()
     a.tabs[i].pdf = true
-    if !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || a.you.shown.contains(t.url) { return }
+    if t.who > 0 || !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || a.you.shown.contains(t.url) { return }
     let n = glasstide.fields.words("${t.title} ${t.url.split("/")[t.url.split("/").len() - 1]}")
     let form = false
     for w in ["form", "application", "apply", "registration", "enrollment", "intake", "questionnaire", "consent", "w 9", "w 4", "w 2", "i 9", "1040", "claim", "request", "agreement", "lease", "fillable"] { if n.contains(" $w ") { form = true } }

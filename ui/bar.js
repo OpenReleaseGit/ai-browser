@@ -1,5 +1,5 @@
 'use strict';
-// The strip: one row that holds the tabs. The tab you are on opens up and is the address as well.
+// The strip: one row that holds the tabs. The tab you are on is the address as well, and sits in the middle of the window.
 let s = { tabs: [], look: {}, marks: [] }, ai = {}, peek = 0, peeking = false;
 const list = $('#tabs'), beam = $('#beam'), els = new Map(), tints = new Map();
 const here = () => s.tabs.find((t) => t.id === s.active) || { url: '', title: '' };
@@ -16,14 +16,16 @@ const back = iconBtn('back', 'Back (Alt+Left)', () => send('back')), fwd = iconB
 const reload = iconBtn('reload', 'Reload (Ctrl+R)', () => send(here().loading ? 'stop' : 'reload')), home = iconBtn('home', 'Home', () => send('home'));
 fwd.classList.add('extra'); home.classList.add('extra');
 $('#left').append(menu, back, fwd, reload, home);
-$('#plus').append(icon('plus')); $('#plus').onclick = () => send('tab_new');
+const plus = $('#plus'), more = $('#more');
+plus.append(icon('plus')); plus.onclick = () => send('tab_new');
 const grid = iconBtn('grid', 'All tabs (Ctrl+Shift+A)', () => { unpeek(); send('grid'); });
+more.onclick = () => { unpeek(); send('grid'); };
 const shieldN = h('span.n', { hidden: true }), dlN = h('span.n', { hidden: true });
 const shield = iconBtn('shield', 'Protection on this page', pop('site', 330)), dl = iconBtn('down', 'Downloads (Ctrl+J)', pop('downloads', 370), { hidden: true });
 const bag = iconBtn('bag', 'Shopping', (e) => s.shop ? pop('shop', 350)(e) : send('open', { url: 'glasstide://shopping/' }), { hidden: true }), bagN = h('span.n', { hidden: true });
 bag.append(bagN);
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
-ext.classList.add('extra'); shield.append(shieldN); dl.append(dlN);
+ext.classList.add('spare'); shield.append(shieldN); dl.append(dlN);
 const who = h('button.icon', { id: 'who', onclick: pop('accounts', 320) });
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
 const halt = h('button', { id: 'halt', title: 'Stop the assistant', 'aria-label': 'Stop the assistant', hidden: true, onclick: () => send('ai_stop') }, icon('stop'), 'Stop');
@@ -55,47 +57,112 @@ function showPeek(e, id) {
 }
 function unpeek() { clearTimeout(peek); if (peeking) { peeking = false; send('pop_close_if', { kind: 'peek' }); } }
 
-// After closing with the mouse the others keep their width, so the next cross lands under the pointer.
-let held = 0;
-function hold() {
-  unpeek(); held = els.get(s.active)?.offsetWidth || 1;
-  for (const e of els.values()) e.style.flex = `0 0 ${e.offsetWidth}px`;
+// ---- where each tab goes ----
+const GAP = 4, WIDE = 190, SMALL = 40, ADDR = 460;
+let spots = new Map(), split = { left: new Set(), w: WIDE, addr: ADDR }, held = false;
+const cut = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
+/** The open tab goes in the middle of the window. The others keep their order: some before it, the rest after it.
+ *  They split where the names have most room, and as near as that allows to where the open tab comes in the order. */
+function arrange() {
+  const at = s.tabs.findIndex((t) => t.id === s.active), rest = s.tabs.filter((t) => t.id !== s.active), n = rest.length;
+  const from = list.getBoundingClientRect().left, all = list.clientWidth;
+  let mid = 0, addr = 0, k = 0, w = 0, skip = 0, last = n;
+  // With many tabs the address gives some of its room first. If that is not enough, those furthest from the open tab wait behind a count.
+  for (const [most, over] of [[ADDR, 0], [320, 0], [320, SMALL + GAP]]) {
+    const tail = 34 + GAP * 2 + over, half = Math.min(innerWidth / 2 - from, all - (innerWidth / 2 - from) - tail);  // the tail is the plus, and the count
+    addr = held ? split.addr : cut(2 * (half - (n ? SMALL + GAP : 0)), Math.min(220, all - tail), most);
+    mid = cut(innerWidth / 2 - from, addr / 2, Math.max(addr / 2, all - tail - addr / 2));
+    const L = mid - addr / 2 - GAP, R = all - mid - addr / 2 - tail, pins = (a) => a.filter((t) => t.pinned).length;
+    const fit = (a, room) => { const p = pins(a), free = room - p * (SMALL + GAP); return a.length === p ? (free >= 0 ? WIDE : 0) : Math.min(WIDE, Math.floor(free / (a.length - p)) - GAP); };
+    w = 0;
+    for (let i = 0; i <= n; i++) { const v = Math.min(fit(rest.slice(0, i), L), fit(rest.slice(i), R)); if (v > w || (v === w && Math.abs(i - at) < Math.abs(k - at))) { w = v; k = i; } }
+    skip = 0; last = n;
+    if (held) { k = rest.filter((t) => split.left.has(t.id)).length; w = split.w; }
+    if (w >= SMALL) break;
+    if (!over) continue;
+    w = SMALL;
+    const l = Math.max(0, Math.floor(L / (SMALL + GAP))), r = Math.max(0, Math.floor(R / (SMALL + GAP))); let best = -1;
+    for (let i = 0; i <= n; i++) { const v = Math.min(i, l) + Math.min(n - i, r); if (v > best || (v === best && Math.abs(i - at) < Math.abs(k - at))) { best = v; k = i; } }
+    skip = Math.max(0, k - l); last = Math.min(n, k + r);
+  }
+  split = { left: new Set(rest.slice(0, k).map((t) => t.id)), w, addr };
+  spots = new Map();
+  const wide = (t) => (t.pinned ? SMALL : w);
+  let x = mid - addr / 2;
+  for (let i = k - 1; i >= skip; i--) { x -= wide(rest[i]) + GAP; spots.set(rest[i].id, { x, w: wide(rest[i]) }); }
+  if (at >= 0) spots.set(s.active, { x: mid - addr / 2, w: addr });
+  x = mid + addr / 2 + GAP;
+  for (let i = k; i < last; i++) { spots.set(rest[i].id, { x, w: wide(rest[i]) }); x += wide(rest[i]) + GAP; }
+  const out = n - (last - skip);
+  more.hidden = !out; more.textContent = '+' + out; more.title = `${out} more ${out === 1 ? 'tab' : 'tabs'}. Shows all tabs`;
+  if (out) { more.style.left = Math.round(x) + 'px'; x += SMALL + GAP; }
+  plus.style.left = Math.round(x) + 'px';
 }
-list.addEventListener('pointerleave', () => { if (!held) return; held = 0; for (const e of els.values()) e.style.flex = ''; fitted(); });
-list.addEventListener('wheel', (v) => { list.scrollLeft += v.deltaY || v.deltaX; }, { passive: true });
-list.addEventListener('scroll', () => shine(false));
+let gliding = 0;
+/** Puts everything in its place, moving there if `glide`. */
+function lay(glide) {
+  arrange();
+  list.classList.toggle('go', !!glide); clearTimeout(gliding);
+  if (glide) gliding = setTimeout(() => list.classList.remove('go'), 300);
+  for (const [id, e] of els) {
+    const p = spots.get(id);
+    e.hidden = !p; if (!p) continue;
+    e.style.left = Math.round(p.x) + 'px'; e.style.width = Math.round(p.w) + 'px';
+    e.classList.toggle('tight', id !== s.active && !e.classList.contains('pinned') && p.w < 74);
+  }
+  shine();
+}
+// After closing with the mouse the others keep their width, so the next cross lands under the pointer.
+function hold() { unpeek(); held = true; }
+list.addEventListener('pointerleave', () => { if (held) { held = false; lay(true); } });
 
+// While a tab is held down the strip stays as it is, so that the tab does not slide away from the pointer.
+let pressed = false, waiting = null;
 function grab(e, id, start) {
-  let moved = false, to = -1;
-  unpeek();
-  if (id !== s.active) send('tab_show', { id });  // shows on press, like every desktop browser
-  const from = s.tabs.findIndex((t) => t.id === id), was = id === s.active;
-  let all = null, left = 0;
+  const was = id === s.active;
+  let moved = false, to = -1, all = null, from = 0, me = null;
+  unpeek(); pressed = true;
+  if (!was) send('tab_show', { id });  // shows on press, like every desktop browser
   const move = (v) => {
     const dx = v.clientX - start.clientX;
     if (!moved) {
-      if (Math.abs(dx) < 7) return;
+      if (Math.abs(dx) < 7 || !spots.has(id)) return;
       moved = true; e.setPointerCapture(start.pointerId); e.classList.add('drag'); list.classList.add('sorting');
-      all = s.tabs.map((t) => { const r = els.get(t.id).getBoundingClientRect(); return { id: t.id, left: r.left, width: r.width }; });
-      left = all[from].left;
+      all = [...spots].map(([i, p]) => ({ id: i, left: p.x, width: p.w })).sort((a, b) => a.left - b.left);
+      from = all.findIndex((r) => r.id === id); me = all[from];
       start = v; return;
     }
-    const me = all[from], a = left + dx, z = a + me.width;  // the leading edge decides
+    const a = me.left + dx, z = a + me.width;  // the leading edge decides
     to = all.filter((r, i) => i !== from && (i > from ? r.left + r.width / 2 < z && dx > 0 : r.left + r.width / 2 < a || dx > 0)).length;
     e.style.transform = `translateX(${dx}px)`;
-    all.forEach((r, i) => { if (r.id !== id) els.get(r.id).style.transform = i > from && i <= to ? `translateX(${-me.width - 4}px)` : i < from && i >= to ? `translateX(${me.width + 4}px)` : ''; });
-    beam.classList.remove('go'); beam.style.opacity = 0;
+    all.forEach((r, i) => { if (r.id !== id) els.get(r.id).style.transform = i > from && i <= to ? `translateX(${-me.width - GAP}px)` : i < from && i >= to ? `translateX(${me.width + GAP}px)` : ''; });
+    beam.style.opacity = 0;
   };
   const up = () => {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-    if (!moved) { if (was && start.target.closest('.addr')) send('command', { url: true }); return; }
-    list.classList.remove('sorting'); e.classList.remove('drag');
-    for (const n of els.values()) n.style.transform = '';
-    beam.style.opacity = '';
-    if (to >= 0 && to !== from) { const t = s.tabs.splice(from, 1)[0]; s.tabs.splice(to, 0, t); order(); send('tab_move', { id, to }); }
-    shine(false);
+    pressed = false;
+    const late = waiting; waiting = null;
+    if (moved) {
+      list.classList.remove('sorting'); e.classList.remove('drag');
+      for (const n of els.values()) n.style.transform = '';
+      const at = to >= 0 && to !== from ? landed(id, all.filter((r) => r.id !== id).map((r) => r.id), to) : -1, old = s.tabs.findIndex((t) => t.id === id);
+      if (at >= 0 && old >= 0 && at !== old) {
+        for (const tabs of new Set([s.tabs, late?.tabs])) { const i = tabs ? tabs.findIndex((t) => t.id === id) : -1; if (i >= 0) tabs.splice(at, 0, tabs.splice(i, 1)[0]); }
+        send('tab_move', { id, to: at });
+      }
+    } else if (was && start.target.closest('.addr')) send('command', { url: true });
+    if (late) update(late); else if (moved) { order(); lay(true); }
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+}
+/** Where a dropped tab comes in the order. The open tab sits in the middle whatever its place, so its neighbours decide. */
+function landed(id, shown, to) {
+  const rest = s.tabs.map((t) => t.id).filter((i) => i !== id), mid = shown.indexOf(s.active), others = shown.filter((i) => i !== s.active);
+  const n = mid >= 0 && mid < to ? to - 1 : to, open = rest.indexOf(s.active);
+  let at = n > 0 ? rest.indexOf(others[n - 1]) + 1 : others.length ? rest.indexOf(others[0]) : 0;
+  if (open >= 0 && mid < to && open === at) at++;
+  if (open >= 0 && mid >= to && open === at - 1) at--;
+  return at;
 }
 const order = () => s.tabs.forEach((t, i) => { const e = els.get(t.id); if (list.children[i + 1] !== e) list.insertBefore(e, list.children[i + 1] || null); });
 
@@ -114,7 +181,6 @@ function drawTab(t) {
   const on = t.id === s.active, at = place(t), own = at.startsWith('glasstide:');
   for (const k of ['pinned', 'asleep', 'sealed', 'masked', 'job']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
   e.classList.toggle('on', on); e.classList.toggle('own', own); e.setAttribute('aria-selected', on);
-  if (on) e.style.flex = held > 1 ? `0 0 ${held}px` : '';
   const name = titled(t);
   if (e._name !== name) { e._name = name; $('.name', e).textContent = name; e.setAttribute('aria-label', name); }
   const pic = t.loading ? 'spin' : t.live ? 'cam' : t.muted ? 'mute' : t.playing ? 'sound' : t.masked ? 'veil' : t.sealed ? 'mask' : own ? 'own' : 'f' + t.icon + hostOf(t.url);
@@ -130,30 +196,29 @@ function drawTab(t) {
   }
   e.star.hidden = own; e.star.classList.toggle('on', !!s.marked); e.star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
 }
-const fitted = () => { for (const [id, e] of els) if (id !== s.active && !e.classList.contains('pinned')) e.classList.toggle('tight', e.offsetWidth < 74); shine(false); };
-/** Puts the beam under the open tab. */
-function shine(slide) {
-  const e = els.get(s.active);
-  beam.classList.toggle('go', slide);
-  if (!e) { beam.style.opacity = 0; return; }
-  const x = Math.round(e.getBoundingClientRect().left), w = e.offsetWidth;
+/** Lights the open tab, and says where it is: the box to type in opens over it. */
+function shine() {
+  const p = spots.get(s.active);
+  if (!p) { beam.style.opacity = 0; return; }
+  const x = Math.round(p.x + list.getBoundingClientRect().left), w = Math.round(p.w);
   if (x !== shine.x || w !== shine.w) { shine.x = x; shine.w = w; send('capsule', { x: String(x), w: String(w) }); }
-  const c = tints.get(s.active) || '#8fdcff';
-  list.style.setProperty('--tint', c);
+  list.style.setProperty('--tint', tints.get(s.active) || '#8fdcff');
   beam.style.opacity = '';
-  beam.style.transform = `translateX(${e.offsetLeft + 14}px) scaleX(${Math.max(e.offsetWidth - 28, 10) / 100})`;
+  beam.style.transform = `translateX(${Math.round(p.x) + 14}px) scaleX(${Math.max(p.w - 28, 10) / 100})`;
 }
-new ResizeObserver(fitted).observe(list);
+new ResizeObserver(() => { if (!pressed) lay(false); }).observe(list);
 
 // ---- state ----
-on('state', (m) => {
-  const old = s.active, had = els.size;
-  if (list.classList.contains('sorting')) { s = { ...m, tabs: s.tabs.length === m.tabs.length ? s.tabs : m.tabs }; if (s.tabs !== m.tabs) return; }
+on('state', (m) => { if (pressed) waiting = m; else update(m); });
+function update(m) {
+  const old = s.active, had = new Set(els.keys());
+  // Only closing keeps the widths. Anything else lays the strip out afresh.
+  if (m.tabs.some((t) => !had.has(t.id)) || (old !== m.active && m.tabs.some((t) => t.id === old))) held = false;
   s = m;
   for (const [id, e] of els) if (!s.tabs.some((t) => t.id === id)) { e.remove(); els.delete(id); tints.delete(id); }
   s.tabs.forEach(drawTab); order();
-  fitted(); if (old !== s.active) shine(true);
-  if (old !== s.active || had !== els.size) { unpeek(); els.get(s.active)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); }
+  const changed = old !== s.active || had.size !== els.size;
+  if (changed) unpeek();
   const t = here();
   beam.classList.toggle('load', !!t.loading);
   back.disabled = !s.back; fwd.disabled = !s.forward;
@@ -175,7 +240,8 @@ on('state', (m) => {
   const bar = $('#marks');
   bar.hidden = !(s.look['look.bookmarks'] === 'true' && s.marks.length);
   if (!bar.hidden) bar.replaceChildren(...s.marks.slice(0, 40).map((k) => h('button', { title: k.url, onclick: () => send('go', { text: k.url }), onauxclick: () => send('open', { url: k.url, background: true }) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
-});
+  lay(changed && had.size > 0);  // last, once the buttons on either side have their size
+}
 on('ai', (m) => { ai = m; b.set(m.busy ? 'think' : ''); halt.hidden = !m.busy; name(); });
 // How the handed-off tasks stand, also while the panel is closed.
 let jobs = [], fresh = new Set();
@@ -203,7 +269,7 @@ on('shot', async (m) => {
   for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), w = ((hi - Math.min(d[i], d[i + 1], d[i + 2])) / 255) ** 2; sum[3] += w; for (let j = 0; j < 3; j++) sum[j] += d[i + j] * w; }
   if (sum[3] < 1.2) tints.delete(m.id);
   else { const p = sum.slice(0, 3).map((v) => v / sum[3]), up = 235 / Math.max(...p); tints.set(m.id, `rgb(${p.map((v) => Math.min(255, Math.round(v * up + 18))).join(' ')})`); }
-  if (m.id === s.active) shine(false);
+  if (m.id === s.active) shine();
 });
 addEventListener('blur', unpeek);
 send('ready');

@@ -170,8 +170,8 @@ const DRAW = {
     send('extensions');
   },
   shield() {
-    const b = orb(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list', risk: 'risky requests' };
-    const names = [['guard.sites', 'Look-alike sites'], ['guard.clipboard', 'Planted commands'], ['guard.password', 'Password reuse'], ['guard.files', 'Downloads'], ['guard.malware', 'Malware and miners'], ['guard.network', 'Network activity'], ['shield.on', 'Ads and trackers'], ['voice.on', 'Spoken warnings']];
+    const b = orb(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list', risk: 'risky requests', popup: 'pop-ups', detour: 'detours', fake: 'fake buttons' };
+    const names = [['guard.sites', 'Look-alike sites'], ['guard.clipboard', 'Planted commands'], ['guard.password', 'Password reuse'], ['guard.files', 'Downloads'], ['guard.malware', 'Malware and miners'], ['guard.network', 'Network activity'], ['shield.on', 'Ads and trackers'], ['shield.popups', 'Pop-ups and detours'], ['shield.fakes', 'Fake download buttons'], ['voice.on', 'Spoken warnings']];
     const draw = (m) => {
       main.replaceChildren(h('h2', null, 'Threat monitor'), h('div.card.stats', null, h('div', null, h('div.big', null, count(m.total)), h('div.soft', null, 'stopped so far')), h('div.kinds', null, ...Object.entries(m.kinds).map(([k, v]) => h('span', null, h('b', null, count(v)), NAMES[k] || k))), b),
         h('h3', null, 'Watching for'), h('div.card', null, ...names.map(([k, n]) => { const d = all.find((x) => x.key === k) || {}; return h('div.set', { style: 'min-height:46px;padding:8px 16px' }, h('div.grow', null, h('div', null, n), h('div.soft', null, d.help)), flip(d.value === 'true', (on) => { d.value = String(on); send('set', { key: k, value: String(on) }); }, n)); })),

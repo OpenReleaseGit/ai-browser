@@ -158,6 +158,7 @@ struct App {
   int bar_h = 56, panel_w = 0;
   uint32_t bg = 0xFF06070A;
   int next_adopted = 1000001;
+  bool windows_free = false;  // pages may open windows without a click
   std::vector<CefDraggableRegion> drag_bar;
   std::map<int, std::vector<CefDraggableRegion>> drag_page;
   std::map<int, CefRefPtr<CefBeforeDownloadCallback>> dl_begin;
@@ -520,17 +521,25 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     }
     if (--g.live <= 0) CefQuitMessageLoop();
   }
-  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url,
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, int, const CefString& url,
                      const CefString&, cef_window_open_disposition_t d, bool gesture, const CefPopupFeatures&,
                      CefWindowInfo&, CefRefPtr<CefClient>& client, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
     if (!tab()) { Emit({"open", "0", url.ToString(), "0"}); return true; }
-    if (!gesture) { Emit({"popup_blocked", S(id_), url.ToString()}); return true; }
-    if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Emit({"open", S(id_), url.ToString(), "1"}); return true; }
+    if (!gesture && !g.windows_free) { Emit({"popup_blocked", S(id_), url.ToString()}); return true; }
+    if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Window(0, f, url); return true; }
     // Real popups keep their opener, which Google and other sign-in windows rely on. They become
-    // tabs in OnPopupBrowserViewCreated.
+    // tabs in OnPopupBrowserViewCreated, and stay out of sight and off the network until the filter thread
+    // has judged them.
+    Window(g.next_adopted, f, url);
     client = new Client(g.next_adopted++, mask_);
     return false;
+  }
+  // Tells the filter thread that this page opens a window. 0 stands for one the core will make itself.
+  void Window(int id, CefRefPtr<CefFrame> f, const CefString& url) {
+    string top;
+    { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
+    g_requests.Push(Pack({"popup", S(id), S(id_), url.ToString(), top, f ? f->GetURL().ToString() : ""}));
   }
 
   // display
@@ -594,6 +603,13 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       Emit({"signed_in", S(id_), r->GetURL().ToString()});
       return true;
     }
+    if (tab() && f->IsMain() && r->GetURL().ToString().rfind("http", 0) == 0) {
+      const uint32_t how = r->GetTransitionType();
+      if ((how & TT_FORWARD_BACK_FLAG) || (how & TT_SOURCE_MASK) == TT_RELOAD) g_requests.Push(Pack({"own", S(id_)}));
+      string top;
+      { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
+      g_requests.Push(Pack({"leave", S(id_), r->GetURL().ToString(), top, redirect ? "1" : "0", r->GetPostData() ? "1" : "0"}));
+    }
     // A pop-up starts loading by itself, and its page would run before the disguise. So it goes there a
     // moment later. A form it was opened with cannot be sent twice and is let through.
     if (id_ > 1000000 && mask_ && !dressed_ && f->IsMain() && !r->GetPostData() && r->GetURL().ToString().rfind("http", 0) == 0) {
@@ -608,9 +624,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
            (redirect || !f->IsMain() ||
             (!r->GetReferrerURL().empty() && !Internal(r->GetReferrerURL().ToString())));
   }
-  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& u,
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, const CefString& u,
                         cef_window_open_disposition_t, bool) override {
-    Emit({"open", S(id_), u.ToString(), "1"});
+    if (tab()) Window(0, f, u); else Emit({"open", S(id_), u.ToString(), "1"});
     return true;
   }
   bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t e, const CefString& u,
@@ -1266,6 +1282,8 @@ void Run(Msg m) {
   const string& c = m[0];
   auto arg = [&](size_t i) -> const string& { static const string none; return i < m.size() ? m[i] : none; };
   auto b = TabBrowser(arg(1));
+  // The filter thread should know that the person, and not the page, moves this tab.
+  if (c == "tab_new" || c == "nav" || c == "back" || c == "forward" || c == "reload") g_requests.Push(Pack({"own", arg(1)}));
 
   if (c == "ui") {
     CefRefPtr<CefBrowser> to;
@@ -1372,6 +1390,7 @@ void Run(Msg m) {
     for (int id : open) DropDev(id);
     // They close in their own time, and only then can they open in the other place.
     if (std::count(open.begin(), open.end(), g.active)) CefPostDelayedTask(TID_UI, base::BindOnce([](int id) { OpenDev(id, ""); }, g.active), 300);
+  } else if (c == "windows_free") { g.windows_free = arg(1) == "1";
   } else if (c == "tell") {  // from the filter thread to the core
     Emit(Msg(m.begin() + 1, m.end()));
   } else if (c == "download") { if (b) b->GetHost()->StartDownload(arg(2));

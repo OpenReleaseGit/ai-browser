@@ -35,9 +35,12 @@ priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
 /// Answers "may this request leave?" for every request a page makes.
 @export("kl_filter")
 pub fn filter_thread() {
-    provide { glasstide.bridge.Host } {
+    provide { glasstide.bridge.Host, std.sys.Clock.Live } {
         let r = glasstide.filter.Rules.new()
         let w = glasstide.watch.Watch.new()
+        let gate = glasstide.gate.Gate.new()
+        // Requests of windows that were let through, to be looked at after all.
+        let again: Vec<Vec<str>> = []
         let accepted: Map<str, bool> = Map.new()
         let sites = true
         // Tabs that already wear a mask, and which sites may only open in one.
@@ -46,13 +49,27 @@ pub fn filter_thread() {
         let behind = ""
         let never = ""
         let onion = false
-        while glasstide.bridge.next_request(60000) is .Some(m) {
+        while true {
+            let now = glasstide.app.now_ms()
+            for f in gate.due(now) { settle_window(f, mut again) }
+            let m: Vec<str> = []
+            if again.len() > 0 { m = again.remove(0) ?? [] }
+            else {
+                let .Some(next) = glasstide.bridge.next_request(gate.wait_ms(now)) else { break }
+                m = next
+                now = glasstide.app.now_ms()
+            }
             if m.len() < 2 { continue }
             match m[0] {
                 "req" => {
                     let id = std.num.parse_u64(m[1]) ?? 0
                     if m.len() < 6 { glasstide.bridge.Host.verdict(id, 0, []); continue }
                     let nav = m[5] == "0"
+                    if gate.park(m[2], m) { continue }
+                    if nav {
+                        let no = gate.refusal(m[2])
+                        if !no.is_empty() { glasstide.bridge.Host.verdict(id, 2, no); continue }
+                    }
                     if nav && sites {
                         let host = glasstide.addr.host_of(m[3])
                         if !accepted.contains(host) && glasstide.threat.judge_url(m[3]).score >= glasstide.threat.STOP {
@@ -100,6 +117,19 @@ pub fn filter_thread() {
                         .Instead { url } => glasstide.bridge.Host.verdict(id, 3, url)
                     }
                 }
+                // A page opened a window: window, tab it came from, address, page and frame.
+                "popup" => if gate.popup(r, m[1], m[2], m[3], m[4], m[5], now) is .Some(f) { settle_window(f, mut again) }
+                // A tab is about to go somewhere: tab, address, page it leaves, redirected, sends a form.
+                "leave" => for f in gate.leave(r, m[1], m[2], m[3], m[4] == "1", m[5] == "1", now) { settle_window(f, mut again) }
+                "own" => gate.sent(m[1], now)
+                "press" => for f in gate.pressed(r, m[1], glasstide.gate.Press { kind: m[2].clone(), href: m[3].clone(), unseen: m[4] == "1", at: now }, now) { settle_window(f, mut again) }
+                "windows" => gate.allow(m[1], m[2] == "1")
+                // Which of these hosts belong to ad networks?
+                "doubt" => {
+                    let bad: Vec<str> = []
+                    for h in m[2].split(" ") { let k = r.kind_of(h); if k == "a" || k == "x" || k == "u" { bad.push(h.clone()) } }
+                    if bad.len() > 0 { glasstide.bridge.send(["tell", "doubted", m[1].clone(), std.text.join(bad, " ")]) }
+                }
                 "set" => {
                     let on = m[2] == "1"
                     match m[1] {
@@ -112,6 +142,7 @@ pub fn filter_thread() {
                         "threats" => r.threats = on
                         "sites" => sites = on
                         "watch" => w.on = on
+                        "windows" => gate.on = on
                         _ => {}
                     }
                 }
@@ -120,7 +151,7 @@ pub fn filter_thread() {
                 "trust" => if m[2] == "1" { r.trusted.insert(m[1].clone(), true) } else { let _ = r.trusted.remove(m[1]) }
                 "typed" => if w.typed(m[1], m[2], m[3]) is .Some(f) { report(m[1], f) }
                 "report" => glasstide.bridge.send(["tell", "network", m[2].clone(), w.report(m[1])])
-                "gone" => w.forget(m[1])
+                "gone" => { w.forget(m[1]); gate.forget(m[1]) }
                 "accept" => accepted.insert(m[1].clone(), true)
                 "plain" => r.plain_ok.insert(m[1].clone(), true)
                 "list" => {
@@ -130,6 +161,12 @@ pub fn filter_thread() {
             }
         }
     }
+}
+
+/// Lets a window go on, or turns away what it asked for. The core shows or closes it.
+priv fn settle_window(f: glasstide.gate.Fate, mut again: Vec<Vec<str>>) needs { glasstide.bridge.Host } {
+    for m in f.parked { if f.why.is_empty() { again.push(m.clone()) } else { glasstide.bridge.Host.verdict(std.num.parse_u64(m[1]) ?? 0, 2, "popup") } }
+    glasstide.bridge.send(["tell", "popup", f.id.clone(), f.opener.clone(), f.url.clone(), f.why.clone()])
 }
 
 /// Passes what the network watch found to the core, which decides how to say it.

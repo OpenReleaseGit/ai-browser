@@ -24,6 +24,138 @@
     send({ t: 'clip', text: text.slice(0, 4000) });
   });
 
+  // What the person presses, so that the core can tell a window they wanted from one they did not.
+  const PRESSABLE = 'button,input,select,textarea,summary,label,option,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[contenteditable=""],[contenteditable=true],[onclick]';
+  const from = (e) => { const n = e.composedPath()[0]; return n && n.nodeType === 1 ? n : n && n.parentElement; };
+  const linkOf = (el) => { for (let e = el; e; e = e.parentElement || (e.getRootNode && e.getRootNode().host)) if (e.localName === 'a' && e.href) return e; return null; };
+  const site = (h) => h.split('.').slice(-2).join('.');
+  const away = (a) => /^https?:$/.test(a.protocol) && site(a.hostname) !== site(location.hostname);
+  const clear = (c) => c === 'transparent' || /[,/]\s*0?(\.0\d*)?\)$/.test(c) && /rgba|\//.test(c);
+  const paints = (el) => {
+    const s = getComputedStyle(el);
+    if (/^(IMG|VIDEO|CANVAS|IFRAME|OBJECT|EMBED|INPUT|SELECT|TEXTAREA|svg)$/.test(el.tagName)) return !(el.tagName === 'IMG' && el.naturalWidth <= 2);
+    return !clear(s.backgroundColor) || s.backgroundImage !== 'none' || (parseFloat(s.borderTopWidth) > 0 && !clear(s.borderTopColor)) || s.boxShadow !== 'none';
+  };
+  // A cover: placed over the page, nothing to see, and it takes clicks meant for what is under it.
+  const cover = (el, x, y) => {
+    const top = linkOf(el) || el;
+    if (!top || top === document.body || top === document.documentElement) return false;
+    let faint = false, placed = false;
+    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (+s.opacity < 0.08) faint = true;
+      if (/absolute|fixed/.test(s.position)) placed = true;
+    }
+    if (!placed) return false;
+    if (!faint) {
+      if (top.textContent.trim() || paints(top)) return false;
+      let n = 0;
+      for (const k of top.querySelectorAll('*')) if (++n > 40 || paints(k)) return false;
+    }
+    const r = top.getBoundingClientRect();
+    if (r.width * r.height > innerWidth * innerHeight * 0.4) return true;
+    // A faint file or check box over its own styled button is normal, and so is a named card.
+    if (/^(INPUT|SELECT|LABEL)$/.test(el.tagName) || top.getAttribute('aria-label') || top.title) return false;
+    const pile = document.elementsFromPoint(x, y), at = pile.indexOf(el);
+    return pile.slice(at + 1).some((e) => e.closest('a[href],button,video,iframe,[role=button]') && !e.contains(top) && !top.contains(e));
+  };
+  let covers = [];
+  const lift = (el) => { el.style.setProperty('pointer-events', 'none', 'important'); };
+  K.clear = () => { covers.forEach(lift); covers = []; };
+  const press = (el, x, y) => {
+    const a = linkOf(el), web = a && /^https?:$/.test(a.protocol) && !(a.getAttribute('href') || '').startsWith('#');
+    const kind = web ? 'link' : el.closest('video') ? 'media'
+      : a || el.closest(PRESSABLE) || el.localName.includes('-') || /^(canvas|iframe|object|embed)$/.test(el.localName) || getComputedStyle(el).cursor === 'pointer' ? 'button' : 'none';
+    const unseen = x !== undefined && cover(el, x, y);
+    covers = unseen ? [a || el] : [];
+    send({ t: 'press', kind, href: web ? a.href.slice(0, 2000) : '', unseen });
+  };
+  window.addEventListener('pointerdown', (e) => { const el = e.isTrusted && from(e); if (el) press(el, e.clientX, e.clientY); }, true);
+  window.addEventListener('keydown', (e) => { const el = e.isTrusted && (e.key === 'Enter' || e.key === ' ') && from(e); if (el) press(el); }, true);
+
+  // Ads dressed up as the download button. A button counts as one only when several things say so.
+  const BAIT = /\b(downloads?|install|play( now)?|watch now|start( now| here)?|continue|get (it|file|link)|open file|free scan|update now|t[eé]l[eé]charger|descargar|baixar|scarica|herunterladen|скачать)\b/i;
+  const FILE = /\.(exe|msi|msix|zip|7z|rar|tar|t?gz|xz|bz2|dmg|pkg|iso|img|deb|rpm|apk|appimage|jar|pdf|epub|docx?|xlsx?|pptx?|mp[34]|mkv|torrent)$/i;
+  const AD_BOX = 'ins.adsbygoogle,[id^="google_ads"],[id^="div-gpt-ad"],[id^="taboola"],[id^="ad-"],[id^="ads-"],[id^="ad_"],[id^="ads_"],[class~="ad"],[class~="ads"],[class*="ad-banner"],[class*="ad-slot"],[class*="ad-container"],[class*="advert"],[id*="advert"],[class*="sponsor"],[id*="sponsor"],[data-ad],[data-ad-slot],[aria-label*="advert" i]';
+  const COUNTER = /[?&](click_?id|zone_?id|sub_?id\d?|aff_?(id|sub)|banner_?id|pub_?id|campaign_?id|utm_medium=(cpc|cpm|banner|display|ads?|native|popunder))\b/i;
+  const THROWAWAY = /\.(top|tk|ml|ga|cf|gq|icu|cyou|rest|click|cam|sbs|buzz|lol|quest|monster|bond|cfd)$/;
+  const fakes = new Map(), bad = new Set(), judged = new WeakSet();
+  let easy = false;
+  const says = (a) => [a.innerText, a.getAttribute('aria-label'), a.title, ...[...a.querySelectorAll('img')].slice(0, 3).map((i) => i.alt + ' ' + (i.currentSrc || i.src).split('/').pop().slice(0, 80).replace(/[_\W\d]+/g, ' '))].join(' ').replace(/\s+/g, ' ').trim();
+  const bait = (a) => { const s = says(a); return s.length < 160 && BAIT.test(s); };
+  const real = (a) => a.hasAttribute('download') || FILE.test(a.pathname) || !away(a);
+  const listed = (a) => [...bad].some((h) => a.hostname === h || a.hostname.endsWith('.' + h));
+  const fake = (a, rival) => {
+    if (easy || !away(a) || a.hasAttribute('download') || FILE.test(a.pathname) || !bait(a)) return false;
+    let n = listed(a) ? 2 : 0;
+    if (/sponsored/i.test(a.rel) || a.closest(AD_BOX)) n += 2;
+    if (COUNTER.test(a.search)) n++;
+    if (THROWAWAY.test(a.hostname)) n++;
+    if (rival) n++;
+    const box = a.parentElement, near = box && box.innerText.length < 200 ? box.innerText : '';
+    if (/(^|\n)\s*(ad|ads|advertisement|sponsored|anzeige|publicidad|publicité)\s*(\n|$)/i.test(near)) n += 2;
+    return n >= 2;
+  };
+  // The page has a download of its own.
+  const rivals = () => [...document.links].filter((a) => (a.hasAttribute('download') || !away(a)) && a.getAttribute('href') !== '#' && bait(a)).length > 0;
+  let tags = null;
+  const place = () => { for (const [a, tag] of fakes) {
+    const r = a.getBoundingClientRect();
+    tag.hidden = !a.isConnected || r.width < 2;
+    tag.style.left = r.left + scrollX + 'px'; tag.style.top = r.top + scrollY + 'px';
+  } };
+  const mark = (a) => {
+    if (fakes.has(a)) return;
+    if (!tags) {
+      const host = document.createElement('div');
+      host.style.cssText = 'all:initial;position:absolute;left:0;top:0;z-index:2147483646;pointer-events:none';
+      tags = host.attachShadow({ mode: 'closed' });
+      const css = new CSSStyleSheet();
+      css.replaceSync('b{position:absolute;transform:translateY(-50%);padding:4px 10px;border-radius:12px;font:600 12px/16px system-ui,sans-serif;white-space:nowrap;color:#201004;background:#ffb169;box-shadow:0 0 0 2px #0c1418}b[hidden]{display:none}');
+      tags.adoptedStyleSheets = [css];
+      document.documentElement.append(host);
+      addEventListener('resize', place);
+    }
+    const tag = document.createElement('b');
+    tag.textContent = 'Ad, not your download';
+    tags.append(tag);
+    fakes.set(a, tag);
+    a.style.setProperty('opacity', '.38', 'important');
+    a.style.setProperty('filter', 'grayscale(1)', 'important');
+    place();
+  };
+  let asked = '';
+  const hunt = () => {
+    if (easy || !document.body) return;
+    const all = [...document.links].slice(0, 1500).filter((a) => away(a) && !real(a) && bait(a) && seen(a)).slice(0, 60);
+    if (all.length) {
+      const rival = rivals(), hosts = [...new Set(all.map((a) => a.hostname))].join(' ');
+      for (const a of all) if (fake(a, rival)) mark(a);
+      if (hosts !== asked) { asked = hosts; send({ t: 'doubt', hosts }); }
+    }
+    place();
+  };
+  K.listed = (hosts) => { hosts.split(' ').forEach((h) => bad.add(h)); hunt(); };
+  K.easy = () => { easy = true; for (const [a, tag] of fakes) { tag.remove(); a.style.removeProperty('opacity'); a.style.removeProperty('filter'); } fakes.clear(); };
+  if (top) {
+    addEventListener('load', () => { setTimeout(hunt, 700); setTimeout(hunt, 3500); }, { once: true });
+    // Looks at a link once, when the pointer reaches it, so that late ones are caught without watching the page.
+    window.addEventListener('pointerover', (e) => {
+      const el = e.isTrusted && !easy && from(e), a = el && linkOf(el);
+      if (!a || judged.has(a) || !away(a)) return;
+      judged.add(a);
+      if (cover(el, e.clientX, e.clientY)) lift(a);
+      else if (bait(a) && fake(a, rivals())) mark(a);
+    }, true);
+    const stop = (e) => {
+      const el = e.isTrusted && !easy && fakes.size && from(e), a = el && linkOf(el);
+      if (!a || !fakes.has(a) || e.button === 2) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (e.type === 'click' || e.type === 'auxclick') send({ t: 'fake', url: a.href, name: says(a).slice(0, 60) });
+    };
+    for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'touchstart', 'touchend', 'click', 'auxclick']) window.addEventListener(ev, stop, { capture: true, passive: false });
+  }
+
   let typed = false;
   document.addEventListener('input', (e) => {
     if (!e.isTrusted) return;

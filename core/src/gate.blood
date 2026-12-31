@@ -1,0 +1,421 @@
+/// The gate: decides which new windows a page may open and where it may send a tab. It weighs what the
+/// person pressed (see `press` in ui/page/sentinel.js) against where the page wants to go. Runs in the
+/// filter thread, so nothing is fetched from a pop-up before it has passed.
+namespace glasstide.gate
+
+/// What the person pressed last in a tab.
+pub struct Press {
+    /// `link`, `button`, `media` or `none` for a spot where nothing is offered.
+    pub kind: str = "none"
+    pub href: str = ""
+    /// It landed on something that covers the page and cannot be seen.
+    pub unseen: bool = false
+    /// The document it happened in.
+    pub page: str = ""
+    pub at: u64 = 0
+}
+
+/// A window the page opened, kept out of sight until its fate is known.
+pub struct Hold {
+    pub id: str
+    pub opener: str
+    pub url: str
+    pub page: str
+    pub until: u64
+    /// Opened empty. The page says later where it goes.
+    pub blank: bool = false
+    /// Its requests, waiting.
+    pub parked: Vec<Vec<str>> = []
+}
+
+/// What to do with a window. `why` is empty when it may open.
+pub struct Fate { pub id: str, pub opener: str, pub url: str, pub why: str, pub parked: Vec<Vec<str>> = [] }
+
+/// A window that was let through and that the person has not touched yet.
+struct Young { opener: str, page: str, blank: bool }
+struct Opened { at: u64, url: str }
+struct Refusal { url: str, why: str }
+
+pub struct Gate {
+    pub on: bool = true
+    /// Sites where the person wants pop-ups.
+    pub allowed: Map<str, bool>
+    pub holds: Vec<Hold> = []
+    priv presses: Map<str, Press>
+    priv young: Map<str, Young>
+    priv opened: Map<str, Opened>
+    /// How often a site was caught. After the first time it gets no benefit of the doubt.
+    priv caught: Map<str, u64>
+    /// Tabs the person just sent somewhere themselves, and when.
+    priv own: Map<str, u64>
+    /// Tabs whose current journey is the person's own, through all its redirects.
+    priv free: Map<str, bool>
+    priv refused: Map<str, Refusal>
+}
+
+pub fn Gate.new() -> Gate {
+    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new() }
+}
+
+/// How long a press explains what the page does next.
+const FRESH: u64 = 1500
+/// How long a doubtful window waits for the page to show what the click was really for.
+const DOUBT: u64 = 350
+const BLANK: u64 = 700
+
+/// Sites whose pop-ups are wanted: signing in, sharing, paying, calls.
+const WELCOME: str = " apple.com icloud.com microsoft.com live.com office.com facebook.com instagram.com github.com gitlab.com bitbucket.org twitter.com x.com linkedin.com discord.com amazon.com yahoo.com slack.com spotify.com twitch.tv steampowered.com steamcommunity.com reddit.com telegram.org t.me whatsapp.com pinterest.com tumblr.com line.me kakao.com naver.com vk.com zoom.us webex.com plaid.com dropbox.com box.com notion.so figma.com atlassian.com openai.com chatgpt.com anthropic.com claude.ai salesforce.com wordpress.com id.me login.gov calendly.com docusign.com docusign.net mega.nz mediafire.com sourceforge.net archive.org "
+const ENDINGS: str = " exe msi msix appx zip 7z rar tar gz tgz xz bz2 dmg pkg iso img deb rpm apk appimage jar pdf epub mobi doc docx xls xlsx ppt pptx csv txt mp3 mp4 mkv avi mov flac wav ttf otf bin torrent "
+const THROWAWAY: str = " top tk ml ga cf gq icu cyou rest click cam sbs buzz lol quest monster bond cfd autos skin hair makeup boats beauty "
+
+priv fn same(a: str, b: str) -> bool {
+    a == b || glasstide.addr.site_of(a) == glasstide.addr.site_of(b) || (glasstide.addr.is_google(a) && glasstide.addr.is_google(b))
+}
+
+priv fn welcome(url: str, host: str) -> bool {
+    let site = glasstide.addr.site_of(host)
+    if glasstide.addr.is_google(host) || glasstide.addr.is_local(host) || WELCOME.contains(" $site ") { return true }
+    if glasstide.watch.SIGN_IN.contains(" $site ") || glasstide.watch.PAYMENT.contains(" $site ") { return true }
+    // How every sign-in service shapes its address.
+    (url.contains("client_id=") && (url.contains("response_type=") || url.contains("redirect_uri="))) || url.contains("SAMLRequest=")
+}
+
+/// The path of the address names a file.
+pub fn is_file(url: str) -> bool {
+    let end = std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())
+    let from = (url.find("://") ?? 0) + 3
+    let slash = url.find_from("/", from) ?? url.len()
+    if slash >= end { return false }
+    let path = url[slash..end].clone()
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let last = name.split(".")
+    last.len() > 1 && ENDINGS.contains(" ${std.text.ascii_lower_str(last[last.len() - 1])} ")
+}
+
+priv fn throwaway(host: str) -> bool {
+    let p = host.split(".")
+    glasstide.addr.is_ip(host) || THROWAWAY.contains(" ${p[p.len() - 1]} ")
+}
+
+/// The link the person pressed leads to `url`, directly or through a counter that carries its address.
+priv fn promised(href: str, url: str, host: str) -> bool {
+    let to = glasstide.addr.host_of(href)
+    !to.is_empty() && (same(to, host) || url.contains(to))
+}
+
+priv fn Gate.passes(g: Gate, r: glasstide.filter.Rules, page: str) -> bool {
+    let site = glasstide.addr.site_of(page)
+    !g.on || r.trusted.contains(site) || g.allowed.contains(site) || glasstide.addr.is_google(page) || glasstide.addr.is_local(page)
+}
+
+priv fn Gate.pushy(g: Gate, page: str) -> bool { g.caught.contains(glasstide.addr.site_of(page)) }
+
+priv fn Gate.catch_site(mut g: Gate, page: str) {
+    let site = glasstide.addr.site_of(page)
+    if site.is_empty() { return }
+    let n = g.caught.get_cloned(site) ?? 0
+    g.caught.insert(site, n + 1)
+}
+
+/// The press that explains what `tab` does at `now`, if there is one.
+priv fn Gate.fresh(g: Gate, tab: str, now: u64) -> Option<Press> {
+    let .Some(p) = g.presses.get_view(tab) else { return .None }
+    if now > p.at + FRESH { return .None }
+    .Some(Press { kind: p.kind.clone(), href: p.href.clone(), unseen: p.unseen, page: p.page.clone(), at: p.at })
+}
+
+pub fn Gate.pressed(mut g: Gate, r: glasstide.filter.Rules, tab: str, move p: Press, now: u64) -> Vec<Fate> {
+    let _ = g.young.remove(tab)
+    g.presses.insert(tab.clone(), move p)
+    // A page can open its window a moment before we hear of the press that did it.
+    let out: Vec<Fate> = []
+    let i: u64 = 0
+    while i < g.holds.len() {
+        let why = if g.holds[i].opener == tab { g.weigh(r, tab, g.holds[i].url, g.holds[i].page, "", now) } else { "" }
+        if why.is_empty() || why == "?" { i += 1; continue }
+        let to = g.holds[i].url.clone()
+        if g.release(i, why, to, now) is .Some(f) { out.push(move f) }
+    }
+    out
+}
+
+/// The next journey of `tab` is the person's own: typed, picked, back or reload.
+pub fn Gate.sent(mut g: Gate, tab: str, now: u64) { g.own.insert(tab.clone(), now) }
+
+pub fn Gate.forget(mut g: Gate, tab: str) {
+    let _ = g.presses.remove(tab)
+    let _ = g.young.remove(tab)
+    let _ = g.opened.remove(tab)
+    let _ = g.own.remove(tab)
+    let _ = g.free.remove(tab)
+    let _ = g.refused.remove(tab)
+    g.holds.retain { h => h.id != tab }
+}
+
+pub fn Gate.allow(mut g: Gate, site: str, on: bool) {
+    if on { g.allowed.insert(site.clone(), true); let _ = g.caught.remove(site) } else { let _ = g.allowed.remove(site) }
+}
+
+/// "" lets the window open, "?" means wait and see, anything else is the reason to stop it.
+pub fn Gate.weigh(g: Gate, r: glasstide.filter.Rules, tab: str, url: str, page_url: str, frame_url: str, now: u64) -> str {
+    let page = glasstide.addr.host_of(page_url)
+    if g.passes(r, page) { return "" }
+    let host = glasstide.addr.host_of(url)
+    let press = g.fresh(tab, now)
+    if host.is_empty() {
+        if press is .Some(p) { if p.unseen { return "unseen" } }
+        return ""
+    }
+    let kind = r.kind_of(host)
+    if kind == "a" || kind == "x" || kind == "u" { return "ad" }
+    if same(host, page) || welcome(url, host) { return "" }
+    let frame = glasstide.addr.host_of(frame_url)
+    if !frame.is_empty() && !same(frame, page) {
+        // Something embedded, such as a video or an ad. What was pressed inside it is not known.
+        if same(host, frame) { return "" }
+        if r.kind_of(frame) == "a" { return "ad" }
+        return if g.pushy(page) || throwaway(host) { "pushy" } else { "" }
+    }
+    let .Some(p) = press else { return if g.pushy(page) || throwaway(host) { "pushy" } else { "?" } }
+    if p.unseen { return "unseen" }
+    if p.kind == "link" && promised(p.href, url, host) { return "" }
+    // The link itself goes to another site than the window does.
+    if p.kind == "link" && !same(glasstide.addr.host_of(p.href), page) { return "swap" }
+    if p.kind == "none" || p.kind == "media" { return "dead" }
+    if g.pushy(page) || throwaway(host) { return "pushy" }
+    if is_file(url) { return "" }
+    "?"
+}
+
+/// A page opened a window. Returns what to do with it, or nothing while that is still open.
+pub fn Gate.popup(mut g: Gate, r: glasstide.filter.Rules, id: str, opener: str, url: str, page: str, frame: str, now: u64) -> Option<Fate> {
+    let blank = glasstide.addr.host_of(url).is_empty()
+    let why = g.weigh(r, opener, url, page, frame, now)
+    if why == "?" || (blank && why.is_empty() && !g.passes(r, glasstide.addr.host_of(page))) {
+        g.holds.push(Hold { id: id.clone(), opener: opener.clone(), url: url.clone(), page: page.clone(), until: now + (if blank { BLANK } else { DOUBT }), blank })
+        return .None
+    }
+    .Some(g.settle(id, opener, url, page, why, now, false))
+}
+
+priv fn Gate.settle(mut g: Gate, id: str, opener: str, url: str, page: str, why: str, now: u64, blank: bool) -> Fate {
+    if why.is_empty() {
+        if id != "0" { g.young.insert(id.clone(), Young { opener: opener.clone(), page: page.clone(), blank }) }
+        g.opened.insert(opener.clone(), Opened { at: now, url: url.clone() })
+    } else { g.catch_site(glasstide.addr.host_of(page)) }
+    Fate { id: id.clone(), opener: opener.clone(), url: url.clone(), why: why.clone() }
+}
+
+/// Takes one window out of waiting.
+priv fn Gate.release(mut g: Gate, i: u64, why: str, url: str, now: u64) -> Option<Fate> {
+    let h = try { g.holds.remove(i)? } catch { NotFound => { return .None } }
+    let f = g.settle(h.id, h.opener, url, h.page, why, now, h.blank && glasstide.addr.host_of(url).is_empty())
+    f.parked = std.mem.take(mut h.parked)
+    .Some(f)
+}
+
+/// Windows that have waited long enough without anything speaking against them.
+pub fn Gate.due(mut g: Gate, now: u64) -> Vec<Fate> {
+    let out: Vec<Fate> = []
+    let i: u64 = 0
+    while i < g.holds.len() {
+        if g.holds[i].until > now { i += 1; continue }
+        let url = g.holds[i].url.clone()
+        if g.release(i, "", url, now) is .Some(f) { out.push(move f) }
+    }
+    out
+}
+
+/// How long the filter thread may sleep.
+pub fn Gate.wait_ms(g: Gate, now: u64) -> i64 {
+    let w: i64 = 60000
+    for h in g.holds { w = std.num.min(w, if h.until > now { (h.until - now).to_i64() } else { 1i64 }) }
+    w
+}
+
+/// Puts a request of a waiting window aside. False when the window is not waiting.
+pub fn Gate.park(mut g: Gate, tab: str, m: Vec<str>) -> bool {
+    let .Some(i) = g.holds.find_index({ h => h.id == tab }) else { return false }
+    g.holds[i].parked.push(m.clone())
+    true
+}
+
+/// A tab is about to load another page. Remembers a refusal for the request that follows, and returns
+/// the windows whose fate this decides.
+pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, page_url: str, redirect: bool, post: bool, now: u64) -> Vec<Fate> {
+    let out: Vec<Fate> = []
+    let _ = g.refused.remove(tab)
+    let host = glasstide.addr.host_of(url)
+    if host.is_empty() { return out }
+    if g.holds.find_index({ h => h.id == tab }) is .Some(i) {
+        if g.holds[i].blank {
+            // Now it is known where the empty window goes.
+            let why = g.weigh(r, g.holds[i].opener, url, g.holds[i].page, "", g.holds[i].until - BLANK)
+            if why != "?" { if g.release(i, why, url, now) is .Some(f) { out.push(move f) } }
+            else { g.holds[i].blank = false; g.holds[i].url = url.clone(); g.holds[i].until = now + DOUBT }
+        }
+        return out
+    }
+    if g.young.get_view(tab) is .Some(y) {
+        let opener = y.opener.clone()
+        let from = y.page.clone()
+        let why = ""
+        if !g.passes(r, glasstide.addr.host_of(from)) {
+            let kind = r.kind_of(host)
+            if kind == "a" || kind == "x" { why = "ad" }
+            else if y.blank { why = g.weigh(r, opener, url, from, "", now) }
+        }
+        if !redirect { g.young.insert(tab.clone(), Young { opener: opener.clone(), page: from.clone(), blank: false }) }
+        if why.is_empty() || why == "?" { return out }
+        g.catch_site(glasstide.addr.host_of(from))
+        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: "popup" })
+        out.push(Fate { id: tab.clone(), opener, url: url.clone(), why })
+        return out
+    }
+    let page = glasstide.addr.host_of(page_url)
+    let doubled = false
+    if !redirect {
+        let own = g.own.remove(tab) ?? 0
+        let free = own > 0 && now <= own + 3000
+        g.free.insert(tab.clone(), free)
+        if !free {
+            // One click, two places: the window that opened along the way was not what the click was for.
+            let i: u64 = 0
+            while i < g.holds.len() {
+                if g.holds[i].opener != tab || same(glasstide.addr.host_of(g.holds[i].url), host) { i += 1; continue }
+                let to = g.holds[i].url.clone()
+                doubled = true
+                if g.release(i, "double", to, now) is .Some(f) { out.push(move f) }
+            }
+        }
+    }
+    if g.free.get_cloned(tab) ?? false { return out }
+    if page.is_empty() || same(host, page) || g.passes(r, page) { return out }
+    let why = g.weigh_leave(r, tab, url, host, page, redirect, post, now)
+    if why.is_empty() && doubled && !post && !welcome(url, host) && !is_file(url) {
+        // Neither place is the one the person was promised.
+        let kept = if g.fresh(tab, now) is .Some(p) { p.kind == "link" && promised(p.href, url, host) } else { false }
+        if !kept { why = "under" }
+    }
+    if !why.is_empty() {
+        g.catch_site(page)
+        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: "detour" })
+    }
+    out
+}
+
+priv fn Gate.weigh_leave(g: Gate, r: glasstide.filter.Rules, tab: str, url: str, host: str, page: str, redirect: bool, post: bool, now: u64) -> str {
+    let press = g.fresh(tab, now)
+    let kind = r.kind_of(host)
+    if kind == "a" {
+        // Reading about an ad company and following a link to it is fine. Its counters are not.
+        if press is .Some(p) { if p.kind == "link" && !p.unseen && !url.contains("?") && promised(p.href, url, host) { return "" } }
+        return "ad"
+    }
+    // Where a site's own link leads in the end is up to that link.
+    if redirect || post { return "" }
+    if press is .Some(p) { if p.unseen { return "unseen" } }
+    if welcome(url, host) || is_file(url) { return "" }
+    if press is .Some(p) {
+        if p.kind == "link" && promised(p.href, url, host) { return "" }
+        if g.opened.get_view(tab) is .Some(o) { if now <= o.at + 2500 && o.at + 50 >= p.at && !welcome(o.url, glasstide.addr.host_of(o.url)) { return "under" } }
+        if p.kind == "link" && !same(glasstide.addr.host_of(p.href), page) { return "swap" }
+        if g.pushy(page) && (p.kind == "none" || p.kind == "media" || throwaway(host)) { return "pushy" }
+        return ""
+    }
+    // Link shorteners and sign-ins move on by themselves too, so only a site that was caught before is stopped.
+    if g.pushy(page) { "pushy" } else { "" }
+}
+
+/// The reason this page load was refused a moment ago, or "".
+pub fn Gate.refusal(mut g: Gate, tab: str) -> str {
+    let .Some(x) = g.refused.remove(tab) else { return "" }
+    x.why.clone()
+}
+
+// ---- tests ----
+
+priv const SITE: str = "https://files.example/get/app"
+
+priv fn press(kind: str, href: str, unseen: bool) -> Press { Press { kind: kind.clone(), href: href.clone(), unseen, page: SITE.clone(), at: 1000 } }
+
+priv fn after(move p: Press, url: str) -> str {
+    let g = Gate.new()
+    let _ = g.pressed(glasstide.filter.Rules.new(), "1", move p, 1000)
+    g.weigh(glasstide.filter.Rules.new(), "1", url, SITE, SITE, 1080)
+}
+
+test "windows people want still open" {
+    for u in ["https://accounts.google.com/o/oauth2/v2/auth?client_id=1", "https://www.paypal.com/checkoutnow", "https://login.somecorp.example/authorize?client_id=a&response_type=code", "https://files.example/help"] {
+        assert after(press("button", "", false), u) == ""
+    }
+    assert after(press("link", "https://github.com/a/b/releases", false), "https://github.com/a/b/releases") == ""
+    assert after(press("link", "https://maker.example/app", false), "https://count.example/go?to=https%3A%2F%2Fmaker.example%2Fapp") == ""
+    assert after(press("button", "", false), "https://cdn.maker.example/setup.exe?v=3") == ""
+}
+
+test "windows nobody asked for do not" {
+    assert after(press("button", "", false), "https://a.popads.net/x") == "ad"
+    assert after(press("none", "", false), "https://prizes.example/win") == "dead"
+    assert after(press("media", "", false), "https://prizes.example/win") == "dead"
+    assert after(press("none", "", true), "https://prizes.example/win") == "unseen"
+    assert after(press("none", "", true), "about:blank") == "unseen"
+    assert after(press("link", "https://maker.example/app", false), "https://prizes.example/win") == "swap"
+    assert after(press("button", "", false), "https://prizes.top/win") == "pushy"
+    assert after(press("button", "", false), "https://partner.example/") == "?"
+}
+
+test "one click that goes two ways keeps only the page's own" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let _ = g.pressed(r, "1", press("link", "https://files.example/get/app.zip", false), 1000)
+    assert g.popup(r, "9", "1", "https://prizes.example/win", SITE, SITE, 1080).is_none()
+    assert g.park("9", ["req", "5"])
+    let f = g.leave(r, "1", "https://files.example/get/app.zip", SITE, false, false, 1085)
+    assert f.len() == 1 && f[0].id == "9" && f[0].why == "double" && f[0].parked.len() == 1
+    assert g.refusal("1") == "" && g.holds.len() == 0
+    // The same site gets no second chance.
+    let _ = g.pressed(r, "1", Press { kind: "button", at: 5000 }, 5000)
+    assert g.weigh(r, "1", "https://other.example/", SITE, SITE, 5050) == "pushy"
+}
+
+test "a doubtful window opens when nothing else happens" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let _ = g.pressed(r, "1", press("button", "", false), 1000)
+    assert g.popup(r, "9", "1", "https://partner.example/", SITE, SITE, 1080).is_none()
+    assert g.due(1100).len() == 0 && g.wait_ms(1100) == 330
+    let f = g.due(1430)
+    assert f.len() == 1 && f[0].why == ""
+    // What it is sent on to still counts.
+    assert g.leave(r, "9", "https://x.popcash.net/go", "", true, false, 1600).len() == 1
+}
+
+test "a tab is not swapped for an ad" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let _ = g.pressed(r, "1", press("link", "https://files.example/get/app.zip", false), 1000)
+    // The page opens itself again and moves the first tab away.
+    assert g.popup(r, "9", "1", "https://files.example/get/app", SITE, SITE, 1080) is .Some(_)
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1200)
+    assert g.refusal("1") == "detour"
+    // Typed by the person, the same address is fine.
+    g.sent("1", 1300)
+    let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1310)
+    assert g.refusal("1") == ""
+}
+
+test "ordinary links, checkouts and sign-ins leave freely" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    for u in ["https://maker.example/app", "https://bank.example/3ds", "https://t.co/abc"] {
+        let _ = g.leave(r, "1", u, SITE, false, false, 9000)
+        assert g.refusal("1") == ""
+    }
+    let _ = g.pressed(r, "1", press("link", "https://www.reddit.com/", false), 1000)
+    let _ = g.leave(r, "1", "https://www.reddit.com/", SITE, false, false, 1100)
+    assert g.refusal("1") == ""
+    let _ = g.leave(r, "1", "https://ad.doubleclick.net/clk?x=1", SITE, true, false, 1200)
+    assert g.refusal("1") == "detour"
+}

@@ -479,7 +479,7 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
         open_pop(mut a, "command", (a.window_w - w) / 2, std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h), w, focus)
     } else {
         let w = std.num.min(std.num.max(a.cap_w, 620) + 24, a.window_w - 16)
-        open_pop(mut a, "command", a.cap_x - 12, 0, w, focus)
+        open_pop(mut a, "command", a.cap_x + (a.cap_w - w) / 2, 0, w, focus)
     }
     a.pop_h = 90
     place_pop(a, false)
@@ -662,7 +662,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "zoom" => zoom(mut a, glasstide.json.int(m, "by"))
         "find" => glasstide.bridge.send(["find", glasstide.app.n(a.active), glasstide.json.get(m, "text"), if glasstide.json.yes(m, "back") { "0" } else { "1" }, if glasstide.json.yes(m, "next") { "1" } else { "0" }])
         "panel" => toggle_panel(mut a)
-        "panel_width" => { a.panel_w = std.num.clamp(glasstide.json.int(m, "w"), 320, 640); a.layout() }
+        "panel_width" => { a.panel_w = std.num.clamp(glasstide.json.int(m, "w"), 340, 760); a.layout() }
 
         "suggest" => {
             a.typed = glasstide.json.get(m, "text")

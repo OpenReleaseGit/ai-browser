@@ -78,6 +78,7 @@ svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-widt
 @keyframes glow { to { opacity: 1; transform: scale(1.14); } }
 @keyframes ring { 0% { opacity: .9; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.35); } }
 
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #ffffff26; border-top-color: #fff; } .moves .spin { animation: spin .8s linear infinite; } @keyframes spin { to { transform: rotate(1turn); } }
 .made { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); padding: 6px 10px; border-radius: 14px; white-space: nowrap; } .made img { height: 13px; width: auto; display: block; opacity: .8; } .made:hover { background: var(--hover); color: var(--ink); } .made:hover img { opacity: 1; }
 kbd { font: 500 11px var(--font); color: var(--faint); }
 

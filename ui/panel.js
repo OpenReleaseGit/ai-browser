@@ -1,37 +1,119 @@
 'use strict';
-let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text = '', last = null, rec = null;
-const talk = $('#talk'), say = $('#say'), b = orb(44);
+let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text = '', turn = null, trail = null, asked = null, page = null, rec = null;
+const talk = $('#talk'), say = $('#say'), b = orb(36);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
-$('#tools').append(iconBtn('loop', 'Routines', () => send('open', { url: 'glasstide://routines/' })), iconBtn('clock', 'Everything the assistant did', () => send('open', { url: 'glasstide://activity/' })), iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
+// Copies without asking the page for permission to use the clipboard.
+const copier = (words, label) => { const c = iconBtn('copy', label, () => { const a = h('textarea', { value: words(), style: 'position:fixed;opacity:0' }); document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); c.replaceChildren(icon('check')); setTimeout(() => c.replaceChildren(icon('copy')), 1400); }); return c; };
+const extra = $('#extra'), dots3 = iconBtn('dots', 'More', () => { extra.hidden = !extra.hidden; if (!extra.hidden) extra.firstChild.focus({ focusVisible: false }); }, { 'aria-haspopup': 'true' });
+extra.append(...[['loop', 'Routines', 'routines/'], ['clock', 'Everything it did', 'activity/'], ['gear', 'Assistant settings', 'settings/#Assistant']].map(([pic, words, to]) => h('button', { onclick: () => { extra.hidden = true; send('open', { url: 'glasstide://' + to }); } }, icon(pic), words)));
+addEventListener('pointerdown', (e) => { if (!extra.contains(e.target) && !dots3.contains(e.target)) extra.hidden = true; });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && !extra.hidden) { extra.hidden = true; dots3.focus(); } });
+addEventListener('blur', () => { extra.hidden = true; });
+$('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), dots3, iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
 
 const model = h('select', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
 const mic = iconBtn('mic', 'Speak', listen, { id: 'mic', type: 'button' }), go = h('button.icon', { id: 'go', title: 'Send' }, icon('up'));
-const away = iconBtn('bolt', 'Do this in the background, in its own tabs', () => { if (!say.value.trim()) { say.focus(); return; } send('job', { text: withQuote(say.value), when: clock() }); $('.hi')?.remove(); said(); }, { id: 'away', type: 'button' });
+const away = iconBtn('bolt', 'Do this in the background, in its own tabs', () => { if (!say.value.trim()) { say.focus(); return; } send('job', { text: withQuote(say.value), when: clock() }); said(); }, { id: 'away', type: 'button' });
 $('#row').append(model, h('div.grow'), away, mic, go);
 const clock = () => new Date().toString();
 const withQuote = (words) => (quote ? `About this text:\n"""\n${quote}\n"""\n${words}` : words);
 const said = () => { quote = ''; $('#quote').hidden = true; say.value = ''; grow(); };
 
 const near = () => talk.scrollHeight - talk.scrollTop - talk.clientHeight < 80;
-function add(...e) { const stick = near(); $('.hi')?.remove(); talk.append(...e); if (stick) talk.scrollTop = talk.scrollHeight; }
-const settle = () => { if (last) { last.classList.remove('now'); last = null; } };
+const latest = $('#latest'), down = () => { talk.scrollTop = talk.scrollHeight; };
+latest.prepend(icon('up')); latest.onclick = down;
+let stuck = true;  // at the end, and to be kept there when the space around it changes
+talk.addEventListener('scroll', () => { stuck = latest.hidden = near(); }, { passive: true });
+new ResizeObserver(() => { if (stuck) down(); }).observe(talk);
+/** Adds to the section of the current request. */
+function add(...e) {
+  const stick = near();
+  $('.hi')?.remove();
+  if (!turn) talk.append(turn = h('div.turn'));
+  turn.append(...e);
+  if (stick) down();
+}
+/** Starts a section, headed by what was asked. */
+function begin(words, about) {
+  settle();
+  asked = { words, quote }; turn = null; reply = null; text = '';
+  const p = h('p', null, words), me = h('div.me', null, about && h('p.about', null, about), p);
+  add(me);
+  if (p.scrollHeight > p.clientHeight + 2) { me.classList.add('long'); me.title = 'Show all of it'; me.onclick = () => { if (!getSelection().toString()) me.title = me.classList.toggle('full') ? 'Show less' : 'Show all of it'; }; }
+  down(); waits();
+}
+let wait = null;
+/** Says that it is at work, where the answer will appear. */
+const waits = () => { wait?.remove(); wait = h('div.wait', null, h('div.spin'), 'Thinking'); add(wait); };
+/** Steps in a row share one line. It shows the current one, and how many there were once they are done. */
+function step(words) {
+  wait?.remove();
+  if (!trail) { trail = h('details.trail', null, h('summary'), h('ol')); trail.said = []; add(trail); trail.firstChild.onclick = (e) => { if (!e.currentTarget.parentNode.classList.contains('many')) e.preventDefault(); }; }
+  const stick = near();
+  trail.said.push(words); trail.lastChild.append(h('li', null, words));
+  trail.classList.add('now'); trail.classList.toggle('many', trail.said.length > 1);
+  trail.firstChild.replaceChildren(h('div.spin'), h('span.cut', { title: words }, words), icon('fwd'));
+  trail.firstChild.lastChild.classList.add('turned');
+  if (stick) down();
+}
+function settle() {
+  wait?.remove(); wait = null;
+  if (!trail) return;
+  const n = trail.said.length;
+  trail.classList.remove('now');
+  trail.firstChild.replaceChildren(icon('check'), h('span.cut', { title: n > 1 ? '' : trail.said[0] }, n > 1 ? `Did ${n} steps` : trail.said[0]), icon('fwd'));
+  trail.firstChild.lastChild.classList.add('turned');
+  trail = null;
+}
+/** Draws the answer as it arrives, at most once a frame. */
+let drawing = 0;
+function draw() {
+  drawing = 0;
+  if (!reply) return;
+  const stick = near();
+  reply.replaceChildren(...rich(text));
+  if (stick) down();
+}
+function finish() {
+  if (drawing) { cancelAnimationFrame(drawing); draw(); }
+  if (reply && text.trim()) { const words = text; add(h('div.after', null, copier(() => words, 'Copy the answer'))); }
+  reply = null; text = '';
+}
+const wrong = (words, again) => h('div.err', { role: 'alert' }, icon('alert'), h('div.grow', null, h('b', null, 'That did not work'), h('p', null, words), again && h('button.btn', { onclick: (e) => { if (!ai.busy) { e.currentTarget.remove(); quote = again.quote; ask(again.words); } } }, 'Try again')));
 
 function clear() {
-  reply = null; last = null; talk.replaceChildren(); $('#todo').hidden = true;
+  reply = null; turn = null; trail = null; wait = null; asked = null; talk.replaceChildren(); latest.hidden = true; $('#todo').hidden = true;
   if (!ai.key) {
     talk.append(h('div.hi', null, orb(72), h('h2', null, 'Bring your ChatGPT along'),
       h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
-      ai.problem && h('div.err', null, ai.problem),
+      ai.problem && wrong(ai.problem),
       h('button.btn.main.gpt', { onclick: () => send('ai_login') }, ai.signing ? 'Finish signing in, in the tab' : 'Continue with ChatGPT'),
       h('p.small', null, 'You sign in on OpenAI\'s own page. Lume never sees your password. Needs ChatGPT Plus or Pro.'),
       h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }
-  const tries = ['Summarize this page', 'Compare the tabs I have open', 'Find that page I read yesterday about…', 'Close the tabs I am done with', 'Is this site safe?'];
-  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'Give me a task and I do it: open pages, click, type, and run tabs, downloads and settings. I ask before anything risky.'),
-    ...tries.map((t) => h('button.try', { onclick: () => { if (t.endsWith('…')) { say.value = t.slice(0, -1) + ' '; say.focus(); } else ask(t); } }, t))));
+  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'Give me a task and I do it. I ask before anything risky.'), h('div', { id: 'tries' })));
+  offer();
 }
+/** Things to try. The first ones are about the page that is open. */
+function offer() {
+  const box = $('#tries');
+  if (!box) return;
+  const web = page && /^https?:/.test(page.url) && !page.sealed;
+  const rows = [...(web ? [[favicon(page.icon, hostOf(page.url)), 'Summarize this page', page.title || hostOf(page.url)], [icon('shield'), 'Is this site safe?']] : []), [icon('grid'), 'Compare the tabs I have open'], [icon('clock'), 'Find that page I read yesterday about…'], [icon('x'), 'Close the tabs I am done with']];
+  box.replaceChildren(...rows.map(([pic, words, under]) => h('button.try', { onclick: () => { if (words.endsWith('…')) { say.value = words.slice(0, -1) + ' '; say.focus(); } else ask(words); } }, pic, h('div.grow', null, h('div.cut', null, words), under && h('small.cut', null, under)))));
+}
+// The open tab's name and address go along with every message, so say so where the message is written.
+on('state', (m) => {
+  const t = m.tabs.find((x) => x.id === m.active), web = t && /^https?:/.test(t.url), key = t && [t.url, t.title, t.icon, t.sealed].join('|');
+  if (key === (page && page.key)) return;
+  page = t && { ...t, key };
+  const seen = $('#seen');
+  seen.hidden = !web;
+  if (web) { seen.replaceChildren(t.sealed ? icon('mask') : favicon(t.icon, hostOf(t.url)), h('span.cut', null, t.sealed ? 'Sealed tab, not shared' : t.title || hostOf(t.url))); seen.title = t.sealed ? 'Its name and address are left out of your messages.' : 'Its name and address go along with your message. The page is read only if the task needs it.'; }
+  offer();
+});
 
 function byKey() {
   const key = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'OpenAI API key' });
@@ -46,10 +128,9 @@ const usage = () => send('open', { url: 'https://chatgpt.com/settings/usage' });
 function ask(words) {
   if (!ai.key || ai.busy || !words.trim()) return;
   const full = withQuote(words);
-  add(h('div.me', null, quote ? `“${quote.slice(0, 140)}${quote.length > 140 ? '…' : ''}”\n${words}` : words));
-  talk.scrollTop = talk.scrollHeight;
+  begin(words, quote && `“${quote.slice(0, 200)}${quote.length > 200 ? '…' : ''}”`);
   said();
-  reply = null; text = ''; $('#todo').hidden = true;
+  $('#todo').hidden = true;
   ai.busy = true;
   mood('think', 'Thinking');
   send('ai_ask', { text: full, when: clock() });
@@ -59,20 +140,18 @@ say.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing)
 const grow = () => { say.style.height = 'auto'; say.style.height = say.scrollHeight + 'px'; };
 say.oninput = grow;
 
-on('ai_said', (m) => { add(h('div.me', null, m.text)); talk.scrollTop = talk.scrollHeight; reply = null; text = ''; mood('think', 'Thinking'); });
+on('ai_said', (m) => { begin(m.text); mood('think', 'Thinking'); });
 on('ai_text', (m) => {
   settle();
-  if (!reply) { reply = h('div.it'); add(reply); text = ''; }
-  const stick = near();
+  if (!reply) { reply = h('div.it'); text = ''; add(reply); }
   text += m.text;
-  reply.replaceChildren(...rich(text));
-  if (stick) talk.scrollTop = talk.scrollHeight;
+  drawing ||= requestAnimationFrame(draw);
   mood('speak', 'Answering');
 });
-on('ai_step', (m) => { settle(); reply = null; last = h('div.step.now', null, icon('check'), h('span.cut', { title: m.text }, m.text)); add(last); mood('act', m.text); });
-on('ai_error', (m) => { settle(); add(h('div.err', null, m.text)); mood('', 'Ready'); });
-on('ai_stopped', () => { settle(); for (const c of talk.querySelectorAll('.ask')) c.remove(); add(h('div.step', null, icon('stop'), 'Stopped')); mood('', 'Ready'); });
-on('ai_done', () => { settle(); mood('', 'Ready'); });
+on('ai_step', (m) => { if (drawing) { cancelAnimationFrame(drawing); draw(); } reply = null; step(m.text); mood('act', m.text); });
+on('ai_error', (m) => { settle(); finish(); add(wrong(m.text, asked)); asked = null; mood('', 'Ready'); });
+on('ai_stopped', () => { asked = null; settle(); finish(); for (const c of talk.querySelectorAll('.ask')) c.remove(); add(h('div.wait', null, icon('stop'), 'Stopped')); mood('', 'Ready'); });
+on('ai_done', () => { asked = null; $('#todo').hidden = true; settle(); finish(); mood('', 'Ready'); });
 // Its own checklist for a longer task, kept in view above the conversation.
 const steps = (m) => {
   const n = m.steps.length, at = Math.min(Math.max(m.current, 1), n + 1);
@@ -114,7 +193,7 @@ function question(m, job) {
 on('ai_ask', (m) => {
   settle();
   const card = h('div.ask', null, h('b', null, m.what), h('p', null, m.why));
-  const answer = (yes, always) => () => { card.replaceWith(h('div.step', null, icon(yes ? 'check' : 'x'), `${yes ? 'Allowed' : 'Refused'}: ${m.what}`)); mood('think', 'Thinking'); send('ai_answer', { yes, always: !!always }); };
+  const answer = (yes, always) => () => { card.replaceWith(h('div.wait', null, icon(yes ? 'check' : 'x'), h('span.cut', { title: m.what }, `${yes ? 'Allowed' : 'Refused'}: ${m.what}`))); waits(); mood('think', 'Thinking'); send('ai_answer', { yes, always: !!always }); };
   card.append(h('div', null, h('button.btn.main', { onclick: answer(true) }, 'Allow'), h('button.btn', { onclick: answer(false) }, 'No'), !m.must && h('button.btn', { onclick: answer(true, true) }, 'Allow all this time')));
   add(card);
   mood('ask', 'Needs your yes');
@@ -127,7 +206,7 @@ on('ai', (m) => {
   const plan = $('#plan');
   plan.hidden = !m.plan;
   if (m.plan && !plan.children.length) plan.append('Using ChatGPT plan', h('button', { onclick: usage }, 'Manage usage'));
-  if (m.plan && !had.plan && !localStorage.told) { const n = h('div.notice', null, h('div', null, h('b', null, 'You\'re using your ChatGPT plan'), h('p', null, 'What the assistant does counts toward your plan\'s usage.')), h('button.btn', { onclick: () => { localStorage.told = 1; n.remove(); } }, 'Got it')); talk.prepend(n); }
+  if (m.plan && !had.plan && !localStorage.told) { const n = h('div.notice', null, h('div', null, h('b', null, 'You\'re using your ChatGPT plan'), h('p', null, 'What the assistant does counts toward your plan\'s usage.')), h('button.btn', { onclick: () => { localStorage.told = 1; n.remove(); } }, 'Got it')); talk.prepend(n); down(); }
   go.replaceChildren(icon(m.busy ? 'stop' : 'up')); go.title = m.busy ? 'Stop' : 'Send';
   if (was && !m.busy && !talk.querySelector('.ask')) mood('', 'Ready');
   model.replaceChildren(...[...new Set([m.model, ...m.models])].map((x) => h('option', { value: x }, x)));
@@ -137,29 +216,60 @@ on('ai', (m) => {
 on('quote', (m) => { quote = m.text; const q = $('#quote'); q.hidden = false; q.textContent = quote; say.focus(); });
 
 // Markdown, built as elements so that nothing in an answer can become live markup.
+const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, cells = (l) => l.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 function rich(src) {
   const out = [], lines = src.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    if (l.startsWith('```')) { const c = []; while (++i < lines.length && !lines[i].startsWith('```')) c.push(lines[i]); out.push(h('pre', null, h('code', null, c.join('\n')))); }
-    else if (/^\s*([-*]|\d+[.)])\s/.test(l)) {
-      const list = h(/^\s*\d/.test(l) ? 'ol' : 'ul');
-      while (i < lines.length && /^\s*([-*]|\d+[.)])\s/.test(lines[i])) list.append(h('li', null, ...inline(lines[i++].replace(/^\s*([-*]|\d+[.)])\s+/, ''))));
-      i--; out.push(list);
-    } else if (/^#{1,4}\s/.test(l)) out.push(h('h4', null, ...inline(l.replace(/^#+\s/, ''))));
-    else if (l.trim()) out.push(h('p', null, ...inline(l)));
+  const special = (i) => { const l = lines[i]; return !l.trim() || /^\s*```|^#{1,6}\s|^\s*>|^\s*([-*_])(\s*\1){2,}\s*$/.test(l) || ITEM.test(l) || table(i); };
+  const table = (i) => lines[i].includes('|') && /^[\s|:-]*-[\s|:-]*$/.test(lines[i + 1] || '') && lines[i + 1].includes('|');
+  /** One list, with the lists inside it. */
+  const items = (i, deep) => {
+    const first = ITEM.exec(lines[i]), list = h(/\d/.test(first[2]) ? 'ol' : 'ul');
+    if (list.tagName === 'OL') list.start = parseInt(first[2]);
+    while (i < lines.length) {
+      const m = ITEM.exec(lines[i]);
+      if (!m) {
+        // A gap between items, or a line that carries the last one on.
+        if (!lines[i].trim() && ITEM.test(lines[i + 1] || '')) { i++; continue; }
+        if (lines[i].trim() && /^\s{2,}/.test(lines[i]) && list.lastChild && !/^\s*```/.test(lines[i])) { list.lastChild.append(h('br'), ...inline(lines[i++].trim())); continue; }
+        break;
+      }
+      const by = m[1].replace(/\t/g, '    ').length;
+      if (by < deep) break;
+      if (by > deep + 1 && list.lastChild) { const [inner, next] = items(i, by); list.lastChild.append(inner); i = next; continue; }
+      if (/\d/.test(m[2]) !== (list.tagName === 'OL')) break;
+      list.append(h('li', null, ...inline(m[3]))); i++;
+    }
+    return [list, i];
+  };
+  for (let i = 0; i < lines.length;) {
+    const l = lines[i], head = /^(#{1,6})\s+(.*)$/.exec(l);
+    if (/^\s*```/.test(l)) {
+      const c = []; i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) c.push(lines[i++]);
+      i++; const code = c.join('\n');
+      out.push(h('div.code', null, h('pre', null, h('code', null, code)), copier(() => code, 'Copy')));
+    } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out.push(h('hr')); i++; }
+    else if (ITEM.test(l)) { const [list, next] = items(i, ITEM.exec(l)[1].replace(/\t/g, '    ').length); out.push(list); i = next; }
+    else if (head) { out.push(h('h4' + (head[1].length > 2 ? '.sub' : ''), null, ...inline(head[2]))); i++; }
+    else if (/^\s*>/.test(l)) { const q = []; while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, '')); out.push(h('blockquote', null, ...rich(q.join('\n')))); }
+    else if (table(i)) {
+      const row = (tag, line) => h('tr', null, ...cells(line).map((c) => h(tag, null, ...inline(c)))), top = row('th', l), body = h('tbody');
+      for (i += 2; i < lines.length && lines[i].includes('|'); i++) body.append(row('td', lines[i]));
+      out.push(h('div.wide', null, h('table', null, h('thead', null, top), body)));
+    } else if (!l.trim()) i++;
+    else { const p = h('p', null, ...inline(l)); i++; while (i < lines.length && !special(i)) p.append(h('br'), ...inline(lines[i++])); out.push(p); }
   }
   return out;
 }
 function inline(s) {
   const out = [];
   let at = 0;
-  for (const m of s.matchAll(/`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s)<>]+)/g)) {
+  for (const m of s.matchAll(/`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\((https?:[^)\s]+)\)|(https?:\/\/[^\s)<>]+[^\s)<>.,;:!?'"])|(?<![*\w])\*(?=\S)([^*]+?)(?<=\S)\*(?![*\w])/g)) {
     out.push(s.slice(at, m.index));
     at = m.index + m[0].length;
     const url = m[4] || m[5];
     // The real address shows on hover, so that a link cannot pretend to go elsewhere.
-    out.push(m[1] ? h('code', null, m[1]) : m[2] ? h('strong', null, m[2]) : h('a', { href: url, title: url, onclick: (e) => { e.preventDefault(); send('open', { url }); } }, m[3] || url));
+    out.push(m[1] ? h('code', null, m[1]) : m[2] ? h('strong', null, ...inline(m[2])) : m[6] ? h('em', null, m[6]) : h('a', { href: url, title: url, onclick: (e) => { e.preventDefault(); send('open', { url }); } }, m[3] || url));
   }
   out.push(s.slice(at));
   return out;
@@ -168,7 +278,7 @@ function inline(s) {
 async function listen() {
   if (rec) { rec.stop(); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { add(h('div.err', null, 'No microphone is available.')); return; }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { add(wrong('No microphone is available.')); return; }
   const parts = [];
   rec = new MediaRecorder(stream);
   rec.ondataavailable = (e) => parts.push(e.data);
@@ -186,7 +296,7 @@ async function listen() {
   send('hush');
   mood('listen', 'Listening. Press the microphone to finish');
 }
-on('ai_heard', (m) => { if (m.ok && m.text) ask(m.text); else { mood('', 'Ready'); add(h('div.err', null, 'I could not make out any speech.')); } });
+on('ai_heard', (m) => { if (m.ok && m.text) ask(m.text); else { mood('', 'Ready'); add(wrong('I could not make out any speech.')); } });
 
 $('#edge').onpointerdown = (e) => {
   const x = e.screenX, w = innerWidth;

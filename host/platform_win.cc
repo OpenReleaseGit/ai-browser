@@ -108,6 +108,7 @@ void RunInstaller(const std::string& path, bool reopen) {
     CloseHandle(pi.hProcess);
   }
 }
+std::string NativePath(std::string path) { for (auto& c : path) if (c == '/') c = '\\'; return path; }
 std::string DownloadsDir() { return Known(FOLDERID_Downloads); }
 std::filesystem::path FsPath(const std::string& s) { return W(s); }
 void* CoreSymbol(const char* name) {

@@ -1,0 +1,890 @@
+/// Shopping: the list, the stores it watches, and the prices found for it.
+/// Pages are read by `ui/page/shop.js`. Checks happen one at a time in a page nobody sees, which is
+/// closed again as soon as it has been read, so that watching costs nothing between checks.
+namespace glasstide.shop
+
+/// What was seen at one moment. Kept only when something changed.
+@derive(std.Json)
+pub struct Point { pub at: i64, pub price: i64, pub stock: str }
+
+/// One product page.
+@derive(std.Json)
+pub struct Offer {
+    pub id: u64
+    pub url: str
+    pub title: str = ""
+    /// In hundredths, or -1 when it is not known.
+    pub price: i64 = -1
+    pub ship: i64 = -1
+    pub currency: str = ""
+    /// `in`, `low`, `out`, `soon`, or empty when it is not known.
+    pub stock: str = ""
+    /// How many are left, or -1.
+    pub left: i64 = -1
+    /// The words at the place the person pointed at, and how to find that place again.
+    pub seen: str = ""
+    pub spot: str = ""
+    pub watch: bool = false
+    /// When it was last read, and when that was last tried.
+    pub at: i64 = 0
+    pub tried: i64 = 0
+    pub fails: u64 = 0
+    pub note: str = ""
+    /// Found by the assistant.
+    pub found: bool = false
+    pub risk: u64 = 0
+    pub past: Vec<Point> = []
+}
+
+@derive(std.Json)
+pub struct Item {
+    pub id: u64
+    pub name: str
+    pub many: i64 = 1
+    pub note: str = ""
+    pub image: str = ""
+    pub done: bool = false
+    /// Say so when the price is at or below this. -1 means any drop.
+    pub target: i64 = -1
+    pub at: i64 = 0
+    pub offers: Vec<Offer> = []
+}
+
+@derive(std.Json)
+pub struct News { pub at: i64, pub kind: str, pub title: str, pub detail: str, pub url: str }
+
+@derive(std.Json)
+pub struct Saved { pub next: u64 = 1, pub unseen: u64 = 0, pub items: Vec<Item> = [], pub news: Vec<News> = [] }
+
+pub struct Shop {
+    pub all: Saved = Saved {}
+    pub code: str = ""
+    /// The page being read out of sight: its tab, the offer, and how far along it is
+    /// (`load`, `settle` or `read`).
+    pub tab: u64 = 0
+    pub was: u64 = 0
+    pub offer: u64 = 0
+    pub stage: str = ""
+    pub world: str = ""
+    pub due: u64 = 0
+    pub tries: u64 = 0
+    pub wait: u64 = 0
+    pub ended: u64 = 0
+    /// Offers to read now, ahead of the regular checks.
+    pub queue: Vec<u64> = []
+    /// Questions to pages the person has open: request, tab and reason.
+    pub asks: Vec<(u64, u64, str)> = []
+    /// What the open page sells, for the pop-over.
+    pub page: str = ""
+    pub dropped: Option<Item> = .None
+}
+
+pub struct Stock { pub state: str = "", pub left: i64 = -1 }
+
+// ---- understanding a shop ----
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// The length of a space between thousands, as in "1 299 kr": a plain, no-break or narrow one with exactly
+/// three digits after it.
+priv fn gap(b: [u8], i: u64) -> u64 {
+    let n: u64 = if b[i] == ' ' { 1 } else if i + 1 < b.len() && b[i] == 0xC2 && b[i + 1] == 0xA0 { 2 } else if i + 2 < b.len() && b[i] == 0xE2 && b[i + 1] == 0x80 && b[i + 2] == 0xAF { 3 } else { 0 }
+    if n == 0 || i + n + 3 > b.len() { return 0 }
+    for k in 0..3u64 { if !digit(b[i + n + k]) { return 0 } }
+    if i + n + 3 < b.len() && digit(b[i + n + 3]) { 0 } else { n }
+}
+
+/// A price in hundredths, from "$1,299.99", "1.299,99 €", "19.9" or "£5". -1 when there is none.
+pub fn money(text: str) -> i64 {
+    let b = std.bytes.of_str(text)
+    let i: u64 = 0
+    while i < b.len() && !digit(b[i]) { i += 1 }
+    if i == b.len() { return -1 }
+    let whole: i64 = 0
+    let digits: u64 = 0
+    // Digits since the last separator, and whether there was one.
+    let run: u64 = 0
+    let mark = false
+    while i < b.len() {
+        let c = b[i]
+        if digit(c) {
+            if digits >= 12 { return -1 }
+            digits += 1
+            run += 1
+            whole = whole * 10 + (c - '0').to_i64()
+        } else if (c == '.' || c == ',' || c == '\'') && i + 1 < b.len() && digit(b[i + 1]) {
+            mark = true
+            run = 0
+        } else if gap(b, i) > 0 { i += gap(b, i); run = 0; continue } else { break }
+        i += 1
+    }
+    // One or two digits after the last separator are cents; three are thousands.
+    if mark && run == 2 { return whole }
+    if mark && run == 1 { return whole * 10 }
+    whole * 100
+}
+
+/// What the words beside a product say about its stock.
+pub fn stock_of(text: str) -> Stock {
+    let t = " ${std.text.ascii_lower_str(text)} "
+    let left = -1i64
+    let b = std.bytes.of_str(t)
+    let i: u64 = 0
+    while i < b.len() {
+        if !digit(b[i]) { i += 1; continue }
+        let from = i
+        while i < b.len() && digit(b[i]) { i += 1 }
+        if i - from > 5 { continue }
+        let after = t[i..b.len()].trim()
+        let before = t[0..from].trim()
+        for w in ["left", "remaining", "in stock", "available", "+ in stock", "+ available", "items left", "units", "more left"] { if after.starts_with(w) { left = std.num.parse_i64(t[from..i]) ?? -1 } }
+        if left < 0 && (before.ends_with("only") || before.ends_with("stock:") || before.ends_with("quantity:") || before.ends_with("available:") || (before.is_empty() && after.is_empty())) { left = std.num.parse_i64(t[from..i]) ?? -1 }
+    }
+    if left == 0 { return Stock { state: "out", left: 0 } }
+    for w in ["pre-order", "preorder", "pre order", "coming soon", "back-order", "backorder", "back order", "available soon"] { if t.contains(w) { return Stock { state: "soon" } } }
+    for w in ["out of stock", "out-of-stock", "sold out", "unavailable", "not available", "no longer available", "not in stock", "no stock", "none left", "notify me", "email me when", "back in stock soon", "waitlist", "wait list", "discontinued"] { if t.contains(w) { return Stock { state: "out" } } }
+    if left > 0 && left <= 10 { return Stock { state: "low", left } }
+    for w in ["low stock", "low in stock", "limited stock", "limited quantit", "few left", "almost gone", "selling fast", "last one"] { if t.contains(w) { return Stock { state: "low", left } } }
+    if left > 0 { return Stock { state: "in", left } }
+    for w in ["in stock", "in-stock", "available", "add to cart", "add to bag", "add to basket", "add to trolley", "buy now", "buy it now", "ready to ship", "ships today", "ships within"] { if t.contains(w) { return Stock { state: "in" } } }
+    Stock {}
+}
+
+/// The words of schema.org, which shops use to tell search engines.
+priv fn schema(word: str) -> str {
+    match std.text.ascii_lower_str(word) {
+        "instock" | "instoreonly" | "onlineonly" => "in"
+        "limitedavailability" => "low"
+        "outofstock" | "soldout" | "discontinued" => "out"
+        "preorder" | "presale" | "backorder" | "madetoorder" => "soon"
+        _ => ""
+    }
+}
+
+/// Weighs what a page says. The place the person pointed at counts most.
+pub fn judge(m: Map<str, str>) -> Stock {
+    let said = stock_of(glasstide.json.get(m, "seen"))
+    if !said.state.is_empty() { return said }
+    let near = stock_of(glasstide.json.get(m, "words"))
+    let s = schema(glasstide.json.get(m, "avail"))
+    // "Only 2 left" says more than the plain "in stock" of the structured data.
+    if s == "in" && near.state == "low" { return near }
+    if !s.is_empty() { return Stock { state: s.clone(), left: if near.state == s { near.left } else { -1 } } }
+    if !near.state.is_empty() { return near }
+    if !glasstide.json.get(m, "buy").is_empty() { return if stock_of(glasstide.json.get(m, "buy")).state == "soon" { Stock { state: "soon" } } else { Stock { state: "in" } } }
+    if !glasstide.json.get(m, "off").is_empty() { return Stock { state: "out" } }
+    Stock {}
+}
+
+/// "in", "low": something you could order right now.
+priv fn there(state: str) -> bool { state == "in" || state == "low" }
+
+/// The same product page, whatever campaign brought the person there.
+pub fn page_key(url: str) -> str {
+    let u = glasstide.filter.strip_tags(url)
+    let cut = u.find("#") ?? u.len()
+    let k = u[0..cut].clone().replace("http://", "https://").replace("://www.", "://")
+    if k.ends_with("/") { k[0..k.len() - 1].clone() } else { k }
+}
+
+pub fn price_text(price: i64, currency: str) -> str {
+    if price < 0 { return "price unknown" }
+    let cents = price % 100
+    "${price / 100}.${if cents < 10 { "0" } else { "" }}$cents${if currency.is_empty() { "" } else { " $currency" }}"
+}
+
+/// The cheapest offer that can be ordered, with delivery where that is known. Prices in different
+/// currencies are never compared: the first offer with a price sets the currency.
+pub fn best(it: Item) -> Option<u64> {
+    let cur = ""
+    let found: Option<u64> = .None
+    let least = 0i64
+    for i in 0..it.offers.len() {
+        let o = it.offers[i].clone()
+        if o.price < 0 || o.stock == "out" || o.risk >= glasstide.threat.CAUTION { continue }
+        if found.is_none() { cur = o.currency.clone() }
+        if o.currency != cur { continue }
+        let cost = o.price + std.num.max(o.ship, 0)
+        if found.is_none() || cost < least { found = .Some(i); least = cost }
+    }
+    found
+}
+
+/// What is worth telling the person after a page was read again: a kind and a sentence.
+pub fn change(was: Offer, now: Offer, target: i64) -> Option<(str, str)> {
+    if was.at == 0 { return .None }
+    if !there(was.stock) && !was.stock.is_empty() && there(now.stock) {
+        return .Some(("stock", if now.left > 0 { "Back in stock, ${now.left} left" } else { "Back in stock" }))
+    }
+    if there(was.stock) && now.stock == "out" { return .Some(("gone", "Sold out")) }
+    if was.stock == "in" && now.stock == "low" { return .Some(("low", if now.left > 0 { "Only ${now.left} left" } else { "Almost gone" })) }
+    if now.price >= 0 && was.price >= 0 && now.currency == was.currency && now.stock != "out" {
+        let line = "Down to ${price_text(now.price, now.currency)} from ${price_text(was.price, "")}"
+        if target >= 0 { if now.price <= target && was.price > target { return .Some(("price", line)) } }
+        else if now.price * 100 <= was.price * 98 { return .Some(("price", line)) }
+    }
+    if now.stock.is_empty() && !was.seen.is_empty() && !now.seen.is_empty() && was.seen != now.seen { return .Some(("words", "It now says \"${now.seen}\"")) }
+    .None
+}
+
+/// Seconds until an offer is due again. Pages that fail are left alone for longer each time, and the
+/// checks drift apart so that they do not all land together.
+pub fn pause(o: Offer, every: i64) -> i64 {
+    let base = every * 60
+    let factor = match o.fails { 0 => 1i64, 1 => 2i64, 2 => 4i64, _ => 8i64 }
+    base * factor + (o.id * 7919 % 97).to_i64() * base / 970
+}
+
+// ---- keeping it ----
+
+pub fn load(mut a: glasstide.app.App) needs { std.sys.Fs } {
+    a.shop.all = std.json.decode<Saved>(a.read("shopping.json")) ?? Saved {}
+    a.shop.code = std.sys.Fs.read_text("${a.ui}/page/shop.js") ?? ""
+}
+
+priv fn save(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.write("shopping.json", std.json.encode(a.shop.all))
+    tell(a)
+    a.changed = true
+    if a.pop == "shop" { tell_pop(a) }
+}
+
+priv fn new_id(mut a: glasstide.app.App) -> u64 { a.shop.all.next += 1; a.shop.all.next - 1 }
+
+priv fn item_at(a: glasstide.app.App, id: u64) -> Option<u64> { a.shop.all.items.find_index { x => x.id == id } }
+
+/// Where an offer is: its item and its place there.
+priv fn offer_at(a: glasstide.app.App, id: u64) -> Option<(u64, u64)> {
+    for i in 0..a.shop.all.items.len() {
+        for k in 0..a.shop.all.items[i].offers.len() { if a.shop.all.items[i].offers[k].id == id { return .Some((i, k)) } }
+    }
+    .None
+}
+
+priv fn offer_for(a: glasstide.app.App, url: str) -> Option<(u64, u64)> {
+    let key = page_key(url)
+    for i in 0..a.shop.all.items.len() {
+        for k in 0..a.shop.all.items[i].offers.len() { if page_key(a.shop.all.items[i].offers[k].url) == key { return .Some((i, k)) } }
+    }
+    .None
+}
+
+/// Whether the page at `url` is on the list.
+pub fn knows(a: glasstide.app.App, url: str) -> bool { a.shop.all.items.len() > 0 && url.starts_with("http") && offer_for(a, url).is_some() }
+
+priv fn json_list(a: glasstide.app.App) -> str {
+    let rows: Vec<str> = []
+    for it in a.shop.all.items {
+        let one = std.json.encode(it)
+        // The page needs to know which offer wins, and that is decided here.
+        let win = if best(it) is .Some(k) { it.offers[k].id } else { 0u64 }
+        rows.push("{\"best\":$win,${one[1..one.len()]}")
+    }
+    glasstide.json.list(rows)
+}
+
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("shop")
+    o.raw("items", json_list(a))
+    o.raw("news", std.json.encode(a.shop.all.news))
+    o.num("reading", if a.shop.tab > 0 { a.shop.offer.to_i64() } else { 0 })
+    o.raw("waiting", std.json.encode(a.shop.queue))
+    o.num("every", a.settings.num("shop.every"))
+    o.flag("undo", a.shop.dropped.is_some())
+    o.flag("ai", a.settings.on("ai.on"))
+    let json = o.end()
+    for t in a.tabs { if t.ready && t.url.starts_with("glasstide://shopping") { glasstide.app.to_page("tab:${t.id}", json) } }
+}
+
+// ---- the open page and its pop-over ----
+
+/// Asks the page in a tab about itself. The answer comes back through `answered`.
+priv fn ask(mut a: glasstide.app.App, tab: u64, why: str, code: str) needs { glasstide.bridge.Host } {
+    let id = a.ask_page(tab, "${a.shop.code}\n$code")
+    if id > 0 { a.shop.asks.push((id, tab, why.clone())) }
+    if a.shop.asks.len() > 20 { a.shop.asks.drop_front(1) }
+}
+
+pub fn open_pop(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.shop.page = ""
+    if a.at(a.active) is .Some(i) {
+        if a.tabs[i].url.starts_with("http") && !a.tabs[i].world.is_empty() && !a.tabs[i].sealed { ask(mut a, a.active, "pop", "Shop.info()") }
+    }
+    tell_pop(a)
+}
+
+priv fn tell_pop(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "shop")
+    let url = a.current()
+    let sealed = if a.at(a.active) is .Some(i) { a.tabs[i].sealed } else { false }
+    o.flag("web", url.starts_with("http") && !sealed)
+    o.flag("sealed", sealed)
+    o.flag("ai", a.settings.on("ai.on"))
+    if !a.shop.page.is_empty() {
+        let m = glasstide.json.flat(a.shop.page)
+        let s = judge(m)
+        let p = glasstide.json.Obj.new()
+        p.text("name", glasstide.json.get(m, "name"))
+        p.text("image", glasstide.json.get(m, "image"))
+        p.num("price", money(glasstide.json.get(m, "price")))
+        p.text("currency", currency(m))
+        p.text("stock", s.state)
+        p.num("left", s.left)
+        o.raw("page", p.end())
+    }
+    if offer_for(a, url) is .Some(at) {
+        o.num("item", a.shop.all.items[at.0].id.to_i64())
+        o.num("target", a.shop.all.items[at.0].target)
+        o.raw("offer", std.json.encode(a.shop.all.items[at.0].offers[at.1]))
+    }
+    glasstide.app.to_page("pop", o.end())
+}
+
+/// A three-letter code, from the page's data or from the sign in front of the price.
+priv fn currency(m: Map<str, str>) -> str {
+    let c = glasstide.json.get(m, "currency").trim()
+    if c.len() == 3 { return std.text.ascii_upper_str(c) }
+    let p = "$c ${glasstide.json.get(m, "price")}"
+    if p.contains("€") { "EUR" } else if p.contains("£") { "GBP" } else if p.contains("C$$") { "CAD" } else if p.contains("A$$") { "AUD" } else if p.contains("¥") { "JPY" } else if p.contains("₹") { "INR" } else if p.contains("$$") { "USD" } else { "" }
+}
+
+/// Puts what a page said into an offer, and says whether that told us anything.
+priv fn learn(mut o: Offer, m: Map<str, str>, now: i64) -> bool {
+    let s = judge(m)
+    let p = money(glasstide.json.get(m, "price"))
+    let seen = glasstide.json.get(m, "seen")
+    o.tried = now
+    if glasstide.json.yes(m, "wall") && p < 0 {
+        o.fails += 1
+        o.note = "The store wants proof that a person is there. Open the page once, then check again."
+        return false
+    }
+    if s.state.is_empty() && p < 0 && seen.is_empty() {
+        o.fails += 1
+        o.note = "I could not find a price or a stock level on this page."
+        return false
+    }
+    o.fails = 0
+    o.note = ""
+    o.at = now
+    o.stock = s.state
+    o.left = s.left
+    o.seen = seen
+    if p >= 0 { o.price = p; let c = currency(m); if !c.is_empty() { o.currency = c } }
+    if o.title.is_empty() { o.title = glasstide.json.get(m, "name") }
+    let n = o.past.len()
+    if n == 0 || o.past[n - 1].price != o.price || o.past[n - 1].stock != o.stock {
+        o.past.push(Point { at: now, price: o.price, stock: o.stock.clone() })
+        if o.past.len() > 200 { o.past.drop_front(1) }
+    }
+    true
+}
+
+/// A page was read: keep it, and tell the person when it matters.
+priv fn read(mut a: glasstide.app.App, offer: u64, m: Map<str, str>) needs { glasstide.app.Live } {
+    let .Some(at) = offer_at(a, offer) else { return }
+    let (i, k) = at
+    let was = a.shop.all.items[i].offers[k].clone()
+    let now = was.clone()
+    let ok = learn(mut now, m, glasstide.app.wall_s())
+    let target = a.shop.all.items[i].target
+    a.shop.all.items[i].offers[k] = now.clone()
+    if ok {
+        let pic = glasstide.json.get(m, "image")
+        if a.shop.all.items[i].image.is_empty() && pic.starts_with("https://") && pic.len() < 2000 { a.shop.all.items[i].image = pic }
+        // An item added by its address alone gets its name from the page.
+        if a.shop.all.items[i].name.starts_with("http") && !now.title.is_empty() { a.shop.all.items[i].name = now.title.clone() }
+        if was.watch && !a.shop.all.items[i].done && change(was, now, target) is .Some(c) { news(mut a, c.0, c.1, a.shop.all.items[i].name.clone(), now.url.clone()) }
+    }
+    save(mut a)
+}
+
+priv fn news(mut a: glasstide.app.App, kind: str, title: str, name: str, url: str) needs { glasstide.app.Live } {
+    let detail = "$name at ${glasstide.addr.site_of(glasstide.addr.host_of(url))}"
+    let n = News { at: glasstide.app.wall_s(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), url: url.clone() }
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "deal")
+    o.raw("news", std.json.encode(n))
+    a.shop.all.news.push(move n)
+    if a.shop.all.news.len() > 60 { a.shop.all.news.drop_front(1) }
+    a.shop.all.unseen += 1
+    a.toast = o.end()
+    if a.settings.on("shop.voice") && kind != "gone" { a.say("$title. $detail") }
+}
+
+/// Whether this answer from a page was for the shopping list.
+pub fn answered(mut a: glasstide.app.App, id: u64, ok: bool, text: str) -> bool needs { glasstide.app.Live } {
+    let .Some(n) = a.shop.asks.find_index({ x => x.0 == id }) else { return false }
+    let tab = a.shop.asks[n].1
+    let why = a.shop.asks[n].2.clone()
+    a.shop.asks.retain { x => x.0 != id }
+    let raw = value(ok, text)
+    let m = glasstide.json.flat(raw)
+    match why {
+        "pop" => if tab == a.active { a.shop.page = raw; if a.pop == "shop" { tell_pop(a) } }
+        "save" => { let _ = keep_page(mut a, m, false); a.shop.page = raw; save(mut a) }
+        "watch" => { let _ = keep_page(mut a, m, true); a.shop.page = raw; save(mut a) }
+        "pick" => {
+            if !glasstide.json.yes(m, "picked") { return true }
+            let .Some(at) = keep_page(mut a, m, true) else { return true }
+            let o = a.shop.all.items[at.0].offers[at.1].clone()
+            o.spot = glasstide.json.get(m, "spot")
+            let _ = learn(mut o, m, glasstide.app.wall_s())
+            a.shop.all.items[at.0].offers[at.1] = o.clone()
+            save(mut a)
+            let t = glasstide.json.Obj.of("pop")
+            t.text("kind", "deal")
+            t.raw("news", std.json.encode(News { at: o.at, kind: "watching", title: "Watching the stock", detail: "It says \"${o.seen}\" now. I will tell you when that changes.", url: "" }))
+            a.toast = t.end()
+        }
+        _ => if why.starts_with("seen:") { read(mut a, glasstide.app.id_of(why[5..why.len()]), m) }
+    }
+    true
+}
+
+priv fn value(ok: bool, text: str) -> str {
+    if !ok { return "" }
+    glasstide.json.get(glasstide.json.flat(glasstide.json.get(glasstide.json.flat(text), "result")), "value")
+}
+
+/// Puts the page that `m` describes on the list, once.
+priv fn keep_page(mut a: glasstide.app.App, m: Map<str, str>, watch: bool) -> Option<(u64, u64)> needs { glasstide.app.Live } {
+    let url = glasstide.filter.strip_tags(glasstide.json.get(m, "url"))
+    if !url.starts_with("http") { return .None }
+    let at = if offer_for(a, url) is .Some(old) { old } else {
+        let id = new_id(mut a)
+        let oid = new_id(mut a)
+        let name = glasstide.json.get(m, "name")
+        let o = Offer { id: oid, url, title: name.clone() }
+        a.shop.all.items.insert(0, Item { id, name, image: glasstide.json.get(m, "image"), at: glasstide.app.wall_s(), offers: [move o] }) catch { NotFound => {} }
+        (0u64, 0u64)
+    }
+    let o = a.shop.all.items[at.0].offers[at.1].clone()
+    let _ = learn(mut o, m, glasstide.app.wall_s())
+    if watch { o.watch = true; a.shop.all.items[at.0].done = false }
+    a.shop.all.items[at.0].offers[at.1] = o
+    .Some(at)
+}
+
+/// The person opened a page that sells something. If it is on the list, this saves a check later.
+pub fn visited(mut a: glasstide.app.App, i: u64) needs { glasstide.app.Live } {
+    if a.tabs[i].sealed || a.shop.all.items.len() == 0 { return }
+    let .Some(at) = offer_for(a, a.tabs[i].url) else { return }
+    let o = a.shop.all.items[at.0].offers[at.1].clone()
+    let tab = a.tabs[i].id
+    ask(mut a, tab, "seen:${o.id}", look(o))
+}
+
+priv fn look(o: Offer) -> str { "Shop.look(${if o.spot.starts_with("[") { o.spot } else { "null" }})" }
+
+// ---- reading pages out of sight ----
+
+/// Takes the messages that belong to the page nobody sees. It may load and be read, and nothing else:
+/// no permissions, no downloads, no windows, no sound.
+pub fn own(mut a: glasstide.app.App, m: Vec<str>) -> bool needs { glasstide.app.Live } {
+    if a.shop.tab == 0 && a.shop.was == 0 { return false }
+    let kind = m[0].clone()
+    let second = kind == "perm" || kind == "dl_begin" || kind == "tab_adopted"
+    if !second && !" tab_ready tab_done tab_closed url title favicon loading load_error cert blocked cdp_result cdp_event capture open popup_blocked external status crashed signed_in fullscreen ".contains(" $kind ") { return false }
+    let w: u64 = if second { 2 } else { 1 }
+    if m.len() <= w { return false }
+    let id = glasstide.app.id_of(m[w])
+    if id == 0 || (id != a.shop.tab && id != a.shop.was) { return false }
+    if kind == "perm" { glasstide.bridge.send(["perm", m[1].clone(), "0"]); return true }
+    if kind == "dl_begin" { glasstide.bridge.send(["dl_cancel", m[1].clone()]); return true }
+    if kind == "tab_adopted" { glasstide.bridge.send(["tab_close", m[1].clone()]); return true }
+    if id != a.shop.tab { return true }
+    match kind {
+        "tab_ready" => {
+            let _ = a.cdp(id, "Page.enable", "{}")
+            let _ = a.cdp(id, "Runtime.enable", "{}")
+            let _ = a.cdp(id, "Runtime.addBinding", "{\"name\":\"glasstide\",\"executionContextName\":\"glasstide\"}")
+            // Out of sight a page has no size, and shops hide things on tiny screens.
+            size(mut a, id)
+            // The words are enough. Pictures, films and fonts stay where they are.
+            let _ = a.cdp(id, "Network.enable", "{}")
+            let _ = a.cdp(id, "Network.setBlockedURLs", "{\"urls\":[\"*.jpg*\",\"*.jpeg*\",\"*.png*\",\"*.webp*\",\"*.avif*\",\"*.gif*\",\"*.mp4*\",\"*.webm*\",\"*.m3u8*\",\"*.woff*\",\"*.ttf*\"]}")
+            let o = glasstide.json.Obj.new()
+            o.text("source", "${a.shop.code}\nif (window === top) glasstide('hello');")
+            o.text("worldName", "glasstide")
+            o.flag("runImmediately", true)
+            let _ = a.cdp(id, "Page.addScriptToEvaluateOnNewDocument", o.end())
+            glasstide.bridge.send(["mute", glasstide.app.n(id), "1"])
+        }
+        // Each page that loads forgets the size it was given.
+        "loading" => if m[2] == "0" && a.shop.stage == "load" { size(mut a, id); stage(mut a, "settle", 1800) }
+        "load_error" | "cert" | "crashed" => failed(mut a, "The page did not open.")
+        "blocked" => if m.len() > 4 && m[4] == "1" { failed(mut a, "The threat monitor stopped this page.") }
+        "tab_done" | "tab_closed" => failed(mut a, "The page closed itself.")
+        "cdp_event" => {
+            let p = glasstide.json.flat(m[3])
+            if m[2] == "Runtime.bindingCalled" && glasstide.json.get(p, "payload") == "hello" { a.shop.world = glasstide.json.get(p, "executionContextId") }
+            if m[2] == "Page.javascriptDialogOpening" { let _ = a.cdp(id, "Page.handleJavaScriptDialog", "{\"accept\":${glasstide.json.get(p, "type") == "beforeunload"}}") }
+        }
+        "cdp_result" => if a.shop.stage == "read" && glasstide.app.id_of(m[2]) == a.shop.wait {
+            let got = glasstide.json.flat(value(m[3] == "1", m[4]))
+            // Many shops fill in the price a moment after the page has loaded.
+            let thin = judge(got).state.is_empty() || money(glasstide.json.get(got, "price")) < 0
+            if thin && !glasstide.json.yes(got, "wall") && a.shop.tries < 4 { a.shop.tries += 1; stage(mut a, "settle", 1500); return true }
+            let offer = a.shop.offer
+            finish(mut a)
+            read(mut a, offer, got)
+        }
+        _ => {}
+    }
+    true
+}
+
+priv fn size(mut a: glasstide.app.App, id: u64) needs { glasstide.bridge.Host } {
+    let _ = a.cdp(id, "Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":900,\"deviceScaleFactor\":1,\"mobile\":false}")
+}
+
+priv fn stage(mut a: glasstide.app.App, name: str, ms: u64) needs { std.sys.Clock } {
+    let due = glasstide.app.now_ms() + ms
+    a.shop.stage = name.clone()
+    a.shop.due = due
+}
+
+priv fn finish(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    glasstide.bridge.send(["tab_close", glasstide.app.n(a.shop.tab)])
+    a.shop.was = a.shop.tab
+    a.shop.tab = 0
+    a.shop.world = ""
+    a.shop.stage = ""
+    a.shop.ended = glasstide.app.now_ms()
+}
+
+priv fn failed(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    let offer = a.shop.offer
+    finish(mut a)
+    if offer_at(a, offer) is .Some(at) {
+        let o = a.shop.all.items[at.0].offers[at.1].clone()
+        o.tried = glasstide.app.wall_s()
+        o.fails += 1
+        o.note = why.clone()
+        a.shop.all.items[at.0].offers[at.1] = o
+    }
+    save(mut a)
+}
+
+const GAP: u64 = 5000
+
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let now = glasstide.app.now_ms()
+    if a.shop.tab > 0 {
+        if now < a.shop.due { return }
+        // A page that never quite finishes loading can still be read.
+        if a.shop.stage == "load" && a.shop.world.is_empty() { failed(mut a, "The page took too long to answer."); return }
+        if a.shop.stage == "read" { failed(mut a, "The page took too long to answer."); return }
+        let .Some(at) = offer_at(a, a.shop.offer) else { finish(mut a); return }
+        let o = glasstide.json.Obj.new()
+        o.text("expression", look(a.shop.all.items[at.0].offers[at.1]))
+        o.raw("contextId", if a.shop.world.is_empty() { "0" } else { a.shop.world })
+        o.flag("returnByValue", true)
+        let tab = a.shop.tab
+        a.shop.wait = a.cdp(tab, "Runtime.evaluate", o.end())
+        stage(mut a, "read", 6000)
+        return
+    }
+    if !a.settings.on("shop.on") || now - std.num.min(now, a.shop.ended) < GAP { return }
+    let pick: u64 = 0
+    while pick == 0 && a.shop.queue.len() > 0 {
+        let q = a.shop.queue[0]
+        a.shop.queue.drop_front(1)
+        if offer_at(a, q).is_some() { pick = q }
+    }
+    if pick == 0 {
+        let wall = glasstide.app.wall_s()
+        let every = a.settings.num("shop.every")
+        for it in a.shop.all.items {
+            if it.done { continue }
+            for o in it.offers { if pick == 0 && o.watch && wall - o.tried >= pause(o, every) { pick = o.id } }
+        }
+    }
+    if pick > 0 { begin(mut a, pick) }
+}
+
+priv fn begin(mut a: glasstide.app.App, offer: u64) needs { glasstide.app.Live } {
+    let .Some(at) = offer_at(a, offer) else { return }
+    let url = a.shop.all.items[at.0].offers[at.1].url.clone()
+    let id = a.next_id
+    a.next_id += 1
+    a.shop.tab = id
+    a.shop.offer = offer
+    a.shop.world = ""
+    a.shop.tries = 0
+    stage(mut a, "load", 25000)
+    glasstide.bridge.send(["tab_new", glasstide.app.n(id), url, "0"])
+    tell(a)
+}
+
+/// How long the main loop may sleep before `tick` has work.
+pub fn wait_ms(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
+    let now = glasstide.app.now_ms()
+    let at = if a.shop.tab > 0 { a.shop.due } else if a.shop.queue.len() > 0 { a.shop.ended + GAP } else { return 20000 }
+    if at <= now { 1 } else { std.num.min((at - now).to_i64() + 1, 20000) }
+}
+
+priv fn hurry(mut a: glasstide.app.App, offer: u64) { if !a.shop.queue.contains(offer) && !(a.shop.tab > 0 && a.shop.offer == offer) { a.shop.queue.push(offer) } }
+
+// ---- from our own pages ----
+
+/// Returns false when the message was about something else.
+pub fn message(mut a: glasstide.app.App, m: Map<str, str>) -> bool needs { glasstide.app.Live } {
+    let id = glasstide.json.int(m, "id").to_u64()
+    match glasstide.json.get(m, "t") {
+        "shop" => { tell(a) }
+        "shop_add" => {
+            let w = glasstide.json.get(m, "text").trim()
+            if w.is_empty() || w.len() > 2000 { return true }
+            let web = w.starts_with("https://") || w.starts_with("http://")
+            let _ = add(mut a, w, if web { w.clone() } else { "" }, false)
+            save(mut a)
+        }
+        "shop_set" => if item_at(a, id) is .Some(i) {
+            let v = glasstide.json.get(m, "value")
+            match glasstide.json.get(m, "key") {
+                "name" => if !v.trim().is_empty() { a.shop.all.items[i].name = v.trim() }
+                "note" => a.shop.all.items[i].note = v.trim()
+                "many" => a.shop.all.items[i].many = std.num.clamp(std.num.parse_i64(v) ?? 1, 1, 999)
+                "target" => {
+                    a.shop.all.items[i].target = money(v)
+                    // A price to wait for means nothing unless something is being watched.
+                    if money(v) >= 0 && a.shop.all.items[i].offers.find_index({ o => o.watch }).is_none() { for o in mut a.shop.all.items[i].offers { o.watch = true } }
+                }
+                "done" => a.shop.all.items[i].done = v == "true"
+                _ => {}
+            }
+            save(mut a)
+        }
+        "shop_drop" => if item_at(a, id) is .Some(i) {
+            a.shop.dropped = .Some(a.shop.all.items[i].clone())
+            a.shop.all.items.retain { x => x.id != id }
+            save(mut a)
+        }
+        "shop_undo" => {
+            if a.shop.dropped.clone() is .Some(it) { a.shop.all.items.insert(0, it.clone()) catch { NotFound => {} } }
+            a.shop.dropped = .None
+            save(mut a)
+        }
+        "shop_clear" => { a.shop.all.items.retain { x => !x.done }; save(mut a) }
+        "offer_watch" => if offer_at(a, id) is .Some(at) {
+            let on = glasstide.json.yes(m, "on")
+            a.shop.all.items[at.0].offers[at.1].watch = on
+            if on { hurry(mut a, id) }
+            save(mut a)
+        }
+        "offer_drop" => if offer_at(a, id) is .Some(at) { a.shop.all.items[at.0].offers.retain { o => o.id != id }; save(mut a) }
+        "offer_check" => { hurry(mut a, id); tell(a) }
+        "shop_seen" => if a.shop.all.unseen > 0 { a.shop.all.unseen = 0; save(mut a) }
+        "news_clear" => { a.shop.all.news = []; a.shop.all.unseen = 0; save(mut a) }
+        "shop_save" => ask(mut a, a.active, "save", "Shop.info()")
+        "shop_watch" => {
+            let on = glasstide.json.yes(m, "on")
+            if on { ask(mut a, a.active, "watch", "Shop.info()") }
+            else if offer_for(a, a.current()) is .Some(at) { a.shop.all.items[at.0].offers[at.1].watch = false; save(mut a) }
+        }
+        "shop_pick" => {
+            a.close_pop()
+            glasstide.bridge.send(["focus", glasstide.app.n(a.active)])
+            ask(mut a, a.active, "pick", "Shop.pick()")
+        }
+        "shop_find" => find(mut a, id)
+        "shop_find_page" => {
+            if offer_for(a, a.current()) is .Some(at) { let it = a.shop.all.items[at.0].id; a.close_pop(); find(mut a, it); return true }
+            let p = glasstide.json.flat(a.shop.page)
+            if keep_page(mut a, p, false) is .Some(at) { let it = a.shop.all.items[at.0].id; save(mut a); a.close_pop(); find(mut a, it) }
+        }
+        _ => return false
+    }
+    true
+}
+
+priv fn add(mut a: glasstide.app.App, name: str, url: str, watch: bool) -> u64 needs { glasstide.app.Live } {
+    if !url.is_empty() { if offer_for(a, url) is .Some(at) { if watch { a.shop.all.items[at.0].offers[at.1].watch = true }; return a.shop.all.items[at.0].id } }
+    let id = new_id(mut a)
+    let offers: Vec<Offer> = []
+    if !url.is_empty() {
+        let oid = new_id(mut a)
+        offers.push(Offer { id: oid, url: glasstide.filter.strip_tags(url), watch, risk: glasstide.threat.judge_url(url).score })
+        hurry(mut a, oid)
+    }
+    a.shop.all.items.insert(0, Item { id, name: name.clone(), at: glasstide.app.wall_s(), offers }) catch { NotFound => {} }
+    id
+}
+
+// ---- finding it cheaper ----
+
+const FIND: str = """
+Find the cheapest trustworthy place to buy this for me: NAME
+It is item ITEM on my shopping list. I want QTY.PLACE
+How to do it:
+1. Open a web search for the exact product with the word "price", and read it. Also try https://www.google.com/search?udm=28&q= followed by the product name, which is Google Shopping.
+2. Open the three to six most promising product pages and read them. Make sure it is really the same product: same model, size, color and amount, and new unless I said otherwise.
+3. Note the price, the delivery cost if the page states it, and whether it is in stock. Never guess a number that is not on a page.
+4. Call save_offers once, with the address of each product page itself, not of a search result.
+5. Close the tabs you opened, except the cheapest one.
+Do not add anything to a cart, sign in, or buy. Leave out stores you have reason to distrust, and say which.SKIP
+Then tell me in two or three plain sentences where it is cheapest including delivery, and what to watch out for.
+"""
+
+pub fn find(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    let .Some(i) = item_at(a, id) else { return }
+    let it = a.shop.all.items[i].clone()
+    if a.settings.get("ai.freedom") == "read" { say_here(mut a, "The assistant may only read", "Comparing stores needs it to open pages. Change this under Settings, Assistant."); return }
+    if !a.can_ask() { a.panel = true; a.layout(); a.changed = true; glasstide.helper.ai_state(a); return }
+    let place = a.settings.get("shop.place").trim()
+    let skip = a.settings.get("shop.skip").trim()
+    let from = if it.offers.len() > 0 { " (this page sells it: ${it.offers[0].url})" } else { "" }
+    let note = if it.note.is_empty() { "" } else { ". My note: ${it.note}" }
+    let text = FIND.replace("ITEM", "${it.id}").replace("QTY", "${it.many}").replace("PLACE", if place.is_empty() { "" } else { " Deliver to: $place." })
+        .replace("SKIP", if skip.is_empty() { "" } else { " Never suggest these stores: ${skip.replace("\n", ", ")}." }).replace("NAME", "${it.name}$from$note")
+    // It works in tabs of its own. The name may come from a page, so the words do not count as the person's.
+    if glasstide.jobs.start(mut a, "Find the cheapest ${it.name}", text, false) == 0 { say_here(mut a, "The assistant has its hands full", "It can do four tasks at once. Ask again when one has finished."); return }
+    if !a.panel { a.panel = true; a.layout() }
+    a.changed = true
+}
+
+priv fn say_here(mut a: glasstide.app.App, title: str, detail: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "deal")
+    o.raw("news", std.json.encode(News { at: 0, kind: "note", title: title.clone(), detail: detail.clone(), url: "" }))
+    a.toast = o.end()
+}
+
+// ---- the assistant's tools ----
+
+/// Added to the assistant's own tools.
+pub fn tools(act: bool) -> Vec<str> {
+    let t: Vec<str> = [glasstide.agent.tool("shopping_list", "Read the person's shopping list: item numbers, prices, stock and what is being watched.", "", "")]
+    if act {
+        t.push(glasstide.agent.tool("add_to_shopping_list", "Put something on the shopping list. With the address of a product page, watch set to true also tells the person when its stock or price changes. Use an empty address when there is no page.", "\"name\":{\"type\":\"string\"},\"address\":{\"type\":\"string\"},\"watch\":{\"type\":\"boolean\"}", "\"name\",\"address\",\"watch\""))
+        t.push(glasstide.agent.tool("save_offers", "Save the places you found for an item on the shopping list. Use only prices you read on the store's own page. Leave shipping empty when the page does not state it.", "\"item\":{\"type\":\"integer\"},\"offers\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"address\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"price\":{\"type\":\"string\"},\"currency\":{\"type\":\"string\"},\"shipping\":{\"type\":\"string\"},\"in_stock\":{\"type\":\"boolean\"}},\"required\":[\"address\",\"title\",\"price\",\"currency\",\"shipping\",\"in_stock\"],\"additionalProperties\":false}}", "\"item\",\"offers\""))
+    }
+    t
+}
+
+/// The list in words, for the assistant.
+pub fn describe(a: glasstide.app.App) -> str {
+    if a.shop.all.items.len() == 0 { return "The shopping list is empty." }
+    let rows: Vec<str> = []
+    for it in a.shop.all.items {
+        rows.push("Item ${it.id}: ${it.many} x ${it.name}${if it.done { " (bought)" } else { "" }}${if it.target >= 0 { ", wanted for ${price_text(it.target, "")} or less" } else { "" }}${if it.note.is_empty() { "" } else { ", note: ${it.note}" }}")
+        for o in it.offers {
+            let ship = if o.ship > 0 { " plus ${price_text(o.ship, "")} delivery" } else if o.ship == 0 { " with free delivery" } else { "" }
+            rows.push("  - ${price_text(o.price, o.currency)}$ship, ${if o.stock.is_empty() { "stock unknown" } else { o.stock }}${if o.left > 0 { " (${o.left} left)" } else { "" }}${if o.watch { ", watched" } else { "" }}: ${o.url}")
+        }
+    }
+    std.text.join(rows, "\n")
+}
+
+/// Carries out one of the tools above. `.None` when the tool is not one of them.
+pub fn act(mut a: glasstide.app.App, name: str, args: Map<str, str>) -> Option<str> needs { glasstide.app.Live } {
+    if name == "add_to_shopping_list" {
+        let url = glasstide.json.get(args, "address").trim()
+        let what = glasstide.json.get(args, "name").trim()
+        if what.is_empty() { return .Some("It needs a name.") }
+        if !url.is_empty() && !url.starts_with("http") { return .Some("The address must be a web address, or empty.") }
+        let id = add(mut a, what, url, glasstide.json.yes(args, "watch"))
+        save(mut a)
+        return .Some("Done. It is item $id.")
+    }
+    if name != "save_offers" { return .None }
+    let .Some(i) = item_at(a, glasstide.app.id_of(glasstide.json.get(args, "item"))) else { return .Some("There is no item with that number. Use shopping_list.") }
+    let kept: u64 = 0
+    let bad: Vec<str> = []
+    // A new search replaces what the last one found, unless the person watches it.
+    a.shop.all.items[i].offers.retain { o => !o.found || o.watch }
+    for r in glasstide.json.items(glasstide.json.get(args, "offers")) {
+        if kept >= 8 { break }
+        let m = glasstide.json.flat(r)
+        let url = glasstide.filter.strip_tags(glasstide.json.get(m, "address"))
+        let host = glasstide.addr.host_of(url)
+        let risk = glasstide.threat.judge_url(url).score
+        if !url.starts_with("http") || host.is_empty() || risk >= glasstide.threat.STOP { bad.push(if host.is_empty() { "an offer without a web address" } else { host }); continue }
+        let key = page_key(url)
+        let old = a.shop.all.items[i].offers.find_index { o => page_key(o.url) == key }
+        let ship = money(glasstide.json.get(m, "shipping"))
+        if std.text.ascii_lower_str(glasstide.json.get(m, "shipping")).contains("free") { ship = 0 }
+        if old is .Some(k) { a.shop.all.items[i].offers[k].ship = ship; let known = a.shop.all.items[i].offers[k].id; hurry(mut a, known); kept += 1; continue }
+        let oid = new_id(mut a)
+        a.shop.all.items[i].offers.push(Offer { id: oid, url, title: glasstide.json.get(m, "title"), price: money(glasstide.json.get(m, "price")), ship, currency: currency(m), stock: if glasstide.json.yes(m, "in_stock") { "in" } else { "out" }, found: true, risk })
+        // The browser reads each page again itself, so that no price rests on the assistant's word alone.
+        hurry(mut a, oid)
+        kept += 1
+    }
+    save(mut a)
+    .Some("Saved $kept offers.${if bad.len() > 0 { " Left out because the address looks dangerous or is missing: ${std.text.join(bad, ", ")}. Tell the person." } else { "" }} The browser is now checking the prices itself.")
+}
+
+// ---- tests ----
+
+test "prices as shops write them" {
+    for (t, want) in [("$$1,299.99", 129999i64), ("1.299,99 €", 129999i64), ("19.9", 1990i64), ("£5", 500i64), ("¥1,299", 129900i64), ("1 299,00 kr", 129900i64), ("12 500 kr", 1250000i64), ("2 1299", 200i64), ("Now 24.50 was 30", 2450i64), ("", -1i64), ("free", -1i64), ("CHF 1'299.00", 129900i64), ("0.99", 99i64), ("1299.00", 129900i64)] {
+        std.r#test.assert_eq(t, money(t), want)
+    }
+    assert price_text(129905, "USD") == "1299.05 USD" && price_text(-1, "USD") == "price unknown"
+}
+
+test "stock as shops write it" {
+    for (t, state, left) in [("In stock", "in", -1i64), ("Only 3 left in stock - order soon", "low", 3i64), ("Out of stock", "out", -1i64), ("Currently unavailable", "out", -1i64), ("24 in stock", "in", 24i64), ("Sold Out", "out", -1i64), ("Pre-order now", "soon", -1i64), ("Notify me", "out", -1i64), ("Stock: 0", "out", 0i64), ("7", "low", 7i64), ("Low stock", "low", -1i64), ("Add to cart", "in", -1i64), ("not in stock", "out", -1i64), ("Blue, size 42", "", -1i64), ("25+ available", "in", 25i64)] {
+        let s = stock_of(t)
+        std.r#test.assert_eq(t, s.state, state)
+        std.r#test.assert_eq(t, s.left, left)
+    }
+}
+
+test "the place the person picked counts most" {
+    let m = glasstide.json.flat("{\"seen\":\"Only 2 left\",\"avail\":\"OutOfStock\",\"buy\":\"Add to cart\"}")
+    assert judge(m).state == "low" && judge(m).left == 2
+    assert judge(glasstide.json.flat("{\"avail\":\"InStock\",\"words\":\"only 4 left\"}")).left == 4
+    assert judge(glasstide.json.flat("{\"avail\":\"OutOfStock\",\"buy\":\"Add to cart\"}")).state == "out"
+    assert judge(glasstide.json.flat("{\"off\":\"Sold out\"}")).state == "out"
+    assert judge(glasstide.json.flat("{}")).state == ""
+}
+
+test "one page, however you got there" {
+    assert page_key("https://www.shop.com/p/1/?utm_source=x#top") == page_key("http://shop.com/p/1")
+    assert page_key("https://shop.com/p?id=1") != page_key("https://shop.com/p?id=2")
+}
+
+priv fn kind(x: Offer, y: Offer, t: i64) -> str { if change(x, y, t) is .Some(c) { c.0.clone() } else { "" } }
+
+test "news is only what matters" {
+    let was = Offer { id: 1, url: "", price: 10000, currency: "USD", stock: "out", at: 1 }
+    let back = Offer { stock: "in", ..was.clone() }
+    let first = Offer { at: 0, ..was.clone() }
+    let cheap = Offer { price: 9000, ..back.clone() }
+    let bit = Offer { price: 9950, ..back.clone() }
+    let low = Offer { stock: "low", left: 2, ..back.clone() }
+    let dark = Offer { stock: "", ..back.clone() }
+    assert kind(was, back, -1) == "stock" && kind(first, back, -1) == ""
+    assert kind(back, was, -1) == "gone" && kind(back, low, -1) == "low" && kind(low, back, -1) == ""
+    assert kind(back, cheap, -1) == "price" && kind(back, bit, -1) == ""
+    assert kind(back, cheap, 8000) == "" && kind(back, cheap, 9500) == "price" && kind(cheap, cheap, 9500) == ""
+    // A page that could not be read is not news.
+    assert kind(back, dark, -1) == "" && kind(dark, back, -1) == ""
+}
+
+priv fn o(id: u64, price: i64, ship: i64, cur: str, stock: str, risk: u64) -> Offer { Offer { id, url: "", price, ship, currency: cur.clone(), stock: stock.clone(), risk } }
+
+test "the best offer counts delivery and skips what cannot be bought" {
+    let it = Item { id: 1, name: "x", offers: [o(1, 5000, 900, "USD", "in", 0), o(2, 5500, 0, "USD", "in", 0), o(3, 100, 0, "USD", "out", 0), o(4, 200, 0, "EUR", "in", 0), o(5, 300, 0, "USD", "in", 50)] }
+    assert best(it) == .Some(1u64)
+    assert best(Item { id: 1, name: "x" }).is_none()
+}
+
+test "checks slow down for pages that fail" {
+    let o = Offer { id: 1, url: "" }
+    let f = Offer { fails: 3, ..o.clone() }
+    assert pause(o, 30) >= 1800 && pause(o, 30) < 2000 && pause(f, 30) >= 8 * 1800
+}
+
+test "the list survives a restart" {
+    let s = Saved { next: 9, items: [Item { id: 1, name: "Milk \"2%\"", offers: [Offer { id: 2, url: "https://a.com/", past: [Point { at: 1, price: 5, stock: "in" }] }] }] }
+    let t = std.json.decode<Saved>(std.json.encode(s))?
+    assert t.next == 9 && t.items[0].name == "Milk \"2%\"" && t.items[0].offers[0].past[0].price == 5
+    // A file from an older version lacks newer fields.
+    assert std.json.decode<Saved>("{\"next\":3,\"items\":[{\"id\":1,\"name\":\"x\"}]}")?.items[0].many == 1
+}

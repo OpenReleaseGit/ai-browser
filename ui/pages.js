@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, people = null, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', 'Developer tools': 'code', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -104,6 +104,7 @@ function days(rows) {
 const holder = h('div');
 const head = (title, ...right) => h('div.head', null, h('h2', null, title), ...right);
 const DRAW = {
+  shopping() { shopping(); },
   you: () => YOU(),
   settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
   history() {
@@ -167,8 +168,8 @@ const DRAW = {
     send('extensions');
   },
   shield() {
-    const b = orb(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list' };
-    const names = [['guard.sites', 'Look-alike sites'], ['guard.clipboard', 'Planted commands'], ['guard.password', 'Password reuse'], ['guard.files', 'Downloads'], ['guard.malware', 'Malware and miners'], ['shield.on', 'Ads and trackers'], ['voice.on', 'Spoken warnings']];
+    const b = orb(72), NAMES = { ad: 'ads', tracker: 'trackers', threat: 'malware addresses', lookalike: 'look-alike sites', miner: 'crypto miners', user: 'from your list', risk: 'risky requests' };
+    const names = [['guard.sites', 'Look-alike sites'], ['guard.clipboard', 'Planted commands'], ['guard.password', 'Password reuse'], ['guard.files', 'Downloads'], ['guard.malware', 'Malware and miners'], ['guard.network', 'Network activity'], ['shield.on', 'Ads and trackers'], ['voice.on', 'Spoken warnings']];
     const draw = (m) => {
       main.replaceChildren(h('h2', null, 'Threat monitor'), h('div.card.stats', null, h('div', null, h('div.big', null, count(m.total)), h('div.soft', null, 'stopped so far')), h('div.kinds', null, ...Object.entries(m.kinds).map(([k, v]) => h('span', null, h('b', null, count(v)), NAMES[k] || k))), b),
         h('h3', null, 'Watching for'), h('div.card', null, ...names.map(([k, n]) => { const d = all.find((x) => x.key === k) || {}; return h('div.set', { style: 'min-height:46px;padding:8px 16px' }, h('div.grow', null, h('div', null, n), h('div.soft', null, d.help)), flip(d.value === 'true', (on) => { d.value = String(on); send('set', { key: k, value: String(on) }); }, n)); })),
@@ -181,13 +182,42 @@ const DRAW = {
     on('alert', () => { b.set('ask'); setTimeout(() => b.set(''), 3000); send('shield'); });
     send('settings');
   },
+  network() {
+    const WHAT = { ad: 'Ad blocked', tracker: 'Tracker blocked', miner: 'Miner blocked', threat: 'Malware blocked', risk: 'Cut off', user: 'On your list' };
+    let tabs = [], tab = +q.get('tab') || 0, last = '';
+    const pick = h('select.pick', { 'aria-label': 'Tab', onchange: () => { tab = +pick.value; ask(); } });
+    const tools = h('button.btn', { title: 'Every request, in the developer tools', onclick: () => send('dev', { id: tab, panel: 'network' }) }, 'Full log');
+    main.append(head('Network watch', pick, tools), h('p.soft', { style: 'margin-bottom:16px' }, 'Every site this page talks to. This is watched while you browse, and you get a warning when something looks wrong.'), holder);
+    const ask = () => { if (tab && !document.hidden) send('network', { id: tab }); };
+    on('state', (m) => {
+      tabs = m.tabs.filter((t) => !t.url.startsWith('glasstide:'));
+      if (!tabs.some((t) => t.id === tab)) tab = tabs.length ? tabs[tabs.length - 1].id : 0;
+      if (document.activeElement !== pick) pick.replaceChildren(...tabs.map((t) => h('option', { value: t.id, selected: t.id === tab }, (t.title || hostOf(t.url)).slice(0, 60))));
+      pick.hidden = tools.hidden = !tabs.length;
+      if (!tabs.length) holder.replaceChildren(none('Open a website and come back to see what it talks to.')); else ask();
+    });
+    on('network', (m) => {
+      const now = JSON.stringify(m);
+      if (now === last || +m.tab !== tab) return;
+      last = now;
+      if (!m.on) return holder.replaceChildren(none('The network watch is off. Turn on "Watch network activity" in the threat monitor.'));
+      const t = tabs.find((x) => x.id === tab);
+      if (!m.rows.length || !t || hostOf(t.url).replace(/:\d+$/, '') !== m.host) return holder.replaceChildren(none('Nothing seen yet. Reload the page to watch it from the start.'));
+      const part = (title, rows) => rows.length ? [h('h3', null, title), h('div.card', null, ...rows.map((r) => h('div.it.net', null, h('span.lvl' + (r.level === 2 ? '.danger' : r.level === 1 ? '.warning' : r.blocked ? '.none' : '')), h('div.grow', null, h('div.cut', { title: r.host }, r.host === '…' ? 'Many more' : r.host), r.why && h('div.soft', null, r.why)),
+        r.blocked ? h('span.pow.off', null, WHAT[r.what] || 'Blocked') : '', h('div.nums', null, h('div', null, r.count === 1 ? '1 request' : count(r.count) + ' requests'), r.sent ? h('div', null, size(r.sent) + ' sent') : ''))))] : [];
+      const rest = m.rows.filter((r) => !r.level);
+      holder.replaceChildren(...part('Worth a look', m.rows.filter((r) => r.level)), ...part('This site', rest.filter((r) => r.own)), ...part('Other sites', rest.filter((r) => !r.own && !r.blocked)), ...part('Stopped', rest.filter((r) => !r.own && r.blocked)));
+    });
+    setInterval(ask, 2000);
+    document.addEventListener('visibilitychange', ask);
+  },
   blocked() {
     const u = q.get('url') || '', b = orb(84);
     b.set('ask');
     on('judged', (m) => {
-      const list = q.get('why') !== 'lookalike';
+      const risk = q.get('why') === 'risk', list = !risk && q.get('why') !== 'lookalike';
       document.title = 'Stopped';
-      main.replaceChildren(h('div.stop', null, b, h('h2', null, list ? 'This site is on a list of dangerous sites' : 'This looks like a fake site'), h('p', null, 'I did not open ', h('b', null, m.host), '. Nothing was loaded from it.'), h('ul', null, ...(list ? ['Security researchers reported it for spreading malware.'] : m.risk.reasons).map((r) => h('li', null, r))),
+      main.replaceChildren(h('div.stop', null, b, h('h2', null, risk ? 'This was not safe to send' : list ? 'This site is on a list of dangerous sites' : 'This looks like a fake site'), h('p', null, 'I did not open ', h('b', null, m.host), '. Nothing was loaded from it.'), h('ul', null, ...(risk ? ['The page was about to send something private you typed to a place that cannot be trusted with it.'] : list ? ['Security researchers reported it for spreading malware.'] : m.risk.reasons).map((r) => h('li', null, r))),
         h('div.acts', null, h('button.btn.main', { onclick: () => send('leave') }, 'Go back to safety'), h('button.btn', { onclick: () => { if (m.risk.instead) send('go', { text: 'https://' + m.risk.instead }); else send('home'); } }, m.risk.instead ? 'Go to ' + m.risk.instead : 'Home')),
         h('details', null, h('summary', null, 'I know this site'), h('p', null, 'Lume will stop warning about ', h('b', null, m.host), '.'), h('button.btn.bad', { onclick: () => send('accept', { url: u }) }, 'Open it anyway'))));
     });

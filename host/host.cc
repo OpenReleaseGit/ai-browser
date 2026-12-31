@@ -3,6 +3,7 @@
 // turns them into messages. Every decision (what to block, what to open, what to say, what the
 // assistant may do) is made by the Blood core on the other side of bridge.h.
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -13,6 +14,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -120,12 +122,19 @@ struct Tab {
   CefRefPtr<CefBrowserView> view;
   CefRefPtr<CefBrowser> browser;
   CefRefPtr<CefRegistration> cdp;
+  CefRefPtr<CefBrowserView> dev;  // its developer tools, when they are docked
+  CefRefPtr<CefBrowser> dev_browser;
+  string dev_session;             // their line to the page, separate from the core's
+  CefPoint dev_at;                // the spot to inspect once they are ready
 };
 struct App {
   string ui_dir;
   CefRefPtr<CefWindow> window;
-  CefRefPtr<CefPanel> row, content;
-  CefRefPtr<CefBrowserView> bar, panel, pop;
+  // row: [mid: [content, dev_box: [dev_bar, dev_stack]], panel]
+  CefRefPtr<CefPanel> row, mid, content, dev_box, dev_stack;
+  CefRefPtr<CefBrowserView> bar, panel, pop, dev_bar;
+  string dock = "right";  // where developer tools open: right, bottom or window
+  int dev_size = 520;
   CefRefPtr<CefOverlayController> overlay;
   std::map<int, Tab> tabs;
   int active = 0;
@@ -328,11 +337,32 @@ class SchemeFactory : public CefSchemeHandlerFactory {
 
 // ---- devtools bus: how the core reads and drives pages ---------------------------------------
 
+void ToolsHeard(int tab, int id, const string& result);
+void ToolsSay(int tab, const string& js);
+// Sends a protocol message to a tab. Always from a fresh task: answers can arrive while others are being heard.
+void Ask(CefRefPtr<CefBrowser> b, const string& m) {
+  CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowser> b, string m) { b->GetHost()->SendDevToolsMessage(m.data(), m.size()); }, b, m));
+}
+
 class Cdp : public CefDevToolsMessageObserver {
  public:
   explicit Cdp(int tab) : tab_(tab) {}
+  // Whatever belongs to a session is for the docked developer tools, not for the core.
+  bool OnDevToolsMessage(CefRefPtr<CefBrowser>, const void* p, size_t n) override {
+    auto it = g.tabs.find(tab_);
+    if (it == g.tabs.end() || it->second.dev_session.empty()) return false;
+    std::string_view m(static_cast<const char*>(p), n);
+    // Chromium puts the session last: ,"sessionId":"<32 letters>"}
+    if (m.size() < 48 || m.substr(m.size() - 48, 14) != ",\"sessionId\":\"") return false;
+    if (m.substr(0, 12) == "{\"id\":100000") return true;
+    auto v = CefValue::Create();
+    v->SetString(string(m));
+    ToolsSay(tab_, "__tools.heard(" + CefWriteJSON(v, JSON_WRITER_DEFAULT).ToString() + ")");
+    return true;
+  }
   void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool ok, const void* r, size_t n) override {
-    if (id < 1000000000) Emit({"cdp_result", S(tab_), S(id), ok ? "1" : "0", string(static_cast<const char*>(r), n)});
+    if (id >= 1000000000) { if (ok) ToolsHeard(tab_, id, string(static_cast<const char*>(r), n)); return; }
+    Emit({"cdp_result", S(tab_), S(id), ok ? "1" : "0", string(static_cast<const char*>(r), n)});
   }
   void OnDevToolsEvent(CefRefPtr<CefBrowser>, const CefString& method, const void* p, size_t n) override {
     string m = method.ToString();
@@ -346,9 +376,25 @@ class Cdp : public CefDevToolsMessageObserver {
 
 // ---- one client for every browser: UI surfaces have negative ids, tabs positive ones ---------
 
+constexpr size_t kLook = 65536;
 const char kSignInBack[] = "http://127.0.0.1:1455/auth/callback";
-enum Surface { kBar = -1, kPanel = -2, kPop = -3 };
-const char* SurfaceName(int id) { return id == kBar ? "bar" : id == kPanel ? "panel" : "pop"; }
+enum Surface { kBar = -1, kPanel = -2, kPop = -3, kDev = -4 };
+const char* SurfaceName(int id) { return id == kBar ? "bar" : id == kPanel ? "panel" : id == kDev ? "dev" : "pop"; }
+void OpenDev(int tab, const string& what, CefPoint at = CefPoint());
+void DropDev(int tab);
+void PlaceDev();
+
+// "CS+T" for Ctrl+Shift+T. Empty for keys no shortcut uses.
+string Combo(const CefKeyEvent& e) {
+  int k = e.windows_key_code;
+  string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
+      : k == 9 ? "Tab" : k == 27 ? "Esc" : k == 37 ? "Left" : k == 39 ? "Right" : k == 187 ? "Plus"
+      : k == 189 ? "Minus" : k == 188 ? "Comma" : k >= 112 && k <= 123 ? "F" + S(k - 111) : "";
+  if (key.empty()) return key;
+  string mods = string(e.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_COMMAND_DOWN) ? "C" : "") +
+                (e.modifiers & EVENTFLAG_SHIFT_DOWN ? "S" : "") + (e.modifiers & EVENTFLAG_ALT_DOWN ? "A" : "");
+  return mods.empty() ? key : mods + "+" + key;
+}
 
 class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHandler,
                public CefLoadHandler, public CefRequestHandler, public CefResourceRequestHandler,
@@ -484,16 +530,31 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       bool&) override {
     return tab() ? this : nullptr;
   }
-  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r,
+  ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, CefRefPtr<CefRequest> r,
                                    CefRefPtr<CefCallback> cb) override {
     string url = r->GetURL().ToString();
     if (url.rfind("http", 0) != 0) return RV_CONTINUE;
     string top;
     { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
     bool nav = r->GetResourceType() == RT_MAIN_FRAME;
+    // What the page sends, for the network watch. It looks at the first part and never leaves this process.
+    string body;
+    size_t sent = 0;
+    if (auto post = r->GetPostData()) {
+      CefPostData::ElementVector els;
+      post->GetElements(els);
+      for (auto& e : els) {
+        size_t n = e->GetBytesCount(), old = body.size(), take = std::min(n, kLook - std::min(kLook, old));
+        sent += n;
+        if (!take || e->GetType() != PDE_TYPE_BYTES) continue;
+        body.resize(old + take);
+        body.resize(old + e->GetBytes(take, &body[old]));
+      }
+    }
     uint64_t id;
     { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav}; }
-    g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType())}));
+    g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType()),
+                          nav ? top : f ? f->GetURL().ToString() : "", S(sent), body}));
     return RV_CONTINUE_ASYNC;
   }
   void OnProtocolExecution(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, bool& allow) override {
@@ -539,20 +600,12 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   // keyboard: the core owns the shortcut table
   bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e, CefEventHandle, bool*) override {
     if (e.type != KEYEVENT_RAWKEYDOWN) return false;
-    bool ctrl = e.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_COMMAND_DOWN);
-    bool shift = e.modifiers & EVENTFLAG_SHIFT_DOWN, alt = e.modifiers & EVENTFLAG_ALT_DOWN;
     static const std::set<string> known = {
         "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
         "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+B",
-        "CS+I", "CS+F", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
+        "CS+I", "CS+J", "CS+C", "CS+F", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
         "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
-    int k = e.windows_key_code;
-    string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
-        : k == 9 ? "Tab" : k == 27 ? "Esc" : k == 37 ? "Left" : k == 39 ? "Right" : k == 187 ? "Plus"
-        : k == 189 ? "Minus" : k == 188 ? "Comma" : k >= 112 && k <= 123 ? "F" + S(k - 111) : "";
-    if (key.empty()) return false;
-    string mods = string(ctrl ? "C" : "") + (shift ? "S" : "") + (alt ? "A" : "");
-    string combo = mods.empty() ? key : mods + "+" + key;
+    string combo = Combo(e);
     if (!known.count(combo)) return false;
     // Typing can start before the core has answered, so the box in the overlay takes the keyboard now.
     if (combo == "C+T" || combo == "CS+N" || combo == "C+L" || combo == "C+K" || combo == "F6") {
@@ -593,7 +646,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       case 2: CopyText(link); return true;
       case 3: Emit({"ask", S(id_), p->GetSelectionText().ToString()}); return true;
       case 4: Emit({"search", S(id_), p->GetSelectionText().ToString()}); return true;
-      case 5: { CefWindowInfo wi; CefBrowserSettings s; b->GetHost()->ShowDevTools(wi, nullptr, s, CefPoint(p->GetXCoord(), p->GetYCoord())); return true; }
+      case 5: if (tab()) OpenDev(id_, "", CefPoint(p->GetXCoord(), p->GetYCoord())); return true;
       case 6: b->GetHost()->StartDownload(p->GetSourceUrl()); return true;
     }
     return false;
@@ -622,7 +675,197 @@ void SchemeFactory::Deliver(CefRefPtr<CefBrowser> b, string body) {
   if (c) Emit({"ui", c->tab() ? "tab:" + S(c->id()) : SurfaceName(c->id()), body});
 }
 
+// Developer tools are Chromium's own page. In a window of their own Chromium runs them. Docked, they live
+// in a view of ours, and what they say to the page goes through this process: nothing listens on a port.
+const char kToolsPage[] = "devtools://devtools/bundled/devtools_app.html?ws=glasstide";
+const char kToolsWire[] = R"JS((() => {
+  if (location.protocol !== 'devtools:') return;
+  const say = window.glasstideTools;
+  delete window.glasstideTools;
+  let session = '', told = false;
+  window.WebSocket = class {
+    constructor() { this.readyState = 0; window.__tools = this; say('open'); }
+    opened(id) { session = id; this.readyState = 1; this.onopen && this.onopen({}); }
+    heard(text) {
+      const mark = `,"sessionId":"${session}"`, at = text.lastIndexOf(mark);
+      this.onmessage && this.onmessage({ data: at < 0 ? text : text.slice(0, at) + text.slice(at + mark.length) });
+    }
+    send(text) {
+      const m = JSON.parse(text);
+      if (!m.sessionId) m.sessionId = session;
+      say(JSON.stringify(m));
+      if (m.method === 'Runtime.enable' && !told) { told = true; setTimeout(() => say('ready'), 500); }
+    }
+    close() { this.readyState = 3; }
+  };
+  addEventListener('DOMContentLoaded', () => {
+    const host = window.InspectorFrontendHost;
+    if (!host) return;
+    host.openInNewTab = (url) => say('tab ' + url);
+    const parts = new Map();
+    host.save = (url, text, _as, packed) => {
+      const a = document.createElement('a'), raw = packed ? Uint8Array.from(atob(text), (c) => c.charCodeAt(0)) : text;
+      parts.set(url, [raw]);
+      a.href = URL.createObjectURL(new Blob([raw])); a.download = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()) || 'page.txt'; a.click();
+      setTimeout(() => window.InspectorFrontendAPI && InspectorFrontendAPI.savedURL && InspectorFrontendAPI.savedURL(url), 0);
+    };
+  });
+})())JS";
+
+class DevClient : public CefClient, public CefLifeSpanHandler, public CefKeyboardHandler, public CefFocusHandler,
+                  public CefRequestHandler, public CefLoadHandler, public CefDevToolsMessageObserver {
+ public:
+  DevClient(int tab, string what, bool docked) : tab_(tab), docked_(docked), what_(std::move(what)), owner_(new Client(tab)) {}
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+  CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefDownloadHandler> GetDownloadHandler() override { return owner_->GetDownloadHandler(); }
+  void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
+    g.live++;
+    auto it = g.tabs.find(tab_);
+    if (it != g.tabs.end()) it->second.dev_browser = b;
+    int id = 1000000100;
+    auto run = [&](const char* method, CefRefPtr<CefDictionaryValue> d) { b->GetHost()->ExecuteDevToolsMethod(id++, method, d); };
+    // Dark, like the window around them, unless the person picks a theme in their own settings.
+    run("Emulation.setEmulatedMedia", CefParseJSON("{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}", JSON_PARSER_RFC)->GetDictionary());
+    if (!docked_) return;
+    wire_ = b->GetHost()->AddDevToolsMessageObserver(this);
+    run("Page.enable", nullptr);
+    run("Runtime.enable", nullptr);
+    run("Runtime.addBinding", CefParseJSON("{\"name\":\"glasstideTools\"}", JSON_PARSER_RFC)->GetDictionary());
+    auto d = CefDictionaryValue::Create();
+    d->SetString("source", kToolsWire);
+    id = 1000000200;
+    run("Page.addScriptToEvaluateOnNewDocument", d);
+  }
+  // The page opens once the wire is in place, or it would look for a real server.
+  void OnDevToolsMethodResult(CefRefPtr<CefBrowser> b, int id, bool ok, const void*, size_t) override {
+    if (id == 1000000200 && ok) CefPostTask(TID_UI, base::BindOnce([](CefRefPtr<CefBrowser> b) { b->GetMainFrame()->LoadURL(kToolsPage); }, b));
+  }
+  void OnDevToolsEvent(CefRefPtr<CefBrowser> b, const CefString& method, const void* p, size_t n) override {
+    if (method != "Runtime.bindingCalled") return;
+    auto v = CefParseJSON(p, n, JSON_PARSER_RFC);
+    auto it = g.tabs.find(tab_);
+    if (!v || !v->GetDictionary() || it == g.tabs.end() || !it->second.browser) return;
+    string say = v->GetDictionary()->GetString("payload");
+    if (say == "open") {
+      Hang(it->second);
+      Ask(it->second.browser, "{\"id\":1000000010,\"method\":\"Target.getTargetInfo\"}");
+    } else if (say == "ready") { ready_ = true; Look(); Start(b->GetMainFrame());
+    } else if (say.rfind("tab ", 0) == 0) { Emit({"open", S(tab_), say.substr(4), "0"});
+    } else if (!it->second.dev_session.empty()) { Ask(it->second.browser, say); }
+  }
+  // Ends the tools' line to the page. Breakpoints, throttling and the like end with it.
+  static void Hang(Tab& t) {
+    if (t.dev_session.empty() || !t.browser) return;
+    string m = "{\"id\":1000000012,\"method\":\"Target.detachFromTarget\",\"params\":{\"sessionId\":\"" + t.dev_session + "\"}}";
+    t.dev_session.clear();
+    Ask(t.browser, m);
+  }
+  // Shows the element the person right-clicked.
+  void Look() {
+    auto it = g.tabs.find(tab_);
+    if (!ready_ || it == g.tabs.end() || it->second.dev_at.IsEmpty() || it->second.dev_session.empty()) return;
+    auto at = it->second.dev_at;
+    it->second.dev_at = CefPoint();
+    double zoom = std::pow(1.2, it->second.browser->GetHost()->GetZoomLevel());
+    string m = "{\"id\":1000000013,\"method\":\"Runtime.evaluate\",\"params\":{\"includeCommandLineAPI\":true,\"expression\":\"inspect(document.elementFromPoint(" +
+               S(std::lround(at.x / zoom)) + "," + S(std::lround(at.y / zoom)) + "))\"},\"sessionId\":\"" + it->second.dev_session + "\"}";
+    Ask(it->second.browser, m);
+  }
+  bool DoClose(CefRefPtr<CefBrowser>) override {
+    if (g.closing || !docked_) return false;
+    // Only the dock goes, not the window it is in.
+    CefPostTask(TID_UI, base::BindOnce(&DropDev, tab_));
+    return true;
+  }
+  void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
+    wire_ = nullptr;
+    auto it = g.tabs.find(tab_);
+    if (it != g.tabs.end() && it->second.dev_browser && it->second.dev_browser->IsSame(b)) {
+      it->second.dev_browser = nullptr;
+      it->second.dev = nullptr;
+      Hang(it->second);
+      PlaceDev();
+    }
+    if (--g.live <= 0) CefQuitMessageLoop();
+  }
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url, const CefString&,
+                     cef_window_open_disposition_t, bool, const CefPopupFeatures&, CefWindowInfo&,
+                     CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+    Emit({"open", S(tab_), url.ToString(), "0"});
+    return true;
+  }
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& u,
+                        cef_window_open_disposition_t, bool) override {
+    Emit({"open", S(tab_), u.ToString(), "0"});
+    return true;
+  }
+  void OnLoadEnd(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, int) override {
+    if (!docked_ && f->IsMain()) Start(f);
+  }
+  void Start(CefRefPtr<CefFrame> f) {
+    if (!what_.empty()) Show(f, what_);
+    what_.clear();
+  }
+  // The tools' own way in for the program around them. `inspect` picks an element, anything else is a panel.
+  static void Show(CefRefPtr<CefFrame> f, const string& what) {
+    f->ExecuteJavaScript("(function go(n){const a=window.InspectorFrontendAPI;if(!a){if(n)setTimeout(go,100,n-1);return}" +
+        string(what == "inspect" ? "a.enterInspectElementMode()" : "a.showPanel('" + what + "')") + "})(50)", "", 0);
+  }
+  bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e, CefEventHandle, bool*) override {
+    static const std::set<string> ours = {"F12", "CS+I", "CS+J", "CS+C", "C+T", "C+W", "CS+N", "C+Tab", "CS+Tab", "F11"};
+    if (e.type != KEYEVENT_RAWKEYDOWN) return false;
+    string combo = Combo(e);
+    if (!ours.count(combo)) return false;
+    Emit({"key", combo, S(tab_)});
+    return true;
+  }
+  void OnGotFocus(CefRefPtr<CefBrowser>) override { g.focused = kDev; }
+
+ private:
+  const int tab_;
+  const bool docked_;
+  bool ready_ = false;
+  string what_;
+  CefRefPtr<Client> owner_;  // files saved from the tools are ordinary downloads
+  CefRefPtr<CefRegistration> wire_;
+  IMPLEMENT_REFCOUNTING(DevClient);
+};
+
+void ToolsSay(int tab, const string& js) {
+  auto it = g.tabs.find(tab);
+  if (it != g.tabs.end() && it->second.dev && it->second.dev_browser) it->second.dev_browser->GetMainFrame()->ExecuteJavaScript(js, "", 0);
+}
+
+// Answers to the calls that open the tools' line: which page this is, then the line itself.
+void ToolsHeard(int tab, int id, const string& result) {
+  auto it = g.tabs.find(tab);
+  auto v = id == 1000000010 || id == 1000000011 ? CefParseJSON(result, JSON_PARSER_RFC) : nullptr;
+  if (!v || !v->GetDictionary() || it == g.tabs.end() || !it->second.dev) return;
+  auto d = v->GetDictionary();
+  if (id == 1000000010 && d->GetDictionary("targetInfo")) {
+    string m = "{\"id\":1000000011,\"method\":\"Target.attachToTarget\",\"params\":{\"flatten\":true,\"targetId\":\"" +
+               d->GetDictionary("targetInfo")->GetString("targetId").ToString() + "\"}}";
+    Ask(it->second.browser, m);
+  } else if (id == 1000000011) {
+    it->second.dev_session = d->GetString("sessionId");
+    ToolsSay(tab, "__tools.opened('" + it->second.dev_session + "')");
+  }
+}
+
 // ---- views -----------------------------------------------------------------------------------
+
+// Developer tools in their own window. Chromium insists on its own style for them.
+class ToolsDelegate : public CefBrowserViewDelegate {
+ public:
+  CefSize GetPreferredSize(CefRefPtr<CefView>) override { return CefSize(1100, 760); }
+  cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
+ private:
+  IMPLEMENT_REFCOUNTING(ToolsDelegate);
+};
 
 class ViewDelegate : public CefBrowserViewDelegate {
  public:
@@ -630,12 +873,13 @@ class ViewDelegate : public CefBrowserViewDelegate {
   CefSize GetPreferredSize(CefRefPtr<CefView>) override {
     if (id_ == kBar) return CefSize(800, g.bar_h);
     if (id_ == kPanel) return CefSize(g.panel_w, 400);
+    if (id_ == kDev) return CefSize(100, 34);
     return CefSize(800, 600);
   }
   cef_runtime_style_t GetBrowserRuntimeStyle() override { return CEF_RUNTIME_STYLE_ALLOY; }
   CefRefPtr<CefBrowserViewDelegate> GetDelegateForPopupBrowserView(
       CefRefPtr<CefBrowserView>, const CefBrowserSettings&, CefRefPtr<CefClient> client, bool devtools) override {
-    if (devtools) return this;
+    if (devtools) return new ToolsDelegate;
     auto* c = static_cast<Client*>(client.get());
     return new ViewDelegate(c ? c->id() : 0);
   }
@@ -668,6 +912,77 @@ CefRefPtr<CefBrowserView> MakeView(int id, const string& url, CefRefPtr<CefReque
   return CefBrowserView::CreateBrowserView(new Client(id), url, s, nullptr, ctx, new ViewDelegate(id));
 }
 
+class DevBoxDelegate : public CefPanelDelegate {
+ public:
+  CefSize GetPreferredSize(CefRefPtr<CefView>) override { 
+    // The page keeps some room, however small the window gets.
+    auto all = g.mid->GetSize();
+    int most = (g.dock == "bottom" ? all.height : all.width) - 200, n = all.IsEmpty() ? g.dev_size : std::max(200, std::min(g.dev_size, most));
+    return CefSize(n, n);
+  }
+ private:
+  IMPLEMENT_REFCOUNTING(DevBoxDelegate);
+};
+
+// Shows the tools of the open tab beside or under its page, and nothing when it has none.
+void PlaceDev() {
+  if (!g.window || !g.mid || g.closing) return;
+  auto it = g.tabs.find(g.active);
+  bool on = it != g.tabs.end() && it->second.dev;
+  if (!on && !g.dev_bar) return;
+  if (!g.dev_bar) {
+    g.dev_bar = MakeView(kDev, "glasstide://dev/");
+    g.dev_box->AddChildViewAt(g.dev_bar, 0);
+  }
+  CefBoxLayoutSettings b;
+  b.horizontal = g.dock != "bottom";
+  b.cross_axis_alignment = CEF_AXIS_ALIGNMENT_STRETCH;
+  g.mid->SetToBoxLayout(b)->SetFlexForView(g.content, 1);
+  for (auto& [id, t] : g.tabs) if (t.dev && t.dev->IsVisible() != (on && id == g.active)) t.dev->SetVisible(on && id == g.active);
+  g.dev_box->SetVisible(on);
+  g.dev_box->InvalidateLayout();
+  g.window->Layout();
+}
+
+bool HasDev(const Tab& t) { return t.dev || (t.browser && t.browser->GetHost()->HasDevTools()); }
+
+void OpenDev(int tab, const string& what, CefPoint at) {
+  auto it = g.tabs.find(tab);
+  if (it == g.tabs.end() || !it->second.browser || !g.dev_stack) return;
+  Tab& t = it->second;
+  CefWindowInfo wi;
+  CefBrowserSettings s;
+  bool open = HasDev(t);
+  t.dev_at = at;
+  if (!open && g.dock != "window") {
+    s.background_color = g.bg;
+    t.dev = CefBrowserView::CreateBrowserView(new DevClient(tab, what, true), "about:blank", s, nullptr, nullptr, new ViewDelegate(0));
+    t.dev->SetVisible(false);
+    g.dev_stack->AddChildView(t.dev);
+    PlaceDev();
+  } else if (!t.dev && (!open || !at.IsEmpty())) {
+    t.browser->GetHost()->ShowDevTools(wi, new DevClient(tab, what, false), s, at);
+  }
+  if (t.dev) t.dev->RequestFocus();
+  if (!open || !t.dev_browser) return;
+  if (!what.empty()) DevClient::Show(t.dev_browser->GetMainFrame(), what);
+  if (t.dev) static_cast<DevClient*>(t.dev_browser->GetHost()->GetClient().get())->Look();
+}
+
+// Letting go of a docked view closes it, as with tabs.
+void DropDev(int tab) {
+  auto it = g.tabs.find(tab);
+  if (it == g.tabs.end()) return;
+  auto view = it->second.dev;
+  it->second.dev = nullptr;
+  DevClient::Hang(it->second);
+  if (!view) { if (it->second.browser) it->second.browser->GetHost()->CloseDevTools(); return; }
+  view->SetVisible(false);
+  if (g.dev_stack) g.dev_stack->RemoveChildView(view);
+  PlaceDev();
+  if (tab == g.active && it->second.view) it->second.view->RequestFocus();
+}
+
 CefRefPtr<CefImage> Picture(const string& name) {
   std::ifstream f(FsPath(g.ui_dir + name), std::ios::binary);
   string png((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -696,8 +1011,20 @@ class WindowDelegate : public CefWindowDelegate {
     g.content = CefPanel::CreatePanel(new RowDelegate);
     g.content->SetToFillLayout();
     g.content->SetBackgroundColor(g.bg);
-    g.row->AddChildView(g.content);
-    row->SetFlexForView(g.content, 1);
+    g.mid = CefPanel::CreatePanel(new RowDelegate);
+    g.mid->AddChildView(g.content);
+    g.mid->SetToBoxLayout(h)->SetFlexForView(g.content, 1);
+    g.dev_box = CefPanel::CreatePanel(new DevBoxDelegate);
+    g.dev_box->SetBackgroundColor(g.bg);
+    g.dev_stack = CefPanel::CreatePanel(new RowDelegate);
+    g.dev_stack->SetToFillLayout();
+    auto box = g.dev_box->SetToBoxLayout(v);
+    g.dev_box->AddChildView(g.dev_stack);
+    box->SetFlexForView(g.dev_stack, 1);
+    g.dev_box->SetVisible(false);
+    g.mid->AddChildView(g.dev_box);
+    g.row->AddChildView(g.mid);
+    row->SetFlexForView(g.mid, 1);
     g.bar = MakeView(kBar, "glasstide://bar/");
     g.bar->SetBackgroundColor(g.bg);
     w->AddChildView(g.bar);
@@ -713,7 +1040,8 @@ class WindowDelegate : public CefWindowDelegate {
     Emit({"window", "shown"});
   }
   void OnWindowDestroyed(CefRefPtr<CefWindow>) override {
-    g.window = nullptr; g.bar = g.panel = g.pop = nullptr; g.overlay = nullptr; g.row = g.content = nullptr;
+    g.window = nullptr; g.bar = g.panel = g.pop = g.dev_bar = nullptr; g.overlay = nullptr;
+    g.row = g.mid = g.content = g.dev_box = g.dev_stack = nullptr;
   }
   void OnWindowBoundsChanged(CefRefPtr<CefWindow> w, const CefRect& r) override {
     ApplyDrag();
@@ -724,9 +1052,9 @@ class WindowDelegate : public CefWindowDelegate {
       g.closing = true;
       Emit({"closing"});
       for (auto& [id, t] : std::map<int, Tab>(g.tabs))
-        if (t.browser) t.browser->GetHost()->CloseBrowser(true);
+        for (auto& b : {t.dev_browser, t.browser}) if (b) b->GetHost()->CloseBrowser(true);
       if (g.overlay) g.overlay->SetVisible(false);
-      for (auto& v : {g.bar, g.panel, g.pop})
+      for (auto& v : {g.bar, g.panel, g.pop, g.dev_bar})
         if (v && v->GetBrowser()) v->GetBrowser()->GetHost()->CloseBrowser(true);
     }
     return true;
@@ -743,6 +1071,7 @@ void Client::OnFullscreenModeChange(CefRefPtr<CefBrowser>, bool on) {
   if (!tab() || !g.window) return;
   g.bar->SetVisible(!on);
   if (g.panel) g.panel->SetVisible(!on && g.panel_w > 0);
+  if (on) g.dev_box->SetVisible(false); else PlaceDev();
   g.window->SetFullscreen(on);
   Emit({"fullscreen", S(id_), on ? "1" : "0"});
 }
@@ -819,7 +1148,7 @@ void Fetch(int id, const string& method, const string& url, const string& header
 // ---- commands from the core ------------------------------------------------------------------
 
 CefRefPtr<CefBrowserView> SurfaceView(const string& s) {
-  return s == "bar" ? g.bar : s == "panel" ? g.panel : s == "pop" ? g.pop : nullptr;
+  return s == "bar" ? g.bar : s == "panel" ? g.panel : s == "pop" ? g.pop : s == "dev" ? g.dev_bar : nullptr;
 }
 
 void Run(Msg m) {
@@ -860,11 +1189,13 @@ void Run(Msg m) {
     it->second.view->SetVisible(true);
     g.active = id;
     ApplyDrag();
+    PlaceDev();
     g.content->Layout();
     if (arg(2) == "1") it->second.view->RequestFocus();
   } else if (c == "tab_close") {
     auto it = g.tabs.find(static_cast<int>(N(arg(1))));
     if (it == g.tabs.end()) return;
+    if (HasDev(it->second)) DropDev(it->first);
     // Letting go of the view is what closes a tab. CloseBrowser() would close the whole window.
     auto view = it->second.view;
     it->second.view = nullptr;
@@ -880,7 +1211,22 @@ void Run(Msg m) {
   } else if (c == "zoom") { if (b) b->GetHost()->SetZoomLevel(std::strtod(arg(2).c_str(), nullptr));
   } else if (c == "find") { if (b) { if (arg(2).empty()) b->GetHost()->StopFinding(true); else b->GetHost()->Find(arg(2), arg(3) != "0", false, arg(4) == "1"); }
   } else if (c == "print") { if (b) b->GetHost()->Print();
-  } else if (c == "devtools") { if (b) { CefWindowInfo wi; CefBrowserSettings s; b->GetHost()->ShowDevTools(wi, nullptr, s, CefPoint()); }
+  } else if (c == "devtools") {  // tab, "toggle", "open" or "close", panel to show
+    int id = static_cast<int>(N(arg(1)));
+    if (!b) return;
+    if (arg(2) == "close" || (arg(2) == "toggle" && HasDev(g.tabs[id]))) DropDev(id); else OpenDev(id, arg(3));
+  } else if (c == "dev_dock") {  // right, bottom or window; size
+    bool move = arg(1) != g.dock && (arg(1) == "window" || g.dock == "window");
+    g.dock = arg(1);
+    g.dev_size = static_cast<int>(N(arg(2)));
+    if (!move) { PlaceDev(); return; }
+    std::vector<int> open;
+    for (auto& [id, t] : g.tabs) if (t.dev_browser) open.push_back(id);
+    for (int id : open) DropDev(id);
+    // They close in their own time, and only then can they open in the other place.
+    if (std::count(open.begin(), open.end(), g.active)) CefPostDelayedTask(TID_UI, base::BindOnce([](int id) { OpenDev(id, ""); }, g.active), 300);
+  } else if (c == "tell") {  // from the filter thread to the core
+    Emit(Msg(m.begin() + 1, m.end()));
   } else if (c == "download") { if (b) b->GetHost()->StartDownload(arg(2));
   } else if (c == "focus") {
     auto it = g.tabs.find(static_cast<int>(N(arg(1))));

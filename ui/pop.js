@@ -1,6 +1,7 @@
 'use strict';
 let s = { tabs: [] }, at = 0, timer = 0, kind = '';
 const box = $('#in');
+const cash = (n, cur) => { try { return new Intl.NumberFormat([], cur ? { style: 'currency', currency: cur } : { minimumFractionDigits: 2 }).format(n / 100); } catch { return `${(n / 100).toFixed(2)} ${cur}`; } };
 const close = () => send('pop_close');
 const act = (t, more) => () => { close(); send(t, more); };
 const go = (page) => act('open', { url: `glasstide://${page}/` });
@@ -41,7 +42,7 @@ const DRAW = {
     show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
       row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this form', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
-      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('key', 'Your details', act('you_page')), sep(),
+      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('key', 'Your details', act('you_page')), sep(),
       row('people', 'Accounts', act('key', { key: 'CS+M' }), 'Ctrl+Shift+M'), row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
@@ -58,7 +59,7 @@ const DRAW = {
       warn ? m.risk.reasons.map((r) => fact('alert', r, bad ? 'bad' : 'warn')) : fact('check', 'The address has no signs of a fake site'),
       m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : '')),
       !m.google && h('div.r', { style: 'padding:4px 0;margin-top:8px' }, h('span.grow', null, 'Block ads and trackers here'), flip(!m.trusted, (on) => { send('trust', { site: m.site, on: !on }); close(); }))),
-      sep(), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
+      sep(), row('net', 'See what this page talks to', act('open', { url: `glasstide://network/?tab=${s.active}` })), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
   },
   permission(m) {
     const say = (ok) => () => send('permission', { id: m.id, ok });
@@ -69,6 +70,26 @@ const DRAW = {
     b.set('ask');
     show(a.level, h('div.al', null, b, h('div.grow', null, h('h3', null, a.title), h('p', null, a.detail)), iconBtn('x', 'Dismiss', () => { send('hush'); close(); })));
     timer = setTimeout(close, a.level === 'danger' ? 14000 : 8000);
+  },
+  shop(m) {
+    const list = row('bag', 'Open the shopping list', go('shopping'));
+    if (!m.web) return show('', h('div.p', null, h('h3', null, 'Shopping'), h('p', null, m.sealed ? 'Sealed tabs leave no trace, so nothing here can go on the list.' : 'Open a product page to put it on your list or watch its stock.')), sep(), list);
+    if (!m.page && !m.offer) return show('', h('div.p', null, h('h3', null, 'Reading the page')), sep(), list);
+    const o = m.offer, p = m.page || { name: o.title, price: o.price, currency: o.currency, stock: o.stock, left: o.left, image: '' };
+    const money = p.price >= 0 ? cash(p.price, p.currency) : 'I could not find a price here';
+    const under = h('input', { value: m.target >= 0 ? (m.target / 100).toFixed(2) : '', placeholder: 'any drop', inputMode: 'decimal', 'aria-label': 'Tell me at or under this price', onchange: (e) => send('shop_set', { id: m.item, key: 'target', value: e.target.value }), onkeydown: (e) => e.key === 'Enter' && e.target.blur() });
+    show('shop', ...[h('div.p', null, h('div.what', null, p.image && h('img', { src: p.image, alt: '', onerror: (e) => e.target.remove(), onload: fit }), h('div.grow', null, h('h3', null, p.name), h('p', null, money, p.stock && h('span.pow.' + { in: 'low', low: 'medium', soon: 'medium', out: 'high' }[p.stock], { style: 'margin-left:8px' }, p.left > 0 ? `${p.left} left` : { in: 'In stock', low: 'Almost gone', soon: 'Not out yet', out: 'Sold out' }[p.stock])))),
+      o ? null : h('div.acts', null, h('button.btn.main', { onclick: () => send('shop_save') }, 'Add to my list'))),
+      h('div.r', null, icon('eye'), h('span.grow', null, 'Tell me when stock or price changes'), flip(!!(o && o.watch), (on) => send('shop_watch', { on }))),
+      o && o.watch && h('div.r', null, icon('down'), h('span.grow', null, 'Only when the price is at or under'), under),
+      row('drag', o && o.spot ? `Watching "${o.seen || 'the place you picked'}"` : 'Point at the stock level on the page', () => send('shop_pick')),
+      m.ai && row(orb(18, true), 'Find it cheaper', () => send('shop_find_page')), sep(), list].filter(Boolean));
+  },
+  deal(m) {
+    const n = m.news, b = orb(44);
+    b.set(n.kind === 'stock' || n.kind === 'price' ? 'hello' : 'ask');
+    show('', h('div.al', null, b, h('div.grow', null, h('h3', null, n.title), h('p', null, n.detail), n.url && h('div.acts', null, h('button.btn.main', { onclick: () => { close(); send('open', { url: n.url }); } }, 'Open the page'))), iconBtn('x', 'Dismiss', () => { send('hush'); close(); })));
+    timer = setTimeout(close, n.url ? 14000 : 7000);
   },
   terms(m) {
     const b = orb(44), yes = (mark) => () => send('terms_read', { mark });
@@ -184,7 +205,7 @@ const pictures = new Map();
 on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
-  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'peek') catching = false;
+  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'peek') catching = false;
   if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
   at = m.id || 0; kind = m.kind;
   document.body.className = 'glass ' + (kind === 'command' ? 'command' : kind === 'grid' ? 'grid' : 'menu');

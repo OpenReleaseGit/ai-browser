@@ -99,10 +99,10 @@ This is a task the person handed off. They keep browsing while you work:
 
 /// What a handed-off task may use: its own tabs and reading, not the browser's controls.
 pub fn alone_may(tool: str) -> bool {
-    "plan list_tabs read_page page_elements see_page search_history list_bookmarks list_downloads read_download open_tab close_tabs go_to click type_text choose press_key hover click_at drag type_here wait scroll read_tabs".split(" ").contains(tool)
+    "plan list_tabs read_page page_elements see_page search_history list_bookmarks list_downloads read_download open_tab close_tabs go_to click type_text choose press_key hover click_at drag type_here wait scroll read_tabs shopping_list add_to_shopping_list save_offers".split(" ").contains(tool)
 }
 
-priv fn tool(name: str, about: str, props: str, required: str) -> str {
+pub fn tool(name: str, about: str, props: str, required: str) -> str {
     let o = glasstide.json.Obj.new()
     o.text("type", "function")
     o.text("name", name)
@@ -121,7 +121,7 @@ const GROUP: str = "glasstide_app"
 pub fn bare(name: str) -> str { if name.starts_with("$GROUP.") { name[GROUP.len() + 1..name.len()].clone() } else { name.clone() } }
 
 /// `group` puts the tools in one named group, which is the form a ChatGPT plan accepts.
-pub fn tools(history: bool, files: bool, act: bool, group: bool, alone: bool) -> str {
+pub fn tools(history: bool, files: bool, act: bool, shop: bool, group: bool, alone: bool) -> str {
     let t: Vec<str> = [
         tool("plan", "Show the person your steps as a checklist. Send the whole list every time. current is the number of the step you are on, or one past the last when all are done.", "\"steps\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"current\":{\"type\":\"integer\"}", "\"steps\",\"current\""),
         tool("read_tabs", "Read the start of several tabs at once, to compare or summarize them. An empty list means every open tab.", "\"tabs\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}", "\"tabs\""),
@@ -171,6 +171,7 @@ pub fn tools(history: bool, files: bool, act: bool, group: bool, alone: bool) ->
     }
     if act && history { t.push(tool("forget_history", "Forget one visited address, or \"all\". The person is asked first.", "\"address\":{\"type\":\"string\"}", "\"address\"")) }
     if act && files { t.push(tool("download_action", "Act on a downloaded file by its number from list_downloads. Deleting removes the file from the computer and asks first.", "\"id\":{\"type\":\"integer\"},\"do\":{\"type\":\"string\",\"enum\":[\"open\",\"show_in_folder\",\"pause\",\"resume\",\"cancel\",\"retry\",\"delete\"]}", "\"id\",\"do\"")) }
+    if shop { for x in glasstide.shop.tools(act) { t.push(x.clone()) } }
     if alone { t.retain { x => alone_may(glasstide.json.get(glasstide.json.flat(x), "name")) } }
     if !group { return glasstide.json.list(t) }
     let o = glasstide.json.Obj.new()
@@ -190,7 +191,7 @@ pub fn Agent.request(g: Agent, s: glasstide.settings.Store, plan: bool) -> str {
     if g.id > 0 { rules.push(ALONE) }
     o.text("instructions", rules)
     o.raw("input", glasstide.json.list(g.items))
-    o.raw("tools", tools(s.on("ai.history"), s.on("ai.files"), s.get("ai.freedom") != "read", plan, g.id > 0))
+    o.raw("tools", tools(s.on("ai.history"), s.on("ai.files"), s.get("ai.freedom") != "read", s.on("shop.on"), plan, g.id > 0))
     if !plan { o.flag("parallel_tool_calls", false) }
     o.flag("stream", true)
     // Nothing is kept on OpenAI's side; the conversation lives here and is sent whole.
@@ -291,7 +292,7 @@ pub fn Agent.hear(mut g: Agent, chunk: str) -> Vec<Got> {
 
 /// Tools that only look, or that change nothing but the view.
 pub fn looks(tool: str) -> bool {
-    "plan read_tabs list_routines run_routine hand_off task_results list_tabs read_page highlight page_elements see_page security_report list_settings list_bookmarks search_history list_downloads read_download scroll hover wait switch_tab open_browser_page".split(" ").contains(tool)
+    "plan read_tabs shopping_list list_routines run_routine hand_off task_results list_tabs read_page highlight page_elements see_page security_report list_settings list_bookmarks search_history list_downloads read_download scroll hover wait switch_tab open_browser_page".split(" ").contains(tool)
 }
 
 /// `must` questions are asked every time, even after "Allow all this time".
@@ -480,7 +481,7 @@ test "long conversations are cut at a question" {
 }
 
 test "a handed-off task gets no hold of the browser's controls" {
-    let t = tools(true, true, true, false, true)
+    let t = tools(true, true, true, true, false, true)
     for name in ["open_tab", "click", "read_tabs"] { assert t.contains("\"name\":\"$name\"") }
     for name in ["change_setting", "browser_action", "hand_off", "switch_tab", "forget_history", "site_blocking"] { assert !t.contains("\"name\":\"$name\"") && !alone_may(name) }
 }

@@ -19,8 +19,11 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. Give it a task and it carries it out: it opens pages, clicks, types, drags, and runs tabs, downloads, bookmarks and settings. You see its steps as a checklist and can press Stop at any time
 - It asks before it buys, sends or deletes, and before anything it read in your mail, files or history could go to another site. The Assistant activity page lists everything it did
 - Hand off a task and it runs in its own tabs while you browse, up to four at once. Save tasks as routines, teach one by doing it once, and run it on command or on a schedule while the browser is open
+- Shopping: a list with the best price and stock for each thing. On a product page, press the bag in the strip and point at the stock level, and the browser tells you when it is back, nearly gone or cheaper. It reads watched pages one at a time in the background, every 30 minutes by default and only while it is open
+- Find cheapest: the assistant compares stores, then the browser opens each page itself to check the price and stock. Look-alike stores are left out
 - Remembers what you type into forms and fills in the next one, on websites and in PDFs. It works with any question a form asks, not only name and address. See [Your details](#your-details)
-- About 45 settings, and a page that says what each installed extension is able to do
+- Chromium's full developer tools, beside the page, under it or in their own window: F12, Ctrl+Shift+J for the console, Ctrl+Shift+C to pick an element
+- About 60 settings, and a page that says what each installed extension is able to do
 
 The threat monitor is on by default, and so is its voice:
 
@@ -28,6 +31,7 @@ The threat monitor is on by default, and so is its voice:
 - Stops pages that copy a harmful command for you to paste
 - Warns when a password is reused, or a Google password is typed somewhere else
 - Checks what a download really is and holds back disguised programs
+- Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI
 
@@ -63,6 +67,7 @@ See [docs/building.md](docs/building.md) to build it.
 - Unlocking your details with a real face, finger or PIN, and with a real security chip. The build machine has neither, so only the encryption, the recovery code and the Windows account layer are checked there
 - Filling in forms inside a frame from another site, such as most card payment boxes. These are left alone
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
+- Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens
 - Long sessions, many tabs, several screens
 
 The SHA-256 is published next to the installer, so it catches a damaged or swapped download but not someone who takes over this GitHub account. That needs a code-signing certificate, which the files do not have yet.

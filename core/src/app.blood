@@ -43,6 +43,8 @@ pub struct Tab {
     /// The execution context of Lume's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
+    /// The page sells something.
+    pub product: bool = false
     /// Given a size of its own, because the assistant works in it while it is out of sight.
     pub sized: bool = false
 }
@@ -111,6 +113,8 @@ pub struct App {
     pub event_name: str = ""
     pub panel: bool = false
     pub panel_w: i64 = 380
+    /// The strip above docked developer tools exists.
+    pub tools: bool = false
     pub pop: str = ""
     pub pop_x: i64 = 0
     /// Distance from the top, or -1 for just under the strip.
@@ -171,6 +175,7 @@ pub struct App {
     /// The clock on the wall, as the panel wrote it. The assistant needs it for words like "yesterday".
     pub local_time: str = ""
     pub login: glasstide.signin.Login
+    pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
@@ -196,6 +201,7 @@ pub fn to_page(where: str, json: str) needs { glasstide.bridge.Host } { glasstid
 pub fn App.to_all(a: App, json: str) needs { glasstide.bridge.Host } {
     to_page("bar", json)
     if a.panel { to_page("panel", json) }
+    if a.tools { to_page("dev", json) }
     for t in a.tabs { if t.ready && t.url.starts_with("glasstide://") { to_page("tab:${t.id}", json) } }
 }
 
@@ -278,6 +284,7 @@ pub fn App.close(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clo
         if a.closed.len() > 50 { a.closed.drop_front(1) }
     }
     if !t.asleep { glasstide.bridge.send(["tab_close", n(id)]) }
+    glasstide.bridge.send(["filter", "gone", n(id)])
     if a.active == id {
         a.active = 0
         if a.tabs.len() == 0 { let _ = a.open("glasstide://newtab/", true, false, 0) }
@@ -511,7 +518,7 @@ pub fn App.say(a: App, text: str) needs { glasstide.bridge.Host } {
 // ---- the filter thread's copy of the rules ----
 
 pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
-    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites")] {
+    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network")] {
         glasstide.bridge.send(["filter", "set", k.clone(), if a.settings.on(name) { "1" } else { "0" }])
     }
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }
@@ -523,6 +530,11 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
 
 /// One strip, the same height on every page, plus a row for bookmarks if the person wants them.
 pub fn App.strip_height(a: App) -> i64 { if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 88i64 } else { 56i64 } }
+
+/// Tells the host where developer tools go and how much room they get.
+pub fn App.dock(a: App) needs { glasstide.bridge.Host } {
+    glasstide.bridge.send(["dev_dock", a.settings.get("dev.dock"), a.settings.get("dev.size")])
+}
 
 /// Whether the assistant has a way to reach OpenAI.
 pub fn App.can_ask(a: App) -> bool { a.login.on() || !a.ai.key.is_empty() }

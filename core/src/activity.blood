@@ -1,0 +1,43 @@
+/// What the assistant did, in order, for the person to look back on.
+namespace glasstide.activity
+
+@derive(std.Json)
+pub struct Act {
+    pub at: i64
+    /// `task`, `looked`, `did`, `allowed` (after asking), `refused` or `stopped`.
+    pub how: str
+    pub what: str
+    pub site: str = ""
+    /// The handed-off task it belongs to, if any.
+    pub job: u64 = 0
+}
+
+pub fn wrote(mut a: glasstide.app.App, how: str, what: str, site: str) needs { std.sys.Clock } {
+    // Secrets the person pasted into a request do not belong in a list on disk.
+    let words = glasstide.guard.redact(what).text
+    let end = words.floor_char_boundary(std.num.min(words.len(), 400))
+    a.acts.push(Act { at: glasstide.app.wall_s(), how: how.clone(), what: words[0..end].clone(), site: site.clone(), job: a.ai.id })
+    if a.acts.len() > 2000 { a.acts.drop_front(500) }
+    a.save_acts = true
+}
+
+pub fn load(mut a: glasstide.app.App) needs { std.sys.Fs } { a.acts = std.json.decode<Vec<Act>>(a.read("activity.json")) ?? [] }
+
+pub fn save(mut a: glasstide.app.App) needs { std.sys.Fs } {
+    if !a.save_acts { return }
+    a.save_acts = false
+    // Someone who keeps no history keeps no list of visited sites here either.
+    if a.settings.on("private.history") { a.write("activity.json", std.json.encode(a.acts)) }
+}
+
+pub fn clear(mut a: glasstide.app.App) needs { std.sys.Fs } {
+    a.acts = []
+    a.save_acts = false
+    a.write("activity.json", "[]")
+}
+
+pub fn tell(a: glasstide.app.App, who: str) needs { glasstide.bridge.Host } {
+    let o = glasstide.json.Obj.of("activity")
+    o.raw("rows", std.json.encode(a.acts))
+    glasstide.app.to_page(who, o.end())
+}

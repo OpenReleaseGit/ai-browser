@@ -47,7 +47,8 @@ const ICONS = {
   drag: 'M12 4v16M4 12h16', shelf: 'M4 6h16v8H4zM7 18h10',
   net: 'M12 8.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 20.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM18 20.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM10.800 8.300L7.200 15.700M13.200 8.300l3.600 7.400', side: 'M4 5h16v14H4zM14 5v14', under: 'M4 5h16v14H4zM4 13.500h16', apart: 'M4 8h11v11H4zM9 8V5h11v11h-5',
   grid: 'M4.500 5h6v6h-6zM13.500 5h6v6h-6zM4.500 14h6v5.500h-6zM13.500 14h6v5.500h-6z', enter: 'M19 6v6a2 2 0 0 1-2 2H6M10 10l-4 4 4 4', moon: 'M19 14.500A8 8 0 0 1 9.500 5a7.500 7.500 0 1 0 9.500 9.500z',
-  chat: 'M5 5.500h14v10H11l-4 4v-4H5z', brush: 'M14 4l6 6-8 8H6v-6zM12 6l6 6', bolt: 'M13 3L5 13.500h6L10 21l8-10.500h-6z', key: 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', eye: 'M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', power: 'M12 4v8M7.500 6.500a7 7 0 1 0 9 0',
+  people: 'M9 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3 19.500c0-3.300 2.700-5.500 6-5.500s6 2.200 6 5.500M15.500 4.900a3.500 3.500 0 0 1 0 6.300M17.500 14.500c2.100.8 3.500 2.600 3.500 5',
+  chat: 'M5 5.500h14v10H11l-4 4v-4H5z', brush: 'M14 4l6 6-8 8H6v-6zM12 6l6 6', loop: 'M5 11a7 7 0 0 1 12-4l2 2M19 5v4h-4M19 13a7 7 0 0 1-12 4l-2-2M5 19v-4h4', bolt: 'M13 3L5 13.500h6L10 21l8-10.500h-6z', key: 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', eye: 'M3 12c2.500-4 5.500-6 9-6s6.500 2 9 6c-2.500 4-5.500 6-9 6s-6.500-2-9-6zM12 14.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5z', power: 'M12 4v8M7.500 6.500a7 7 0 1 0 9 0',
 };
 function icon(name) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -82,6 +83,15 @@ function orb(size, plain) {
   };
   if (!plain) setTimeout(blink, 2500);
   return e;
+}
+
+/** An account's picture: its first letter on its color. */
+const COLORS = ['ice', 'ember', 'green', 'violet', 'rose', 'gold'];
+const face = (a, size = 22) => h('span.face.c-' + (COLORS.includes(a.color) ? a.color : 'ice'), { style: `width:${size}px;height:${size}px;font-size:${Math.round(size * .5)}px`, 'aria-hidden': 'true' }, ([...a.name.trim()][0] || '?').toUpperCase());
+/** Six dots to pick a color from. */
+function dots(now, pick) {
+  const all = COLORS.map((c) => h('button.dot.c-' + c, { type: 'button', role: 'radio', title: c[0].toUpperCase() + c.slice(1), 'aria-label': c, 'aria-checked': String(c === now), onclick: () => { all.forEach((e, i) => e.setAttribute('aria-checked', String(COLORS[i] === c))); pick(c); } }));
+  return h('div.dots', { role: 'radiogroup', 'aria-label': 'Color' }, ...all);
 }
 
 const broken = new Set();

@@ -32,3 +32,5 @@ h2 { font: 600 28px var(--display); letter-spacing: -.025em; margin-bottom: 18px
 .net .pow.off { background: var(--press); color: var(--soft); } .lvl.none { background: var(--faint); }
 .pick { height: 36px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); padding: 0 12px; max-width: 320px; }
 .foot { margin-top: auto; padding: 18px 0 0; } :root[data-theme=light] .foot .made { background: #0d0f16; }
+.person { gap: 14px; } .set.person input { min-width: 0; width: 100%; max-width: 220px; } #accounts .set { border-top: 1px solid var(--line); } #accounts .set:first-child { border-top: 0; }
+.does { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 178px; }

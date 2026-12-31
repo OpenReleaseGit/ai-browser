@@ -13,9 +13,12 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Ctrl+L opens a command bar that finds addresses, searches, open tabs, history and actions in one box
 - Offers to read terms of service, privacy policies and sign-up pages for you. It marks the worrying parts on the page and explains them in plain words. Nothing is sent to OpenAI until you say yes
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates
+- Several accounts, such as Personal and Work, each in its own window with its own website and ChatGPT sign-ins, history, bookmarks and settings. Switch with the round button in the strip or Ctrl+Shift+M
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
-- An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. It can read tabs, downloads, history and settings, and click and type in pages. It asks before risky steps
+- An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. Give it a task and it carries it out: it opens pages, clicks, types, drags, and runs tabs, downloads, bookmarks and settings. You see its steps as a checklist and can press Stop at any time
+- It asks before it buys, sends or deletes, and before anything it read in your mail, files or history could go to another site. The Assistant activity page lists everything it did
+- Hand off a task and it runs in its own tabs while you browse, up to four at once. Save tasks as routines, teach one by doing it once, and run it on command or on a schedule while the browser is open
 - Chromium's full developer tools, beside the page, under it or in their own window: F12, Ctrl+Shift+J for the console, Ctrl+Shift+C to pick an element
 - About 45 settings, and a page that says what each installed extension is able to do
 

@@ -70,6 +70,28 @@ Check "opened and closed six quickly" 4
 Snap "after"
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Two accounts at once: separate folders and windows, and closing one leaves the other alone.
+$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-accounts"; $second = "$prof\accounts\a0000beef"
+New-Item -ItemType Directory -Force $second | Out-Null
+$root = "--profile=$($prof.Replace('\','/'))"
+function Expect($what, $ok) { Write-Host "$what`: $ok"; if (!$ok) { $script:bad++ } }
+$p = Start-Process "$Dir\lume.exe" -ArgumentList $root, "https://example.com/" -PassThru
+$q = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "https://example.org/" -PassThru
+Start-Sleep 12; $p.Refresh(); $q.Refresh()
+Expect "two accounts, two windows" (!$p.HasExited -and !$q.HasExited -and $p.MainWindowHandle -ne 0 -and $q.MainWindowHandle -ne 0)
+Expect "each has its own tabs" ("$(Get-Content "$prof\session.json" -Raw)" -like "*example.com*" -and "$(Get-Content "$second\session.json" -Raw)" -like "*example.org*")
+Expect "each has its own cookies" ((Test-Path "$prof\engine\Default") -and (Test-Path "$second\engine\Default"))
+Expect "the taskbar tells them apart" ($p.MainWindowTitle -ne $q.MainWindowTitle)
+Write-Host "  titles: '$($p.MainWindowTitle)' and '$($q.MainWindowTitle)'"
+Keys "^+m" 1500; Snap "accounts"; Keys "{ESC}"
+$n = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "https://example.net/" -PassThru
+Expect "opening an open account hands over" ($n.WaitForExit(8000)); Start-Sleep 7
+Expect "and its page lands there" ("$(Get-Content "$second\session.json" -Raw)" -like "*example.net*")
+$n = Start-Process "$Dir\lume.exe" -ArgumentList $root, "--account=a0000beef", "--close-account" -PassThru
+Expect "one closes when asked" ($q.WaitForExit(10000)); $p.Refresh()
+Expect "the other stays open" (!$p.HasExited -and $p.MainWindowHandle -ne 0)
+if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; Expect "and closes by itself" ($p.WaitForExit(8000)) }
+Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
 if ($bad -and (Test-Path $cdb)) {
   # Where it fell over.

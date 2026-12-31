@@ -3,18 +3,22 @@ let ai = { busy: false, key: false, models: [] }, quote = '', reply = null, text
 const talk = $('#talk'), say = $('#say'), b = orb(44);
 $('#who').append(b);
 const mood = (m, words) => { b.set(m); $('#mood').textContent = words; };
-$('#tools').append(iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
+$('#tools').append(iconBtn('loop', 'Routines', () => send('open', { url: 'glasstide://routines/' })), iconBtn('clock', 'Everything the assistant did', () => send('open', { url: 'glasstide://activity/' })), iconBtn('plus', 'New conversation', () => { send('ai_new'); clear(); }), iconBtn('gear', 'Assistant settings', () => send('open', { url: 'glasstide://settings/#Assistant' })), iconBtn('x', 'Close (Ctrl+E)', () => send('panel')));
 
 const model = h('select', { id: 'model', title: 'Model', onchange: () => send('set', { key: 'ai.model', value: model.value }) });
 const mic = iconBtn('mic', 'Speak', listen, { id: 'mic', type: 'button' }), go = h('button.icon', { id: 'go', title: 'Send' }, icon('up'));
-$('#row').append(model, h('div.grow'), mic, go);
+const away = iconBtn('bolt', 'Do this in the background, in its own tabs', () => { if (!say.value.trim()) { say.focus(); return; } send('job', { text: withQuote(say.value), when: clock() }); $('.hi')?.remove(); said(); }, { id: 'away', type: 'button' });
+$('#row').append(model, h('div.grow'), away, mic, go);
+const clock = () => new Date().toString();
+const withQuote = (words) => (quote ? `About this text:\n"""\n${quote}\n"""\n${words}` : words);
+const said = () => { quote = ''; $('#quote').hidden = true; say.value = ''; grow(); };
 
 const near = () => talk.scrollHeight - talk.scrollTop - talk.clientHeight < 80;
 function add(...e) { const stick = near(); $('.hi')?.remove(); talk.append(...e); if (stick) talk.scrollTop = talk.scrollHeight; }
 const settle = () => { if (last) { last.classList.remove('now'); last = null; } };
 
 function clear() {
-  reply = null; last = null; talk.replaceChildren();
+  reply = null; last = null; talk.replaceChildren(); $('#todo').hidden = true;
   if (!ai.key) {
     talk.append(h('div.hi', null, orb(72), h('h2', null, 'Bring your ChatGPT along'),
       h('p', null, 'Sign in and I run on your own ChatGPT plan. I can read your tabs, work pages for you and find what you saw last week.'),
@@ -24,9 +28,9 @@ function clear() {
       h('button.link', { onclick: byKey }, 'Use an API key instead')));
     return;
   }
-  const tries = ['Summarize this page', 'Compare the tabs I have open', 'What was that page I read about this last week?', 'Is this site safe?', 'Make Lume use less memory'];
-  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'I can read your tabs, downloads and settings, and work a page for you. I ask before anything risky.'),
-    ...tries.map((t) => h('button.try', { onclick: () => ask(t) }, t))));
+  const tries = ['Summarize this page', 'Compare the tabs I have open', 'Find that page I read yesterday about…', 'Close the tabs I am done with', 'Is this site safe?'];
+  talk.append(h('div.hi', null, h('h2', null, 'What should we do?'), h('p', null, 'Give me a task and I do it: open pages, click, type, and run tabs, downloads and settings. I ask before anything risky.'),
+    ...tries.map((t) => h('button.try', { onclick: () => { if (t.endsWith('…')) { say.value = t.slice(0, -1) + ' '; say.focus(); } else ask(t); } }, t))));
 }
 
 function byKey() {
@@ -41,15 +45,14 @@ const usage = () => send('open', { url: 'https://chatgpt.com/settings/usage' });
 
 function ask(words) {
   if (!ai.key || ai.busy || !words.trim()) return;
-  const full = quote ? `About this text:\n"""\n${quote}\n"""\n${words}` : words;
+  const full = withQuote(words);
   add(h('div.me', null, quote ? `“${quote.slice(0, 140)}${quote.length > 140 ? '…' : ''}”\n${words}` : words));
   talk.scrollTop = talk.scrollHeight;
-  quote = ''; $('#quote').hidden = true;
-  say.value = ''; grow();
-  reply = null; text = '';
+  said();
+  reply = null; text = ''; $('#todo').hidden = true;
   ai.busy = true;
   mood('think', 'Thinking');
-  send('ai_ask', { text: full });
+  send('ai_ask', { text: full, when: clock() });
 }
 $('#box').onsubmit = (e) => { e.preventDefault(); if (ai.busy) send('ai_stop'); else ask(say.value); };
 say.onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!ai.busy) ask(say.value); } };
@@ -68,7 +71,46 @@ on('ai_text', (m) => {
 });
 on('ai_step', (m) => { settle(); reply = null; last = h('div.step.now', null, icon('check'), h('span.cut', { title: m.text }, m.text)); add(last); mood('act', m.text); });
 on('ai_error', (m) => { settle(); add(h('div.err', null, m.text)); mood('', 'Ready'); });
+on('ai_stopped', () => { settle(); for (const c of talk.querySelectorAll('.ask')) c.remove(); add(h('div.step', null, icon('stop'), 'Stopped')); mood('', 'Ready'); });
 on('ai_done', () => { settle(); mood('', 'Ready'); });
+// Its own checklist for a longer task, kept in view above the conversation.
+const steps = (m) => {
+  const n = m.steps.length, at = Math.min(Math.max(m.current, 1), n + 1);
+  return !n ? [] : [h('b', null, at > n ? 'All steps done' : `Step ${at} of ${n}`), h('ol', null, ...m.steps.map((t, i) => h('li' + (i + 1 < at ? '.done' : i + 1 === at ? '.now' : ''), null, i + 1 < at ? icon('check') : h('i'), h('span', null, t))))];
+};
+on('ai_plan', (m) => {
+  const box = $('#todo'), kids = steps(m);
+  box.hidden = !kids.length; box.replaceChildren(...kids);
+  box.querySelector('.now')?.scrollIntoView({ block: 'nearest' });
+});
+// Showing it something once.
+on('routines', (m) => {
+  const box = $('#lesson'); box.hidden = !m.teaching;
+  if (m.teaching) box.replaceChildren(h('b', null, 'Watching what you do'), h('p.soft', null, m.steps.length ? m.steps[m.steps.length - 1] : 'Go ahead and do it once, in this window.'), h('p.faint', null, `${m.steps.length} ${m.steps.length === 1 ? 'step' : 'steps'} so far. Passwords and sealed tabs are left out.`),
+    h('div.rowed', null, h('button.btn.main', { onclick: () => send('open', { url: 'glasstide://routines/?taught' }) }, 'Done'), h('button.btn', { onclick: () => send('teach', { on: false }) }, 'Cancel')));
+});
+// Tasks handed off: one card each, folded to a line until opened.
+const open = new Set();
+on('jobs', (m) => {
+  const box = $('#jobs'), at = box.scrollTop;
+  box.hidden = !m.rows.length;
+  box.replaceChildren(...m.rows.slice().reverse().map((j) => {
+    const live = j.state === 'works', big = open.has(j.id) || j.state === 'asks';
+    const words = { works: j.now || 'Starting', asks: 'Needs your yes', done: 'Done', failed: j.answer || 'Failed' }[j.state];
+    const top = h('button.top', { 'aria-expanded': String(big), onclick: () => { open.has(j.id) ? open.delete(j.id) : open.add(j.id); heard.jobs[0](m); } }, live ? h('div.spin') : icon({ asks: 'alert', done: 'check', failed: 'x' }[j.state]), h('div.grow', null, h('b.cut', null, j.label), h('div.soft.cut', null, words)));
+    const card = h('div.job.' + j.state, null, h('div.line', null, top, iconBtn(live || j.state === 'asks' ? 'stop' : 'x', live || j.state === 'asks' ? 'Stop this task' : 'Remove from the list', () => send(live || j.state === 'asks' ? 'job_stop' : 'job_dismiss', { id: j.id }))));
+    if (j.ask) card.append(question(j.ask, j.id));
+    if (big && j.plan && live) card.append(h('div.todo', null, ...steps(j.plan)));
+    if (big && j.state === 'done') card.append(h('div.it', null, ...rich(j.answer)));
+    if (big && j.tabs.length) card.append(h('button.btn', { onclick: () => send('tab_show', { id: j.tabs[j.tabs.length - 1] }) }, live ? 'Watch it work' : 'Show its last tab'));
+    return card;
+  }));
+  box.scrollTop = at;
+});
+function question(m, job) {
+  const answer = (yes, always) => () => send('ai_answer', { job, yes, always: !!always });
+  return h('div.ask', null, h('b', null, m.what), h('p', null, m.why), h('div', null, h('button.btn.main', { onclick: answer(true) }, 'Allow'), h('button.btn', { onclick: answer(false) }, 'No'), !m.must && h('button.btn', { onclick: answer(true, true) }, 'Allow all this time')));
+}
 on('ai_ask', (m) => {
   settle();
   const card = h('div.ask', null, h('b', null, m.what), h('p', null, m.why));

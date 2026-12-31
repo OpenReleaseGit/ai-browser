@@ -128,6 +128,9 @@ struct App {
   CefRefPtr<CefOverlayController> overlay;
   std::map<int, Tab> tabs;
   int active = 0;
+  string root, account = "main";       // the folder all accounts share, and whose window this is
+  std::vector<string> pass;            // switches another account's window needs too
+  bool lead = false;                   // this window looks after updates
   string install;    // an update to put in place on the way out
   bool reopen = false;
   int focused = 0;   // the page that last took the keyboard
@@ -166,6 +169,75 @@ void ApplyDrag() {
   // Whatever floats over the strip takes the clicks there.
   if (g.overlay) { auto r = g.overlay->GetBounds(); if (r.width > 1) all.push_back({r, false}); }
   g.window->SetDraggableRegions(all);
+}
+
+// ---- accounts: each one is a folder and a process of its own -----------------------------------
+
+// The id becomes part of a path, so nothing but the core's own form gets through.
+bool AccountId(const string& id) {
+  if (id == "main") return true;
+  if (id.size() != 9 || id[0] != 'a') return false;
+  return id.find_first_not_of("0123456789abcdef", 1) == string::npos;
+}
+string AccountDir(const string& id) { return id == "main" ? g.root : g.root + "/accounts/" + id; }
+bool AccountExists(const string& id) {
+  std::error_code e;
+  return AccountId(id) && (id == "main" || std::filesystem::is_directory(FsPath(AccountDir(id)), e));
+}
+bool AccountOpen(const string& id) { return FileIsHeld(AccountDir(id) + "/open.lock"); }
+std::vector<string> FoldersIn(const string& dir) {
+  std::vector<string> out;
+  std::error_code e;
+  for (std::filesystem::directory_iterator it(FsPath(dir), e), end; !e && it != end; it.increment(e)) {
+    auto name = it->path().filename().u8string();
+    out.emplace_back(name.begin(), name.end());
+  }
+  return out;
+}
+std::vector<string> OtherOpenAccounts() {
+  std::vector<string> all = {"main"}, out;
+  for (auto& n : FoldersIn(g.root + "/accounts")) all.push_back(n);
+  for (auto& id : all) if (id != g.account && AccountExists(id) && AccountOpen(id)) out.push_back(id);
+  return out;
+}
+void OpenAccount(const string& id, bool close = false) {
+  std::vector<string> a = g.pass;
+  a.push_back("--account=" + id);
+  if (close) a.push_back("--close-account");
+  LaunchSelf(a);
+}
+// Out of sight first: a folder that is still in use cannot be renamed on Windows, so nothing is half deleted.
+bool RemoveAccount(const string& id) {
+  if (id == "main" || id == g.account || !AccountExists(id) || AccountOpen(id)) return false;
+  auto gone = FsPath(g.root + "/accounts/.gone-" + id);
+  std::error_code e;
+  std::filesystem::rename(FsPath(AccountDir(id)), gone, e);
+  if (e) return false;
+  std::thread([gone] { std::error_code x; std::filesystem::remove_all(gone, x); }).detach();
+  return true;
+}
+// What a removal could not finish last time.
+void SweepRemoved() {
+  for (auto& n : FoldersIn(g.root + "/accounts"))
+    if (n.rfind(".gone-", 0) == 0 && AccountId(n.substr(6)))
+      std::thread([p = FsPath(g.root + "/accounts/" + n)] { std::error_code x; std::filesystem::remove_all(p, x); }).detach();
+}
+// The account named on the command line, else the windows an update closed, else the last one used.
+string PickAccount(const string& asked, std::vector<string>& more) {
+  if (!asked.empty()) return AccountExists(asked) ? asked : "main";
+  const auto list = FsPath(g.root + "/reopen");
+  std::vector<string> ids;
+  {
+    std::ifstream in(list);
+    for (string id; std::getline(in, id);) if (AccountExists(id)) ids.push_back(id);
+  }
+  std::error_code e;
+  std::filesystem::remove(list, e);
+  if (!ids.empty()) { more.assign(ids.begin() + 1, ids.end()); return ids[0]; }
+  string last;
+  std::ifstream in(FsPath(g.root + "/last-account"));
+  std::getline(in, last);
+  return AccountExists(last) ? last : "main";
 }
 
 // ---- internal pages -------------------------------------------------------------------------
@@ -470,7 +542,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     static const std::set<string> known = {
         "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
         "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+B",
-        "CS+I", "CS+A", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
+        "CS+I", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
         "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
     int k = e.windows_key_code;
     string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
@@ -903,6 +975,16 @@ void Run(Msg m) {
     g.net[id] = CefURLRequest::Create(r, new NetFile(id, arg(3)), nullptr);
   } else if (c == "install") {  // installer to run once everything has closed, "1" to open again after
     g.install = arg(1); g.reopen = arg(2) == "1";
+  } else if (c == "lead") {  // answered only when this window gets the job
+    if (!g.lead && HoldFile(g.root + "/update.lock")) { g.lead = true; Emit({"lead"}); }
+  } else if (c == "quit_others") {  // for an update: remember every open window, then close the others
+    auto others = OtherOpenAccounts();
+    { std::ofstream out(FsPath(g.root + "/reopen")); out << g.account << "\n"; for (auto& id : others) out << id << "\n"; }
+    for (auto& id : others) OpenAccount(id, true);
+  } else if (c == "account_open") {
+    if (AccountExists(arg(1))) OpenAccount(arg(1));
+  } else if (c == "account_remove") {
+    Emit({"account_gone", RemoveAccount(arg(1)) ? "1" : "0"});
   } else if (c == "net_cancel") {
     auto it = g.net.find(static_cast<int>(N(arg(1))));
     if (it != g.net.end()) it->second->Cancel();
@@ -981,10 +1063,19 @@ class LumeApp : public CefApp, public CefBrowserProcessHandler {
     CefWindow::CreateTopLevelWindow(new WindowDelegate);
   }
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> c, const CefString&) override {
+    if (c->HasSwitch("close-account")) {  // another account's window is about to update Lume
+      g.install.clear();
+      if (g.window) g.window->Close();
+      return true;
+    }
     CefCommandLine::ArgumentList a;
     c->GetArguments(a);
     Emit({"relaunch", a.empty() ? "" : a[0].ToString()});
-    if (g.window) g.window->BringToTop();
+    if (g.window) {
+      if (g.window->IsMinimized()) g.window->Restore();
+      g.window->BringToTop();
+      g.window->Activate();
+    }
     return true;
   }
  private:
@@ -1004,7 +1095,23 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
 #else
   cl->InitFromArgv(args.argc, args.argv);
 #endif
-  string dir = ExeDir(), data = cl->HasSwitch("profile") ? cl->GetSwitchValue("profile").ToString() : DataDir();
+  string dir = ExeDir();
+  g.root = cl->HasSwitch("profile") ? cl->GetSwitchValue("profile").ToString() : DataDir();
+  g.pass.push_back("--profile=" + g.root);  // said outright, so that no window goes looking for old folders
+  for (auto s : {"ui", "update-feed"})
+    if (cl->HasSwitch(s)) g.pass.push_back("--" + string(s) + "=" + cl->GetSwitchValue(s).ToString());
+  if (cl->HasSwitch("no-sandbox")) g.pass.push_back("--no-sandbox");
+  std::vector<string> more;
+  g.account = PickAccount(cl->GetSwitchValue("account").ToString(), more);
+  const string data = AccountDir(g.account);
+  std::error_code made;
+  std::filesystem::create_directories(FsPath(data), made);
+  if (cl->HasSwitch("close-account")) {
+    if (cl->GetSwitchValue("account").ToString() != g.account || !AccountOpen(g.account)) return 0;  // already gone
+  } else {
+    HoldFile(data + "/open.lock");
+    std::ofstream(FsPath(g.root + "/last-account")) << g.account;
+  }
   g.ui_dir = cl->HasSwitch("ui") ? cl->GetSwitchValue("ui").ToString() : dir + "/ui";
 
   CefSettings s;
@@ -1017,10 +1124,14 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   // First in the queue, so that the core knows its folders before the window reports in.
   CefCommandLine::ArgumentList a;
   cl->GetArguments(a);
+  Emit({"account", g.root, g.account});
   Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform,
         cl->GetSwitchValue("update-feed").ToString()});
   MarkRunning();
   if (!CefInitialize(args, s, app, sandbox)) return CefGetExitCode();
+
+  SweepRemoved();
+  for (auto& id : more) OpenAccount(id);
 
   auto bind = reinterpret_cast<void (*)(uint64_t)>(CoreSymbol("kl_bind"));
   auto core = reinterpret_cast<void (*)()>(CoreSymbol("kl_core"));
@@ -1036,6 +1147,7 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
   g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear();
   CefShutdown();
-  if (!g.install.empty()) RunInstaller(g.install, g.reopen);
+  // While another account is open its files are in use. That window takes over and installs it later.
+  if (!g.install.empty() && (g.reopen || OtherOpenAccounts().empty())) RunInstaller(g.install, g.reopen);
   return 0;
 }

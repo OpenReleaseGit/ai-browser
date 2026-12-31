@@ -24,8 +24,10 @@ const bag = iconBtn('bag', 'Shopping', (e) => s.shop ? pop('shop', 350)(e) : sen
 bag.append(bagN);
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
 ext.classList.add('extra'); shield.append(shieldN); dl.append(dlN);
+const who = h('button.icon', { id: 'who', onclick: pop('accounts', 320) });
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
-$('#right').append(bag, grid, shield, dl, ext, bot);
+const halt = h('button', { id: 'halt', title: 'Stop the assistant', 'aria-label': 'Stop the assistant', hidden: true, onclick: () => send('ai_stop') }, icon('stop'), 'Stop');
+$('#right').append(bag, grid, shield, dl, ext, who, halt, bot);
 const max = h('button', { 'aria-label': 'Maximize', onclick: () => send('win', { op: 'max' }) }, icon('max'));
 $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('win', { op: 'min' }) }, icon('min')), max, h('button', { 'aria-label': 'Close', onclick: () => send('win', { op: 'close' }) }, icon('x')));
 
@@ -110,7 +112,7 @@ function drawTab(t) {
   let e = els.get(t.id);
   if (!e) els.set(t.id, (e = make(t.id)));
   const on = t.id === s.active, at = place(t), own = at.startsWith('glasstide:');
-  for (const k of ['pinned', 'asleep', 'sealed']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
+  for (const k of ['pinned', 'asleep', 'sealed', 'job']) e.classList.toggle(k, !!t[k] && !(on && k === 'pinned'));
   e.classList.toggle('on', on); e.classList.toggle('own', own); e.setAttribute('aria-selected', on);
   if (on) e.style.flex = held > 1 ? `0 0 ${held}px` : '';
   const name = titled(t);
@@ -158,7 +160,9 @@ on('state', (m) => {
   if (reload._on !== !!t.loading) { reload._on = !!t.loading; reload.replaceChildren(icon(t.loading ? 'x' : 'reload')); reload.title = t.loading ? 'Stop' : 'Reload (Ctrl+R)'; }
   home.hidden = s.look['look.home'] !== 'true';
   bot.hidden = s.look['ai.on'] !== 'true';
-  bot.classList.toggle('on', s.panel);
+  const a = s.account || { name: 'Personal', color: 'ice' }, look = a.color + a.name;
+  if (who._look !== look) { who._look = look; who.replaceChildren(face(a, 24)); who.title = `Account: ${a.name} (Ctrl+Shift+M)`; who.setAttribute('aria-label', who.title); }
+  bot.classList.toggle('on', s.panel); if (s.panel && fresh.size) { fresh.clear(); name(); }
   menu.classList.toggle('fresh', !!s.update); menu.title = s.update ? 'Menu (an update is ready)' : 'Menu';
   shieldN.hidden = !s.blocked; shieldN.textContent = s.blocked > 99 ? '99+' : s.blocked;
   shield.classList.toggle('hot', s.risk >= 40);
@@ -172,7 +176,14 @@ on('state', (m) => {
   bar.hidden = !(s.look['look.bookmarks'] === 'true' && s.marks.length);
   if (!bar.hidden) bar.replaceChildren(...s.marks.slice(0, 40).map((k) => h('button', { title: k.url, onclick: () => send('go', { text: k.url }), onauxclick: () => send('open', { url: k.url, background: true }) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
 });
-on('ai', (m) => { ai = m; b.set(m.busy ? 'think' : ''); });
+on('ai', (m) => { ai = m; b.set(m.busy ? 'think' : ''); halt.hidden = !m.busy; name(); });
+// How the handed-off tasks stand, also while the panel is closed.
+let jobs = [], fresh = new Set();
+const name = () => { const live = jobs.filter((j) => j.state === 'works').length, asks = jobs.some((j) => j.state === 'asks'); $('span', bot).textContent = asks ? 'Needs you' : ai.busy ? 'Working' : live ? (live === 1 ? '1 task' : live + ' tasks') : fresh.size ? 'Task done' : 'Ask'; };
+on('jobs', (m) => {
+  for (const j of m.rows) { const old = jobs.find((x) => x.id === j.id); if (old && old.state !== j.state && (j.state === 'done' || j.state === 'failed') && !s.panel) fresh.add(j.id); }
+  jobs = m.rows; name(); b.set(jobs.some((j) => j.state === 'asks') ? 'ask' : ai.busy || jobs.some((j) => j.state === 'works') ? 'think' : '');
+});
 on('alert', () => { b.set('ask'); setTimeout(() => b.set(ai.busy ? 'think' : ''), 4000); });
 on('download_started', () => { dl.hidden = false; });
 on('external', (m) => send('note', { title: 'This page wants to open another app', detail: m.url }));
@@ -196,3 +207,5 @@ on('shot', async (m) => {
 });
 addEventListener('blur', unpeek);
 send('ready');
+const zone = () => send('clock', { zone: new Date().getTimezoneOffset() });
+zone(); setInterval(zone, 1800000);

@@ -9,7 +9,7 @@ const row = (pic, words, f, extra) => h('button.r', { onclick: f }, typeof pic =
 const sep = () => h('div.sep');
 const flip = (on, f) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 function show(cls, ...kids) {
-    box.className = 'sheet ' + cls; box.replaceChildren(...kids);
+    box.className = 'sheet ' + cls; box.replaceChildren(...kids.filter(Boolean));
   fit();
 }
 let tall = 0;
@@ -43,7 +43,7 @@ const DRAW = {
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
       row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
       row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), sep(),
-      row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
+      row('people', 'Accounts', act('key', { key: 'CS+M' }), 'Ctrl+Shift+M'), row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
     const t = s.tabs.find((x) => x.id === m.id);
@@ -108,6 +108,20 @@ const DRAW = {
       return h('div.f', { title: f.name, ondblclick: () => send('download', { op: 'open', id: f.id }) }, icon(f.state === 'held' ? 'alert' : 'doc'), h('div.grow', null, h('div.cut', null, f.name), h('div.soft.cut', { style: f.state === 'held' ? 'color:var(--bad)' : '' }, words), run && f.size > 0 && h('div.bar', null, h('i', { style: `width:${100 * f.got / f.size}%` }))),
         run ? iconBtn('x', 'Cancel', () => send('download', { op: 'cancel', id: f.id })) : f.state === 'done' ? iconBtn('folder', 'Show in folder', () => send('download', { op: 'reveal', id: f.id })) : null);
     }) : [h('div.p', null, h('p', null, 'Nothing downloaded yet.'))]), sep(), row('down', 'All downloads', go('downloads')));
+  },
+  accounts(m) {
+    const me = m.rows.find((a) => a.id === m.me) || m.rows[0], rest = m.rows.filter((a) => a !== me);
+    show('', h('div.p.who', null, face(me, 40), h('div.grow', null, h('h3.cut', null, me.name), h('p', null, 'This window'))), sep(),
+      ...rest.map((a) => row(face(a, 24), a.name, () => send('account_open', { account: a.id }))), rest.length > 0 && sep(),
+      row('plus', 'Add an account', () => DRAW.newAccount(m)), row('gear', 'Manage accounts', act('open', { url: 'glasstide://settings/#Accounts' })));
+  },
+  newAccount(m) {
+    let color = COLORS.find((c) => !m.rows.some((a) => a.color === c)) || 'violet';
+    const name = h('input.field', { placeholder: 'Name, such as Work', maxLength: 40, spellcheck: false, 'aria-label': 'Account name' });
+    const add = () => (name.value.trim() ? send('account_add', { name: name.value, color }) : name.focus());
+    name.onkeydown = (e) => { if (e.key === 'Enter') add(); };
+    show('', h('div.p', null, h('h3', null, 'Add an account'), h('p', null, 'It opens in its own window, with its own sign-ins, history, bookmarks and settings.'), name, dots(color, (c) => { color = c; }), h('div.acts', null, h('button.btn.main', { onclick: add }, 'Add'), h('button.btn', { onclick: () => DRAW.accounts(m) }, 'Back')), m.note && h('p', { style: 'color:var(--bad)' }, m.note)));
+    name.focus();
   },
   extensions(m) {
     show('', ...(m.list.length ? m.list.map((x) => row('puzzle', x.name, x.popup ? act('extension_open', { ext: x.id, page: x.popup }) : go('extensions'), h('span.pow.' + x.power, null, { low: 'Sees little', medium: 'Sees some', high: 'Sees a lot' }[x.power]))) : [h('div.p', null, h('p', null, 'No extensions installed.'))]), sep(), row('puzzle', 'Manage extensions', go('extensions')));
@@ -178,6 +192,7 @@ on('pop', (m) => {
   DRAW[kind]?.(m);
 });
 on('found', (m) => { const e = $('#hits'); if (e) { e.textContent = sought ? `${m.of ? Math.max(1, m.at) : 0} of ${m.of}` : ''; } });
+on('accounts', (m) => { if (kind === 'accounts') { if (m.note) DRAW.newAccount(m); else if (!$('.field', box)) DRAW.accounts(m); } });
 on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
 on('pop_closed', () => {
   if (kind === 'find') send('find', { text: '' });

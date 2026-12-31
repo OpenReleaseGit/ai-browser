@@ -1,7 +1,9 @@
 #include <X11/Xlib.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cstdio>
@@ -81,4 +83,29 @@ int main(int argc, char** argv) {
   return LumeRun(CefMainArgs(argc, argv), nullptr);
 }
 void MarkRunning() {}
+bool HoldFile(const std::string& path) {
+  int fd = open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (fd < 0) return false;
+  if (flock(fd, LOCK_EX | LOCK_NB) == 0) return true;  // kept open on purpose
+  close(fd);
+  return false;
+}
+bool FileIsHeld(const std::string& path) {
+  int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  bool held = flock(fd, LOCK_SH | LOCK_NB) != 0;
+  close(fd);
+  return held;
+}
+void LaunchSelf(const std::vector<std::string>& args) {
+  char exe[4096];
+  ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (n <= 0) return;
+  exe[n] = 0;
+  std::vector<char*> v = {exe};
+  for (auto& s : args) v.push_back(const_cast<char*>(s.c_str()));
+  v.push_back(nullptr);
+  pid_t p = 0;
+  if (posix_spawn(&p, exe, nullptr, nullptr, v.data(), environ) == 0) std::thread([p] { waitpid(p, nullptr, 0); }).detach();
+}
 void RunInstaller(const std::string& path, bool reopen) { fprintf(stderr, "installer: %s reopen=%d\n", path.c_str(), reopen); }

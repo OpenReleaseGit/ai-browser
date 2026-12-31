@@ -720,11 +720,11 @@ const FIND: str = """
 Find the cheapest trustworthy place to buy this for me: NAME
 It is item ITEM on my shopping list. I want QTY.PLACE
 How to do it:
-1. Open a web search for the exact product with the word "price" in a background tab, and read it. Also try https://www.google.com/search?udm=28&q= followed by the product name, which is Google Shopping.
-2. Open the three to six most promising product pages in background tabs and read them. Make sure it is really the same product: same model, size, color and amount, and new unless I said otherwise.
+1. Open a web search for the exact product with the word "price", and read it. Also try https://www.google.com/search?udm=28&q= followed by the product name, which is Google Shopping.
+2. Open the three to six most promising product pages and read them. Make sure it is really the same product: same model, size, color and amount, and new unless I said otherwise.
 3. Note the price, the delivery cost if the page states it, and whether it is in stock. Never guess a number that is not on a page.
 4. Call save_offers once, with the address of each product page itself, not of a search result.
-5. Close the tabs you opened.
+5. Close the tabs you opened, except the cheapest one.
 Do not add anything to a cart, sign in, or buy. Leave out stores you have reason to distrust, and say which.SKIP
 Then tell me in two or three plain sentences where it is cheapest including delivery, and what to watch out for.
 """
@@ -732,7 +732,6 @@ Then tell me in two or three plain sentences where it is cheapest including deli
 pub fn find(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
     let .Some(i) = item_at(a, id) else { return }
     let it = a.shop.all.items[i].clone()
-    if a.ai.busy { say_here(mut a, "The assistant is busy", "Ask again when it has finished what it is doing."); return }
     if a.settings.get("ai.freedom") == "read" { say_here(mut a, "The assistant may only read", "Comparing stores needs it to open pages. Change this under Settings, Assistant."); return }
     if !a.can_ask() { a.panel = true; a.layout(); a.changed = true; glasstide.helper.ai_state(a); return }
     let place = a.settings.get("shop.place").trim()
@@ -741,7 +740,10 @@ pub fn find(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
     let note = if it.note.is_empty() { "" } else { ". My note: ${it.note}" }
     let text = FIND.replace("ITEM", "${it.id}").replace("QTY", "${it.many}").replace("PLACE", if place.is_empty() { "" } else { " Deliver to: $place." })
         .replace("SKIP", if skip.is_empty() { "" } else { " Never suggest these stores: ${skip.replace("\n", ", ")}." }).replace("NAME", "${it.name}$from$note")
-    glasstide.helper.ask_for(mut a, "Find the cheapest ${it.name}", text)
+    // It works in tabs of its own. The name may come from a page, so the words do not count as the person's.
+    if glasstide.jobs.start(mut a, "Find the cheapest ${it.name}", text, false) == 0 { say_here(mut a, "The assistant has its hands full", "It can do four tasks at once. Ask again when one has finished."); return }
+    if !a.panel { a.panel = true; a.layout() }
+    a.changed = true
 }
 
 priv fn say_here(mut a: glasstide.app.App, title: str, detail: str) needs { glasstide.app.Live } {

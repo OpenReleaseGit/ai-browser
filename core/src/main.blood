@@ -26,9 +26,9 @@ pub fn core_thread() {
 }
 
 priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
-    let w = std.num.min(glasstide.helper.wait_ms(a), glasstide.shop.wait_ms(a))
+    let w = std.num.min(glasstide.jobs.wait_ms(a), glasstide.shop.wait_ms(a))
     if a.shot_due > 0 { return std.num.min(w, 750) }
-    if a.save_session || a.save_visits { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
+    if a.save_session || a.save_visits || a.save_acts { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
 }
 
 /// Answers "may this request leave?" for every request a page makes.

@@ -33,6 +33,8 @@ The threat monitor is on by default, and so is its voice:
 - Warns when a password is reused, or a Google password is typed somewhere else
 - Checks what a download really is and holds back disguised programs
 - Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
+- Stops pop-ups and detours a click was not meant for: windows opened by clicking on nothing, invisible covers over the page, links that open something else than they say, tabs swapped for an ad, and chains that end at an ad network. A new window stays hidden until it has been judged. In doubt Lume looks at what the site answers: a file is downloaded, a page is never run. Sign-in, payment and download windows still open, and a small card lets you open what was stopped or allow it on that site
+- Points out ads dressed up as a download button, and stops a click on one
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI
 
@@ -69,6 +71,7 @@ See [docs/building.md](docs/building.md) to build it.
 - Continue with ChatGPT with a real account, and the assistant against the real OpenAI service. Both have only talked to a stand-in. Using a plan in other apps is an OpenAI preview, so it may change
 - Unlocking your details with a real face, finger or PIN, and with a real security chip. The build machine has neither, so only the encryption, the recovery code and the Windows account layer are checked there
 - Filling in forms inside a frame from another site, such as most card payment boxes. These are left alone
+- Pop-up and fake button blocking on real download sites. It was tried on stand-in pages with the usual tricks. Fake buttons drawn inside a frame from another site are only caught when the frame or the place it leads to is on an ad list
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
 - Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens
 - Long sessions, many tabs, several screens

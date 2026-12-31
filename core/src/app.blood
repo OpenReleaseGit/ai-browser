@@ -38,6 +38,8 @@ pub struct Tab {
     pub ready: bool = false
     pub seen: u64 = 0
     pub blocked: u64 = 0
+    /// Windows and detours stopped on this page.
+    pub stops: u64 = 0
     pub zoom: i64 = 0
     pub risk: glasstide.threat.Risk = glasstide.threat.Risk {}
     /// The execution context of Lume's own script in the page.
@@ -110,6 +112,12 @@ pub struct App {
     pub update: glasstide.update.Update = glasstide.update.Update {}
     pub asks: Vec<Ask> = []
     pub trusted: Vec<str> = []
+    /// Sites that may open windows and send the tab elsewhere as they like.
+    pub windows: Vec<str> = []
+    /// Windows pages opened that are still being judged: the window and the tab it came from.
+    pub waiting: Vec<(u64, u64)> = []
+    /// Verdicts that came before their window did.
+    pub early: Vec<(u64, bool)> = []
     pub accepted: Vec<str> = []
     pub prints: Map<str, str>
     pub print_key: Vec<u8> = []
@@ -417,6 +425,7 @@ pub fn App.save_guard(a: App) needs { std.sys.Fs } {
     let o = glasstide.json.Obj.new()
     o.raw("trusted", std.json.encode(a.trusted))
     o.raw("accepted", std.json.encode(a.accepted))
+    o.raw("windows", std.json.encode(a.windows))
     o.num("blocked", a.blocked_total)
     let p = glasstide.json.Obj.new()
     a.prints.for_each { k, v => p.text(k, v) }
@@ -464,6 +473,7 @@ pub fn App.load(mut a: App) needs { std.sys.Fs, std.sys.Random, glasstide.bridge
     let g = glasstide.json.flat(a.read("guard.json"))
     a.trusted = std.json.decode<Vec<str>>(glasstide.json.get(g, "trusted")) ?? []
     a.accepted = std.json.decode<Vec<str>>(glasstide.json.get(g, "accepted")) ?? []
+    a.windows = std.json.decode<Vec<str>>(glasstide.json.get(g, "windows")) ?? []
     a.alerts = std.json.decode<Vec<Alert>>(glasstide.json.get(g, "alerts")) ?? []
     a.prints = glasstide.json.flat(glasstide.json.get(g, "prints"))
     a.blocked_total = glasstide.json.int(g, "blocked")
@@ -552,10 +562,12 @@ pub fn App.say(a: App, text: str) needs { glasstide.bridge.Host } {
 // ---- the filter thread's copy of the rules ----
 
 pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
-    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network")] {
+    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network"), ("windows", "shield.popups")] {
         glasstide.bridge.send(["filter", "set", k.clone(), if a.settings.on(name) { "1" } else { "0" }])
     }
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }
+    for s in a.windows { glasstide.bridge.send(["filter", "windows", s.clone(), "1"]) }
+    glasstide.bridge.send(["windows_free", if a.settings.on("shield.popups") { "0" } else { "1" }])
     for s in a.accepted { glasstide.bridge.send(["filter", "accept", s.clone()]) }
     glasstide.bridge.send(["filter", "list", "u", a.settings.get("shield.rules")])
     glasstide.bridge.send(["filter", "mask", a.settings.get("mask.when"), a.settings.get("mask.sites"), a.settings.get("mask.except"), if a.settings.on("mask.onion") && a.settings.get("mask.route") == "tor" { "1" } else { "0" }])

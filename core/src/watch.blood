@@ -61,9 +61,9 @@ pub fn Watch.new() -> Watch { Watch { pages: Map.new(), judged: Map.new() } }
 pub fn Watch.forget(mut w: Watch, tab: str) { let _ = w.pages.remove(tab) }
 
 /// Where sites send passwords on purpose: sign-in services.
-const SIGN_IN: str = " googleapis.com auth0.com okta.com oktapreview.com amazoncognito.com microsoftonline.com b2clogin.com live.com accounts.dev clerk.com stytch.com supabase.co descope.com onelogin.com frontegg.com workos.com "
+pub const SIGN_IN: str = " googleapis.com auth0.com okta.com oktapreview.com amazoncognito.com microsoftonline.com b2clogin.com live.com accounts.dev clerk.com stytch.com supabase.co descope.com onelogin.com frontegg.com workos.com "
 /// Where shops send card numbers on purpose: payment companies.
-const PAYMENT: str = " stripe.com stripe.network braintreegateway.com braintree-api.com adyen.com adyenpayments.com paypal.com squareup.com authorize.net checkout.com worldpay.com cybersource.com klarna.com recurly.com chargebee.com spreedly.com mollie.com razorpay.com payu.com paddle.com shopifycs.com shopify.com shopifyinc.com basistheory.com verygoodvault.com bluesnap.com firstdata.com payeezy.com fiservapis.com cardpointe.com cardconnect.com globalpay.com heartlandportico.com nmi.com tokenex.com convergepay.com ogone.com opayo.co.uk sagepay.com evervault.com moneris.com bambora.com paytrace.com visa.com mastercard.com americanexpress.com amazon.com apple.com affirm.com afterpay.com "
+pub const PAYMENT: str = " stripe.com stripe.network braintreegateway.com braintree-api.com adyen.com adyenpayments.com paypal.com squareup.com authorize.net checkout.com worldpay.com cybersource.com klarna.com recurly.com chargebee.com spreedly.com mollie.com razorpay.com payu.com paddle.com shopifycs.com shopify.com shopifyinc.com basistheory.com verygoodvault.com bluesnap.com firstdata.com payeezy.com fiservapis.com cardpointe.com cardconnect.com globalpay.com heartlandportico.com nmi.com tokenex.com convergepay.com ogone.com opayo.co.uk sagepay.com evervault.com moneris.com bambora.com paytrace.com visa.com mastercard.com americanexpress.com amazon.com apple.com affirm.com afterpay.com "
 
 /// Two hosts that belong together as far as we can tell.
 priv fn same(a: str, b: str) -> bool {

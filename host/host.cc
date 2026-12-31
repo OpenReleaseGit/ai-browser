@@ -110,10 +110,14 @@ int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
 bool Internal(const string& url) { return url.rfind("glasstide://", 0) == 0; }
 
 // Requests paused while the filter thread decides.
-struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav, masked; };
+struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav, masked; string only; };
 std::mutex g_held_mu;
 std::map<uint64_t, Held> g_held;
 uint64_t g_next_held = 1;
+// Page loads that may only bring a file, by the engine's number for them, and what they are otherwise.
+// `url` is set once the answer turned out to be a page.
+struct Only { string why, url; };
+std::map<uint64_t, Only> g_only;
 
 // ---- app state (UI thread only unless noted) ------------------------------------------------
 
@@ -158,6 +162,7 @@ struct App {
   int bar_h = 56, panel_w = 0;
   uint32_t bg = 0xFF06070A;
   int next_adopted = 1000001;
+  bool windows_free = false;  // pages may open windows without a click
   std::vector<CefDraggableRegion> drag_bar;
   std::map<int, std::vector<CefDraggableRegion>> drag_page;
   std::map<int, CefRefPtr<CefBeforeDownloadCallback>> dl_begin;
@@ -520,17 +525,25 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     }
     if (--g.live <= 0) CefQuitMessageLoop();
   }
-  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString& url,
+  bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, int, const CefString& url,
                      const CefString&, cef_window_open_disposition_t d, bool gesture, const CefPopupFeatures&,
                      CefWindowInfo&, CefRefPtr<CefClient>& client, CefBrowserSettings&,
                      CefRefPtr<CefDictionaryValue>&, bool*) override {
     if (!tab()) { Emit({"open", "0", url.ToString(), "0"}); return true; }
-    if (!gesture) { Emit({"popup_blocked", S(id_), url.ToString()}); return true; }
-    if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Emit({"open", S(id_), url.ToString(), "1"}); return true; }
+    if (!gesture && !g.windows_free) { Emit({"popup_blocked", S(id_), url.ToString()}); return true; }
+    if (d == CEF_WOD_NEW_BACKGROUND_TAB) { Window(0, f, url); return true; }
     // Real popups keep their opener, which Google and other sign-in windows rely on. They become
-    // tabs in OnPopupBrowserViewCreated.
+    // tabs in OnPopupBrowserViewCreated, and stay out of sight and off the network until the filter thread
+    // has judged them.
+    Window(g.next_adopted, f, url);
     client = new Client(g.next_adopted++, mask_);
     return false;
+  }
+  // Tells the filter thread that this page opens a window. 0 stands for one the core will make itself.
+  void Window(int id, CefRefPtr<CefFrame> f, const CefString& url) {
+    string top;
+    { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
+    g_requests.Push(Pack({"popup", S(id), S(id_), url.ToString(), top, f ? f->GetURL().ToString() : ""}));
   }
 
   // display
@@ -594,6 +607,13 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       Emit({"signed_in", S(id_), r->GetURL().ToString()});
       return true;
     }
+    if (tab() && f->IsMain() && r->GetURL().ToString().rfind("http", 0) == 0) {
+      const uint32_t how = r->GetTransitionType();
+      if ((how & TT_FORWARD_BACK_FLAG) || (how & TT_SOURCE_MASK) == TT_RELOAD) g_requests.Push(Pack({"own", S(id_)}));
+      string top;
+      { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
+      g_requests.Push(Pack({"leave", S(id_), r->GetURL().ToString(), top, redirect ? "1" : "0", r->GetPostData() ? "1" : "0"}));
+    }
     // A pop-up starts loading by itself, and its page would run before the disguise. So it goes there a
     // moment later. A form it was opened with cannot be sent twice and is let through.
     if (id_ > 1000000 && mask_ && !dressed_ && f->IsMain() && !r->GetPostData() && r->GetURL().ToString().rfind("http", 0) == 0) {
@@ -608,9 +628,9 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
            (redirect || !f->IsMain() ||
             (!r->GetReferrerURL().empty() && !Internal(r->GetReferrerURL().ToString())));
   }
-  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString& u,
+  bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> f, const CefString& u,
                         cef_window_open_disposition_t, bool) override {
-    Emit({"open", S(id_), u.ToString(), "1"});
+    if (tab()) Window(0, f, u); else Emit({"open", S(id_), u.ToString(), "1"});
     return true;
   }
   bool OnCertificateError(CefRefPtr<CefBrowser>, cef_errorcode_t e, const CefString& u,
@@ -634,6 +654,15 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     string top;
     { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
     bool nav = r->GetResourceType() == RT_MAIN_FRAME;
+    if (nav) {
+      std::lock_guard<std::mutex> l(g_held_mu);
+      auto it = g_only.find(r->GetIdentifier());
+      if (it != g_only.end() && !it->second.url.empty()) {
+        Emit({"blocked", S(id_), it->second.url, it->second.why, "1"});
+        g_only.erase(it);
+        return RV_CANCEL;
+      }
+    }
     // What the page sends, for the network watch. It looks at the first part and never leaves this process.
     string body;
     size_t sent = 0;
@@ -649,10 +678,32 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       }
     }
     uint64_t id;
-    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav, mask_ != 0}; }
+    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav, mask_ != 0, ""}; }
     g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType()),
                           nav ? top : f ? f->GetURL().ToString() : "", S(sent), body}));
     return RV_CONTINUE_ASYNC;
+  }
+  // A pop-up or detour that could also be a download: a file goes on, a page is asked
+  // for again, which goes through OnBeforeResourceLoad and ends there. The engine only does that for a changed request.
+  bool OnResourceResponse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, CefRefPtr<CefResponse> a) override {
+    if (r->GetResourceType() != RT_MAIN_FRAME) return false;
+    std::lock_guard<std::mutex> l(g_held_mu);
+    auto it = g_only.find(r->GetIdentifier());
+    if (it == g_only.end() || !it->second.url.empty()) return false;
+    string how = a->GetHeaderByName("Content-Disposition").ToString(), type = a->GetMimeType().ToString();
+    std::transform(how.begin(), how.end(), how.begin(), [](unsigned char c) { return std::tolower(c); });
+    const bool page = type.empty() || type == "text/html" || type == "application/xhtml+xml" || type == "text/plain";
+    const bool file = a->GetStatus() < 400 && (how.rfind("attachment", 0) == 0 || !page);
+    g_requests.Push(Pack({"answer", S(id_), file ? "1" : "0"}));
+    if (file) { g_only.erase(it); return false; }
+    it->second.url = r->GetURL().ToString();
+    r->SetHeaderByName("X-Stopped", "1", true);  // never sent
+    return true;
+  }
+  void OnResourceLoadComplete(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, CefRefPtr<CefResponse>, URLRequestStatus, int64_t) override {
+    if (r->GetResourceType() != RT_MAIN_FRAME) return;
+    std::lock_guard<std::mutex> l(g_held_mu);
+    g_only.erase(r->GetIdentifier());
   }
   void OnProtocolExecution(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, bool& allow) override {
     allow = false;
@@ -1268,6 +1319,8 @@ void Run(Msg m) {
   const string& c = m[0];
   auto arg = [&](size_t i) -> const string& { static const string none; return i < m.size() ? m[i] : none; };
   auto b = TabBrowser(arg(1));
+  // The filter thread should know that the person, and not the page, moves this tab.
+  if (c == "tab_new" || c == "nav" || c == "back" || c == "forward" || c == "reload") g_requests.Push(Pack({"own", arg(1)}));
 
   if (c == "ui") {
     CefRefPtr<CefBrowser> to;
@@ -1374,6 +1427,7 @@ void Run(Msg m) {
     for (int id : open) DropDev(id);
     // They close in their own time, and only then can they open in the other place.
     if (std::count(open.begin(), open.end(), g.active)) CefPostDelayedTask(TID_UI, base::BindOnce([](int id) { OpenDev(id, ""); }, g.active), 300);
+  } else if (c == "windows_free") { g.windows_free = arg(1) == "1";
   } else if (c == "tell") {  // from the filter thread to the core
     Emit(Msg(m.begin() + 1, m.end()));
   } else if (c == "download") { if (b) b->GetHost()->StartDownload(arg(2));
@@ -1542,11 +1596,14 @@ void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
     std::lock_guard<std::mutex> l(g_held_mu);
     auto it = g_held.find(id);
     if (it == g_held.end()) return;
+    if (code == 4) { it->second.only.assign(reinterpret_cast<const char*>(t), n); return; }
     h = it->second;
     g_held.erase(it);
+    if (!h.only.empty() && code != 2) g_only[h.request->GetIdentifier()].why = h.only;
   }
   string text(reinterpret_cast<const char*>(t), n);
-  // 0 allow, 1 allow with the privacy signal, 2 block, 3 load this address instead
+  // 0 allow, 1 allow with the privacy signal, 2 block, 3 load this address instead,
+  // 4 only if it is a file (the real verdict follows)
   if (code == 2) {
     Emit({"blocked", S(h.tab), h.request->GetURL().ToString(), text, h.nav ? "1" : "0"});
     h.callback->Cancel();

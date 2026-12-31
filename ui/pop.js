@@ -58,8 +58,10 @@ const DRAW = {
       m.secure ? fact('lock', 'The connection is encrypted') : fact('open', 'Not encrypted. Others on the network can read this page', 'warn'),
       warn ? m.risk.reasons.map((r) => fact('alert', r, bad ? 'bad' : 'warn')) : fact('check', 'The address has no signs of a fake site'),
       m.masked && fact('veil', 'Masked: separate cookies, a disguised machine and address'),
-      m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : '')),
+      m.google ? fact('shield', 'A Google site, so nothing is filtered') : fact('shield', m.trusted ? 'Blocking is off here' : `${m.blocked} ads and trackers stopped here`, m.trusted ? 'warn' : ''),
+      m.stops > 0 && fact('check', m.stops === 1 ? 'One pop-up, detour or fake button stopped' : `${m.stops} pop-ups, detours and fake buttons stopped`)),
       !m.google && h('div.r', { style: 'padding:4px 0;margin-top:8px' }, h('span.grow', null, 'Block ads and trackers here'), flip(!m.trusted, (on) => { send('trust', { site: m.site, on: !on }); close(); }))),
+      !m.google && h('div.r', { style: 'padding:4px 12px' }, h('span.grow', null, 'Stop pop-ups and detours here'), flip(!m.windows, (on) => { send('windows', { site: m.site, on: !on }); close(); })),
       h('div.r', { style: 'padding:4px 12px' }, h('span.grow', null, 'Always wear a mask here'), flip(m.listed, (on) => { send('mask_site', { site: m.site, on }); close(); })),
       sep(), ...(m.masked ? [row('reload', 'Reload as someone new', act('mask_fresh', { id: s.active })), row('eye', 'See what sites see', act('go', { text: 'glasstide://mask/' }))] : []), row('net', 'See what this page talks to', act('open', { url: `glasstide://network/?tab=${s.active}` })), row('eye', 'Open the threat monitor', go('shield')), row('bolt', 'Ask the assistant about this site', () => send('ask_site')));
   },
@@ -72,6 +74,16 @@ const DRAW = {
     b.set('ask');
     show(a.level, h('div.al', null, b, h('div.grow', null, h('h3', null, a.title), h('p', null, a.detail)), iconBtn('x', 'Dismiss', () => { send('hush'); close(); })));
     timer = setTimeout(close, a.level === 'danger' ? 14000 : 8000);
+  },
+  // Something a click was not meant for. Says so without taking the keyboard, and goes away by itself.
+  stopped(m) {
+    const head = m.what === 'fake' ? 'That button is an ad' : m.what === 'detour' ? 'I kept you on this page' : 'I stopped a pop-up';
+    const where = m.host ? h('b', null, m.host) : 'an empty window';
+    const words = m.what === 'fake' ? ['It looks like a download, but it leads to ', where, '.'] : m.what === 'detour' ? ['It tried to send you to ', where, '.'] : ['It wanted to open ', where, '.'];
+    const web = /^https?:/.test(m.url);
+    show('', h('div.al', null, icon('shield'), h('div.grow', null, h('h3', null, head), h('p', { style: 'overflow-wrap:anywhere' }, ...words),
+      h('div.acts', null, web && h('button.btn', { onclick: () => send('open_anyway', { url: m.url, id: m.tab }) }, 'Open anyway'), m.site && h('button.btn', { onclick: () => { close(); send('windows', { site: m.site, on: true }); } }, 'Always allow here'))), iconBtn('x', 'Dismiss', close)));
+    timer = setTimeout(close, 9000);
   },
   shop(m) {
     const list = row('bag', 'Open the shopping list', go('shopping'));

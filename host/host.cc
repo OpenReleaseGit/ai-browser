@@ -110,10 +110,14 @@ int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
 bool Internal(const string& url) { return url.rfind("glasstide://", 0) == 0; }
 
 // Requests paused while the filter thread decides.
-struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav, masked; };
+struct Held { CefRefPtr<CefRequest> request; CefRefPtr<CefCallback> callback; int tab; bool nav, masked; string only; };
 std::mutex g_held_mu;
 std::map<uint64_t, Held> g_held;
 uint64_t g_next_held = 1;
+// Page loads that may only bring a file, by the engine's number for them, and what they are otherwise.
+// `url` is set once the answer turned out to be a page.
+struct Only { string why, url; };
+std::map<uint64_t, Only> g_only;
 
 // ---- app state (UI thread only unless noted) ------------------------------------------------
 
@@ -650,6 +654,15 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     string top;
     { std::lock_guard<std::mutex> l(g_top_mu); top = g_top[id_]; }
     bool nav = r->GetResourceType() == RT_MAIN_FRAME;
+    if (nav) {
+      std::lock_guard<std::mutex> l(g_held_mu);
+      auto it = g_only.find(r->GetIdentifier());
+      if (it != g_only.end() && !it->second.url.empty()) {
+        Emit({"blocked", S(id_), it->second.url, it->second.why, "1"});
+        g_only.erase(it);
+        return RV_CANCEL;
+      }
+    }
     // What the page sends, for the network watch. It looks at the first part and never leaves this process.
     string body;
     size_t sent = 0;
@@ -665,10 +678,32 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
       }
     }
     uint64_t id;
-    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav, mask_ != 0}; }
+    { std::lock_guard<std::mutex> l(g_held_mu); id = g_next_held++; g_held[id] = {r, cb, id_, nav, mask_ != 0, ""}; }
     g_requests.Push(Pack({"req", S(static_cast<int64_t>(id)), S(id_), url, nav ? url : top, S(r->GetResourceType()),
                           nav ? top : f ? f->GetURL().ToString() : "", S(sent), body}));
     return RV_CONTINUE_ASYNC;
+  }
+  // A pop-up or detour that could also be a download: a file goes on, a page is asked
+  // for again, which goes through OnBeforeResourceLoad and ends there. The engine only does that for a changed request.
+  bool OnResourceResponse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, CefRefPtr<CefResponse> a) override {
+    if (r->GetResourceType() != RT_MAIN_FRAME) return false;
+    std::lock_guard<std::mutex> l(g_held_mu);
+    auto it = g_only.find(r->GetIdentifier());
+    if (it == g_only.end() || !it->second.url.empty()) return false;
+    string how = a->GetHeaderByName("Content-Disposition").ToString(), type = a->GetMimeType().ToString();
+    std::transform(how.begin(), how.end(), how.begin(), [](unsigned char c) { return std::tolower(c); });
+    const bool page = type.empty() || type == "text/html" || type == "application/xhtml+xml" || type == "text/plain";
+    const bool file = a->GetStatus() < 400 && (how.rfind("attachment", 0) == 0 || !page);
+    g_requests.Push(Pack({"answer", S(id_), file ? "1" : "0"}));
+    if (file) { g_only.erase(it); return false; }
+    it->second.url = r->GetURL().ToString();
+    r->SetHeaderByName("X-Stopped", "1", true);  // never sent
+    return true;
+  }
+  void OnResourceLoadComplete(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, CefRefPtr<CefResponse>, URLRequestStatus, int64_t) override {
+    if (r->GetResourceType() != RT_MAIN_FRAME) return;
+    std::lock_guard<std::mutex> l(g_held_mu);
+    g_only.erase(r->GetIdentifier());
   }
   void OnProtocolExecution(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> r, bool& allow) override {
     allow = false;
@@ -1559,11 +1594,14 @@ void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
     std::lock_guard<std::mutex> l(g_held_mu);
     auto it = g_held.find(id);
     if (it == g_held.end()) return;
+    if (code == 4) { it->second.only.assign(reinterpret_cast<const char*>(t), n); return; }
     h = it->second;
     g_held.erase(it);
+    if (!h.only.empty() && code != 2) g_only[h.request->GetIdentifier()].why = h.only;
   }
   string text(reinterpret_cast<const char*>(t), n);
-  // 0 allow, 1 allow with the privacy signal, 2 block, 3 load this address instead
+  // 0 allow, 1 allow with the privacy signal, 2 block, 3 load this address instead,
+  // 4 only if it is a file (the real verdict follows)
   if (code == 2) {
     Emit({"blocked", S(h.tab), h.request->GetURL().ToString(), text, h.nav ? "1" : "0"});
     h.callback->Cancel();

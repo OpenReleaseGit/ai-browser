@@ -1,6 +1,7 @@
 /// The gate: decides which new windows a page may open and where it may send a tab. It weighs what the
 /// person pressed (see `press` in ui/page/sentinel.js) against where the page wants to go. Runs in the
-/// filter thread, so nothing is fetched from a pop-up before it has passed.
+/// filter thread, so no page in a pop-up runs before it has passed. A download can look just like a pop-up,
+/// so in doubt the answer decides: a file may come, a page may not.
 namespace glasstide.gate
 
 /// What the person pressed last in a tab.
@@ -24,6 +25,8 @@ pub struct Hold {
     pub until: u64
     /// Opened empty. The page says later where it goes.
     pub blank: bool = false
+    /// Why it will be stopped if it turns out to be a page. Empty while it only waits.
+    pub probe: str = ""
     /// Its requests, waiting.
     pub parked: Vec<Vec<str>> = []
 }
@@ -51,10 +54,12 @@ pub struct Gate {
     /// Tabs whose current journey is the person's own, through all its redirects.
     priv free: Map<str, bool>
     priv refused: Map<str, Refusal>
+    /// Tabs on their way to a doubtful place, and the page they are still on.
+    priv probes: Map<str, str>
 }
 
 pub fn Gate.new() -> Gate {
-    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new() }
+    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new(), probes: Map.new() }
 }
 
 /// How long a press explains what the page does next.
@@ -62,6 +67,8 @@ const FRESH: u64 = 1500
 /// How long a doubtful window waits for the page to show what the click was really for.
 const DOUBT: u64 = 350
 const BLANK: u64 = 700
+/// How long a doubtful address gets to answer.
+const ANSWER: u64 = 20000
 
 /// Sites whose pop-ups are wanted: signing in, sharing, paying, calls.
 const WELCOME: str = " apple.com icloud.com microsoft.com live.com office.com facebook.com instagram.com github.com gitlab.com bitbucket.org twitter.com x.com linkedin.com discord.com amazon.com yahoo.com slack.com spotify.com twitch.tv steampowered.com steamcommunity.com reddit.com telegram.org t.me whatsapp.com pinterest.com tumblr.com line.me kakao.com naver.com vk.com zoom.us webex.com plaid.com dropbox.com box.com notion.so figma.com atlassian.com openai.com chatgpt.com anthropic.com claude.ai salesforce.com wordpress.com id.me login.gov calendly.com docusign.com docusign.net mega.nz mediafire.com sourceforge.net archive.org "
@@ -133,9 +140,11 @@ pub fn Gate.pressed(mut g: Gate, r: glasstide.filter.Rules, tab: str, move p: Pr
     let i: u64 = 0
     while i < g.holds.len() {
         let why = if g.holds[i].opener == tab { g.weigh(r, tab, g.holds[i].url, g.holds[i].page, "", now) } else { "" }
-        if why.is_empty() || why == "?" { i += 1; continue }
+        if why.is_empty() || why == "?" || !g.holds[i].probe.is_empty() { i += 1; continue }
         let to = g.holds[i].url.clone()
-        if g.release(i, why, to, now) is .Some(f) { out.push(move f) }
+        let n = g.holds.len()
+        g.verdict(i, why, to, now, mut out)
+        if g.holds.len() == n { i += 1 }
     }
     out
 }
@@ -150,6 +159,7 @@ pub fn Gate.forget(mut g: Gate, tab: str) {
     let _ = g.own.remove(tab)
     let _ = g.free.remove(tab)
     let _ = g.refused.remove(tab)
+    let _ = g.probes.remove(tab)
     g.holds.retain { h => h.id != tab }
 }
 
@@ -196,7 +206,47 @@ pub fn Gate.popup(mut g: Gate, r: glasstide.filter.Rules, id: str, opener: str, 
         g.holds.push(Hold { id: id.clone(), opener: opener.clone(), url: url.clone(), page: page.clone(), until: now + (if blank { BLANK } else { DOUBT }), blank })
         return .None
     }
+    if id != "0" && doubtful(why) {
+        g.holds.push(Hold { id: id.clone(), opener: opener.clone(), url: url.clone(), page: page.clone(), until: now + ANSWER, probe: why.clone() })
+        return .None
+    }
     .Some(g.settle(id, opener, url, page, why, now, false))
+}
+
+/// Reasons that could also fit a real download.
+priv fn doubtful(why: str) -> bool { why == "dead" || why == "swap" || why == "pushy" || why == "double" || why == "under" }
+
+/// Stops a waiting window, or if it could still be a file, lets it ask first.
+priv fn Gate.verdict(mut g: Gate, i: u64, why: str, url: str, now: u64, mut out: Vec<Fate>) {
+    if doubtful(why) && g.holds[i].id != "0" {
+        g.holds[i].probe = why.clone()
+        g.holds[i].blank = false
+        g.holds[i].url = url.clone()
+        g.holds[i].until = now + ANSWER
+        let h = g.holds[i].id.clone()
+        let parked = std.mem.take(mut g.holds[i].parked)
+        if parked.len() > 0 { out.push(Fate { id: h, opener: g.holds[i].opener.clone(), url: url.clone(), why: "?", parked: move parked }) }
+        return
+    }
+    if g.release(i, why, url, now) is .Some(f) { out.push(move f) }
+}
+
+/// Whether `tab` may only fetch a file right now.
+pub fn Gate.probing(g: Gate, tab: str) -> bool {
+    let .Some(i) = g.holds.find_index({ h => h.id == tab }) else { return false }
+    !g.holds[i].probe.is_empty()
+}
+
+/// The doubtful address answered, with a file or with a page.
+pub fn Gate.answered(mut g: Gate, tab: str, file: bool, now: u64) -> Option<Fate> {
+    if g.holds.find_index({ h => h.id == tab }) is .Some(i) {
+        let why = if file { "" } else { g.holds[i].probe.clone() }
+        let url = g.holds[i].url.clone()
+        return g.release(i, why, url, now)
+    }
+    let page = g.probes.remove(tab) ?? ""
+    if !file { g.catch_site(page) }
+    .None
 }
 
 priv fn Gate.settle(mut g: Gate, id: str, opener: str, url: str, page: str, why: str, now: u64, blank: bool) -> Fate {
@@ -222,7 +272,8 @@ pub fn Gate.due(mut g: Gate, now: u64) -> Vec<Fate> {
     while i < g.holds.len() {
         if g.holds[i].until > now { i += 1; continue }
         let url = g.holds[i].url.clone()
-        if g.release(i, "", url, now) is .Some(f) { out.push(move f) }
+        let why = g.holds[i].probe.clone()
+        if g.release(i, why, url, now) is .Some(f) { out.push(move f) }
     }
     out
 }
@@ -237,6 +288,7 @@ pub fn Gate.wait_ms(g: Gate, now: u64) -> i64 {
 /// Puts a request of a waiting window aside. False when the window is not waiting.
 pub fn Gate.park(mut g: Gate, tab: str, m: Vec<str>) -> bool {
     let .Some(i) = g.holds.find_index({ h => h.id == tab }) else { return false }
+    if !g.holds[i].probe.is_empty() { return false }
     g.holds[i].parked.push(m.clone())
     true
 }
@@ -252,8 +304,11 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
         if g.holds[i].blank {
             // Now it is known where the empty window goes.
             let why = g.weigh(r, g.holds[i].opener, url, g.holds[i].page, "", g.holds[i].until - BLANK)
-            if why != "?" { if g.release(i, why, url, now) is .Some(f) { out.push(move f) } }
+            if why != "?" { g.verdict(i, why, url, now, mut out) }
             else { g.holds[i].blank = false; g.holds[i].url = url.clone(); g.holds[i].until = now + DOUBT }
+        } else {
+            let kind = r.kind_of(host)
+            if kind == "a" || kind == "x" { if g.release(i, "ad", url, now) is .Some(f) { out.push(move f) } }
         }
         return out
     }
@@ -283,10 +338,12 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
             // One click, two places: the window that opened along the way was not what the click was for.
             let i: u64 = 0
             while i < g.holds.len() {
-                if g.holds[i].opener != tab || same(glasstide.addr.host_of(g.holds[i].url), host) { i += 1; continue }
+                if g.holds[i].opener != tab || !g.holds[i].probe.is_empty() || same(glasstide.addr.host_of(g.holds[i].url), host) { i += 1; continue }
                 let to = g.holds[i].url.clone()
                 doubled = true
-                if g.release(i, "double", to, now) is .Some(f) { out.push(move f) }
+                let n = g.holds.len()
+                g.verdict(i, "double", to, now, mut out)
+                if g.holds.len() == n { i += 1 }
             }
         }
     }
@@ -299,8 +356,8 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
         if !kept { why = "under" }
     }
     if !why.is_empty() {
-        g.catch_site(page)
-        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: "detour" })
+        if doubtful(why) { g.probes.insert(tab.clone(), page.clone()) } else { g.catch_site(page) }
+        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: if doubtful(why) { "maybe" } else { "detour" } })
     }
     out
 }
@@ -328,7 +385,7 @@ priv fn Gate.weigh_leave(g: Gate, r: glasstide.filter.Rules, tab: str, url: str,
     if g.pushy(page) { "pushy" } else { "" }
 }
 
-/// The reason this page load was refused a moment ago, or "".
+/// The reason this page load was refused a moment ago, `maybe` if only a file may come, or "".
 pub fn Gate.refusal(mut g: Gate, tab: str) -> str {
     let .Some(x) = g.refused.remove(tab) else { return "" }
     x.why.clone()
@@ -373,8 +430,10 @@ test "one click that goes two ways keeps only the page's own" {
     assert g.popup(r, "9", "1", "https://prizes.example/win", SITE, SITE, 1080).is_none()
     assert g.park("9", ["req", "5"])
     let f = g.leave(r, "1", "https://files.example/get/app.zip", SITE, false, false, 1085)
-    assert f.len() == 1 && f[0].id == "9" && f[0].why == "double" && f[0].parked.len() == 1
-    assert g.refusal("1") == "" && g.holds.len() == 0
+    assert f.len() == 1 && f[0].id == "9" && f[0].why == "?" && f[0].parked.len() == 1
+    assert g.refusal("1") == "" && g.probing("9")
+    let .Some(end) = g.answered("9", false, 1300) else { assert false; return }
+    assert end.why == "double" && g.holds.len() == 0
     // The same site gets no second chance.
     let _ = g.pressed(r, "1", Press { kind: "button", at: 5000 }, 5000)
     assert g.weigh(r, "1", "https://other.example/", SITE, SITE, 5050) == "pushy"
@@ -392,6 +451,20 @@ test "a doubtful window opens when nothing else happens" {
     assert g.leave(r, "9", "https://x.popcash.net/go", "", true, false, 1600).len() == 1
 }
 
+test "a file that looks like a pop-up still arrives" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    g.catch_site("files.example")
+    let _ = g.pressed(r, "1", press("button", "", false), 1000)
+    assert g.popup(r, "9", "1", "https://store.example/get?id=5", SITE, SITE, 1080).is_none()
+    assert g.probing("9") && !g.park("9", ["req", "5"])
+    let .Some(f) = g.answered("9", true, 1300) else { assert false; return }
+    assert f.why == "" && !g.probing("9")
+    // Started by the page itself, a while after the click.
+    let _ = g.leave(r, "1", "https://store.example/get?id=6", SITE, false, false, 9000)
+    assert g.refusal("1") == "maybe"
+}
+
 test "a tab is not swapped for an ad" {
     let g = Gate.new()
     let r = glasstide.filter.Rules.new()
@@ -399,7 +472,8 @@ test "a tab is not swapped for an ad" {
     // The page opens itself again and moves the first tab away.
     assert g.popup(r, "9", "1", "https://files.example/get/app", SITE, SITE, 1080) is .Some(_)
     let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1200)
-    assert g.refusal("1") == "detour"
+    assert g.refusal("1") == "maybe"
+    assert g.answered("1", false, 1250).is_none() && g.pushy("files.example")
     // Typed by the person, the same address is fine.
     g.sent("1", 1300)
     let _ = g.leave(r, "1", "https://prizes.example/win", SITE, false, false, 1310)

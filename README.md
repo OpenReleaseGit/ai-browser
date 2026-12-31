@@ -33,7 +33,7 @@ The threat monitor is on by default, and so is its voice:
 - Warns when a password is reused, or a Google password is typed somewhere else
 - Checks what a download really is and holds back disguised programs
 - Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
-- Stops pop-ups and detours a click was not meant for: windows opened by clicking on nothing, invisible covers over the page, links that open something else than they say, tabs swapped for an ad, and chains that end at an ad network. A new window stays hidden, and loads nothing, until it has been judged. Sign-in, payment and download windows still open, and a small card lets you open what was stopped or allow it on that site
+- Stops pop-ups and detours a click was not meant for: windows opened by clicking on nothing, invisible covers over the page, links that open something else than they say, tabs swapped for an ad, and chains that end at an ad network. A new window stays hidden until it has been judged. In doubt Lume looks at what the site answers: a file is downloaded, a page is never run. Sign-in, payment and download windows still open, and a small card lets you open what was stopped or allow it on that site
 - Points out ads dressed up as a download button, and stops a click on one
 - Blocks ads, trackers, miners and known malware addresses. Google's own apps are not filtered
 - Notices pages that try to give the assistant orders, and hides keys and card numbers before anything goes to OpenAI

@@ -4,8 +4,14 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 New-Item -ItemType Directory -Force $Shots | Out-Null
 $Dir = (Resolve-Path $Dir).Path; $Shots = (Resolve-Path $Shots).Path
-$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; monitor = "glasstide://shield/" }
+$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; monitor = "glasstide://shield/"; pdf = "glasstide://pdf/" }
 $bad = 0
+function Snap($name) {
+  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)  # no see-through black
+  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+  $b.Save("$Shots\$name.png")
+}
 foreach ($name in $pages.Keys) {
   $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-$name"
   $a = @("--profile=$($prof.Replace('\','/'))"); if ($pages[$name]) { $a += $pages[$name] }
@@ -28,13 +34,37 @@ foreach ($name in $pages.Keys) {
   Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
   Start-Sleep 1
 }
-# Tabs, worked the way a person does: open, type, switch, look at them all, close.
-function Snap($name) {
-  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-  $b = New-Object Drawing.Bitmap $r.Width, $r.Height, ([Drawing.Imaging.PixelFormat]::Format24bppRgb)  # no see-through black
-  $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
-  $b.Save("$Shots\$name.png")
+# Your details: set up through the page itself, then the file must exist and give nothing away.
+$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-details"
+$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://you/" -PassThru
+Start-Sleep 8
+function Ask($js) {
+  $page = (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object url -like "glasstide://you*" | Select-Object -First 1
+  $ws = New-Object Net.WebSockets.ClientWebSocket; $none = [Threading.CancellationToken]::None
+  $ws.ConnectAsync($page.webSocketDebuggerUrl, $none).Wait()
+  $out = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Compress))
+  $ws.SendAsync([ArraySegment[byte]]::new($out), [Net.WebSockets.WebSocketMessageType]::Text, $true, $none).Wait()
+  $in = New-Object byte[] 65536; $got = $ws.ReceiveAsync([ArraySegment[byte]]::new($in), $none)
+  if (!$got.Wait(10000)) { throw "the page did not answer" }
+  $n = $got.Result.Count; $ws.Dispose()
+  ([Text.Encoding]::UTF8.GetString($in, 0, $n) | ConvertFrom-Json).result.result.value
 }
+try {
+  Ask "send('you_make')" | Out-Null; Start-Sleep 3
+  $code = Ask "document.querySelector('.code')?.textContent.length"
+  Ask "send('you_code_done'); send('you_set', { key: 'name.first', label: 'First name', value: 'Quillfeather', old: '' })" | Out-Null; Start-Sleep 2
+  $guard = Ask "document.querySelector('.guard')?.innerText"; Snap "details"
+  $file = [IO.File]::ReadAllText("$prof\you.lume")
+  Ask "send('you_lock')" | Out-Null; Start-Sleep 1
+  $shut = Ask "!document.body.innerText.includes('Quillfeather') && [...document.querySelectorAll('input')].every((i) => i.value !== 'Quillfeather')"
+  Ask "send('you_open', { code: '' })" | Out-Null; Start-Sleep 2
+  $back = Ask "[...document.querySelectorAll('input')].some((i) => i.value === 'Quillfeather')"
+  Write-Host "details: code=$code guard='$guard' size=$($file.Length) locked=$shut opened again=$back"
+  if ($code -ne 39 -or $file.Contains("Quillfeather") -or !$shut -or !$back) { $bad++ }
+} catch { Write-Host "details: $_"; $bad++ }
+if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
+Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Tabs, worked the way a person does: open, type, switch, look at them all, close.
 $prof = Join-Path ([IO.Path]::GetTempPath()) "glasstide-tabs"
 $p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "https://example.com/" -PassThru
 Start-Sleep 9

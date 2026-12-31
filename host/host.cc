@@ -33,6 +33,7 @@
 #include "include/wrapper/cef_closure_task.h"
 #include "include/wrapper/cef_helpers.h"
 #include "platform.h"
+#include "vault.h"
 
 namespace {
 
@@ -98,7 +99,7 @@ class Queue {
   bool closed_ = false;
 };
 
-Queue g_events, g_requests;
+Queue g_events, g_requests, g_vault;
 void Emit(Msg m) { g_events.Push(Pack(m)); }
 string S(int64_t v) { return std::to_string(v); }
 int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
@@ -316,7 +317,8 @@ class SchemeFactory : public CefSchemeHandlerFactory {
     std::stringstream ss;
     ss << in.rdbuf();
     auto dot = file.rfind('.');
-    string mime = CefGetMimeType(file.substr(dot == string::npos ? 0 : dot + 1)).ToString();
+    string ext = file.substr(dot == string::npos ? 0 : dot + 1);
+    string mime = ext == "mjs" ? "text/javascript" : CefGetMimeType(ext).ToString();
     return new PageHandler(200, mime.empty() ? "application/octet-stream" : mime, ss.str());
   }
   static void Deliver(CefRefPtr<CefBrowser> b, string body);
@@ -542,7 +544,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     static const std::set<string> known = {
         "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
         "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+B",
-        "CS+I", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
+        "CS+I", "CS+F", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
         "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
     int k = e.windows_key_code;
     string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
@@ -1009,7 +1011,36 @@ void Run(Msg m) {
 
 int64_t NextEvent(int64_t ms, const uint8_t** p) { static thread_local string held; return g_events.Pop(ms, p, held); }
 int64_t NextRequest(int64_t ms, const uint8_t** p) { static thread_local string held; return g_requests.Pop(ms, p, held); }
-void Send(const uint8_t* p, size_t n) { CefPostTask(TID_UI, base::BindOnce(&Run, Unpack(p, n))); }
+void Send(const uint8_t* p, size_t n) {
+  Msg m = Unpack(p, n);
+  // Straight to its own thread, so that a last save still happens while the window closes.
+  if (!m.empty() && m[0].rfind("vault_", 0) == 0) { g_vault.Push(string(reinterpret_cast<const char*>(p), n)); return; }
+  CefPostTask(TID_UI, base::BindOnce(&Run, m));
+}
+// The encrypted details. One request at a time, on a thread that may wait for the person.
+void VaultThread() {
+  const uint8_t* p;
+  string held;
+  for (int64_t n; (n = g_vault.Pop(60000, &p, held)) >= 0;) {
+    if (n == 0) continue;
+    Msg m = Unpack(p, static_cast<size_t>(n));
+    m.resize(3);
+    const string op = m[0].substr(6);
+    VaultAnswer a;
+    if (op == "lock") { VaultLock(); continue; }
+    if (op == "peek") a = VaultPeek(m[1]);
+    else if (op == "make") a = VaultMake(m[1], m[2]);
+    else if (op == "open") a = VaultOpen(m[1], m[2]);
+    else if (op == "save") a = VaultSave(m[1], m[2]);
+    else if (op == "drop") a = VaultDrop(m[1], m[2]);
+    else if (op == "code") a = VaultNewCode(m[1]);
+    else if (op == "erase") a = VaultErase(m[1]);
+    Msg out = {"vault", op, a.status, a.lock, a.text, a.code};
+    out.insert(out.end(), a.dropped.begin(), a.dropped.end());
+    Emit(out);
+  }
+  VaultLock();
+}
 void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
   Held h;
   {
@@ -1060,6 +1091,14 @@ class LumeApp : public CefApp, public CefBrowserProcessHandler {
   }
   void OnContextInitialized() override {
     CefRegisterSchemeHandlerFactory(kScheme, "", new SchemeFactory);
+    // Chromium's own form memory writes what people type to a plain file. Ours is encrypted, so it is off.
+    for (const char* name : {"autofill.profile_enabled", "autofill.credit_card_enabled", "credentials_enable_service"}) {
+      CefRefPtr<CefValue> off = CefValue::Create();
+      off->SetBool(false);
+      CefString why;
+      auto all = CefRequestContext::GetGlobalContext();
+      if (!all->CanSetPreference(name) || !all->SetPreference(name, off, why)) LOG(ERROR) << "Could not turn off " << name << " " << why.ToString();
+    }
     CefWindow::CreateTopLevelWindow(new WindowDelegate);
   }
   bool OnAlreadyRunningAppRelaunch(CefRefPtr<CefCommandLine> c, const CefString&) override {
@@ -1138,12 +1177,14 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   auto filter = reinterpret_cast<void (*)()>(CoreSymbol("kl_filter"));
   if (!bind || !core || !filter) { fprintf(stderr, "lume: the core library is missing\n"); return 2; }
   bind(reinterpret_cast<uint64_t>(&kApi));
-  std::thread ct([core] { core(); }), ft([filter] { filter(); });
+  std::thread ct([core] { core(); }), ft([filter] { filter(); }), vt(VaultThread);
   CefRunMessageLoop();
   g_events.Close();
   g_requests.Close();
   ct.join();
   ft.join();
+  g_vault.Close();
+  vt.join();
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
   g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear();
   CefShutdown();

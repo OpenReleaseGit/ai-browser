@@ -3,7 +3,8 @@
 namespace glasstide.settings
 
 /// `kind` is `toggle`, `choice`, `text`, `lines` or `number`. `options` holds `value=Label` pairs
-/// split by `|` for a choice, and `min|max|step|unit` for a number.
+/// split by `|` for a choice, and `min|max|step|unit` for a number. `kept` is remembered but not listed:
+/// it is set where it is seen, like the order of the Google apps.
 pub struct Def { pub key: str, pub group: str, pub label: str, pub help: str, pub kind: str, pub start: str, pub options: str = "" }
 
 priv fn toggle(key: str, group: str, label: str, help: str, on: bool) -> Def {
@@ -25,9 +26,12 @@ pub fn all() -> Vec<Def> {
         choice("look.accent", "Appearance", "Accent color", "", "ice", "ice=Ice|ember=Ember|green=Green|violet=Violet|white=White"),
         choice("look.art", "Appearance", "Horizon", "The light on the new tab page.", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
         toggle("look.bookmarks", "Appearance", "Show a bookmarks row", "", false),
+        toggle("look.google", "Appearance", "Show the Google apps button", "", true),
         toggle("look.home", "Appearance", "Show the home button", "", false),
         toggle("look.motion", "Appearance", "Animations", "Turn off for a still interface.", true),
         toggle("look.greeting", "Appearance", "Show the date and time on the new tab page", "", true),
+
+        Def { key: "look.apps", group: "Appearance", label: "Order of the Google apps", help: "", kind: "kept", start: "" },
 
         choice("start.open", "On startup", "Open with", "", "restore", "restore=The tabs from last time|new=A new tab|home=The home page"),
         words("start.home", "On startup", "Home page", "", "text", "https://www.google.com/"),
@@ -157,6 +161,7 @@ pub fn Store.encode(s: Store) -> str {
 pub fn Store.describe(s: Store) -> str {
     let rows: Vec<str> = []
     for d in all() {
+        if d.kind == "kept" { continue }
         let o = glasstide.json.Obj.new()
         o.text("key", d.key)
         o.text("group", d.group)
@@ -177,6 +182,7 @@ test "settings keep only values that make sense" {
     assert !s.set("shield.on", "maybe") && !s.set("no.such", "1")
     assert s.set("look.theme", "dark") && !s.set("look.theme", "neon")
     assert s.set("voice.rate", "-5") && !s.set("voice.rate", "99") && !s.set("voice.rate", "x")
+    assert s.set("look.apps", "drive,gmail") && s.get("look.apps") == "drive,gmail" && !s.describe().contains("look.apps")
     let t = Store.load(s.encode())
     assert t.get("look.theme") == "dark" && t.num("voice.rate") == -5
 }

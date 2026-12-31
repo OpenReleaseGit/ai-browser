@@ -14,6 +14,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Offers to read terms of service, privacy policies and sign-up pages for you. It marks the worrying parts on the page and explains them in plain words. Nothing is sent to OpenAI until you say yes
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates
 - Several accounts, such as Personal and Work, each in its own window with its own website and ChatGPT sign-ins, history, bookmarks and settings. Switch with the round button in the strip or Ctrl+Shift+M
+- Google's apps one click away: the nine dots in the strip open a panel with Gmail, Drive, Docs and 21 more. Drag them into your own order, which the new tab page follows. An app that is already open takes you to its tab, and one press starts a new email, document, sheet, event or meeting
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Masked tabs (Ctrl+Shift+K) for sites that watch too closely. Each one has its own cookies, goes out through Tor, your own proxy or your VPN, and answers with a common computer, screen, graphics card, time zone, language and a place you pick. Sites on your list, Reddit to begin with, always open masked, or you can mask everything. If the hidden route is down, nothing loads
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites

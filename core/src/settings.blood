@@ -78,9 +78,14 @@ pub fn all() -> Vec<Def> {
         number("voice.volume", "Voice", "Volume", "", "90", "10|100|5|%"),
         toggle("voice.assistant", "Voice", "Read the assistant's answers out loud", "", false),
 
-        choice("you.learn", "Your details", "Remember what I type in forms", "Names, addresses and any other field, encrypted on this computer. Never passwords, card security codes or one-time codes, and never in a sealed tab.", "auto", "auto=By itself|ask=Ask me each time|off=Do not"),
+        choice("you.learn", "Your details", "Remember what I type in forms", "Names, addresses and any other field, encrypted on this computer. Never card security codes or one-time codes, and never in a sealed tab.", "auto", "auto=By itself|ask=Ask me each time|off=Do not"),
         toggle("you.offer", "Your details", "Offer to fill in forms", "Shows a small card when a form asks for something I know. Ctrl+Shift+F fills in a form at any time.", true),
         number("you.stay", "Your details", "Lock again after", "", "5", "1|60|1|minutes"),
+
+        toggle("keys.save", "Passwords", "Offer to save passwords", "Asks after you sign in to a site. Nothing is saved until you say yes, and never in a sealed tab.", true),
+        toggle("keys.offer", "Passwords", "Offer to sign me in", "Shows a small card on sites I have a password for. Ctrl+Shift+F does the same at any time.", true),
+        toggle("keys.make", "Passwords", "Suggest strong passwords", "When a site asks for a new password.", true),
+        number("keys.length", "Passwords", "Length of new passwords", "", "20", "12|40|1|characters"),
 
         toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
         words("ai.model", "Assistant", "Model", "The ChatGPT model the assistant uses.", "text", "gpt-6.2-sol"),

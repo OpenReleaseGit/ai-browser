@@ -1519,6 +1519,8 @@ void Run(Msg m) {
   } else if (c == "speak") { Speak(arg(1), static_cast<int>(N(arg(2))), static_cast<int>(N(arg(3))));
   } else if (c == "hush") { Hush();
   } else if (c == "copy") { CopyText(arg(1));
+  } else if (c == "copy_secret") { CopySecret(arg(1));
+  } else if (c == "copy_wipe") { WipeSecret();
   } else if (c == "reveal") { OpenInFiles(arg(1));
   } else if (c == "chrome_page") {  // chrome://extensions and friends need Chromium's own window
     CefWindowInfo wi;

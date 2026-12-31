@@ -189,6 +189,7 @@
     typed.clear();
     if (fields.length) send({ t: 'learn', fields });
   };
+  K.tools = { send, shown, places, clean, labelOf, glow, type: (el, v) => { const was = el.maxLength; if (was > 0 && v.length > was) return false; return type(el, [v]) && el.value === v; } };
   document.addEventListener('submit', report, true);
   const GO = /^(next|continue|save|submit|send|sign ?up|register|create|check ?out|place|pay|apply|done|finish|book|update|confirm|join|get started|proceed|weiter|speichern|senden|continuer|siguiente|enviar)\b/i;
   document.addEventListener('click', (e) => {

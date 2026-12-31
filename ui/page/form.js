@@ -121,7 +121,7 @@
     if (Array.isArray(el)) {
       for (const v of tries) {
         const r = el.find((r) => same(labelOf(r), v) || same(r.value, v));
-        if (r) { if (!r.checked) r.click(); return r.checked; }
+        if (r) { if (!r.checked) r.click(); el.forEach((x) => K.ours.add(x)); return r.checked; }
       }
       return false;
     }
@@ -129,7 +129,7 @@
       const o = tries.map((v) => [...el.options].find((o) => o.value && (same(o.text, v) || same(o.value, v)))).find(Boolean) ||
         tries.filter((v) => v.length > 3).map((v) => [...el.options].find((o) => o.value && clean(o.text).toLowerCase().startsWith(v.toLowerCase()))).find(Boolean);
       if (!o) return false;
-      el.value = o.value; tell(el); filled.set(el, el.value);
+      el.value = o.value; tell(el); filled.set(el, el.value); K.ours.add(el);
       return true;
     }
     const fits = tries.filter((v) => !(el.maxLength > 0) || v.length <= el.maxLength);
@@ -142,7 +142,7 @@
     if (!el.validity.valid && fits.length) el.value = fits[0];
     if (!el.value) return false;
     tell(el); el.dispatchEvent(new FocusEvent('blur')); el.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }));
-    filled.set(el, el.value);
+    filled.set(el, el.value); K.ours.add(el);
     return true;
   };
   K.fill = (at, list) => {

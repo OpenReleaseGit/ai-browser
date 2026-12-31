@@ -53,8 +53,11 @@
     const r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05;
   };
+  // Fields the browser filled in from the person's saved details. What they hold is not for the assistant.
+  K.ours = new WeakSet();
   const name = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder ||
-    el.innerText || el.value && el.type !== 'password' && el.value || el.title || el.alt || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    el.innerText || el.value && el.type !== 'password' && !K.ours.has(el) && el.value || el.title || el.alt || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  const typed_in = (el) => K.ours.has(el) ? el.value && '(saved details of the person, filled in)' : (el.matches(EDIT) && el.type !== 'password' && !/cc-|one-time-code/.test(el.autocomplete || '') ? String(el.value ?? el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) : '');
   const roots = function* (r) { yield r; for (const e of r.querySelectorAll('*')) if (e.shadowRoot) yield* roots(e.shadowRoot); };
   K.read = (part = 1) => {
     const main = document.querySelector('main,article,[role=main]');
@@ -63,31 +66,61 @@
     const clean = text.replace(/\n{3,}/g, '\n\n');
     return { url: location.href, title: document.title, part, parts: Math.max(1, Math.ceil(clean.length / 30000)), text: clean.slice((part - 1) * 30000, part * 30000), selection: String(getSelection()).slice(0, 5000) };
   };
-  K.items = () => {
+  K.items = (most = 250) => {
     refs = [];
     const out = [];
     for (const r of roots(document))
       for (const el of r.querySelectorAll('a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick]')) {
-        if (refs.length >= 250 || el.disabled || el.type === 'hidden' || !seen(el)) continue;
+        if (refs.length >= most || el.disabled || el.type === 'hidden' || !seen(el)) continue;
         refs.push(el);
         const kind = el.tagName === 'A' ? 'link' : el.tagName === 'INPUT' ? 'input:' + el.type : (el.getAttribute('role') || el.tagName.toLowerCase());
-        out.push(`${refs.length} ${kind} "${name(el)}"` + (el.tagName === 'A' ? ' -> ' + el.href.slice(0, 120) : '') +
-          (/checkbox|radio/.test(el.type) ? (el.checked ? ' [on]' : ' [off]') : ''));
+        out.push(`${refs.length} ${kind} "${name(el)}"` + (el.tagName === 'A' ? ' -> ' + el.href.slice(0, 300) : '') +
+          (typed_in(el) ? ` = "${typed_in(el)}"` : '') +
+          (/checkbox|radio/.test(el.type) && !K.ours.has(el) ? (el.checked ? ' [on]' : ' [off]') : ''));
       }
+    if (refs.length >= most) out.push('(More elements follow. Scroll, or look at the page.)');
     return { url: location.href, title: document.title, items: out.join('\n') };
   };
+  const EDIT = 'textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox],[role=searchbox],input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio],[type=image],[type=file],[type=range],[type=color])';
+  // Everything the core weighs before it lets the assistant act on an element.
+  const facts = (el) => {
+    const form = el.form || el.closest('form'), field = el.closest(EDIT);
+    const words = [el.type, el.getAttribute('role'), el.name, el.id, el.getAttribute('aria-label'), el.placeholder, form && form.getAttribute('role'), form && form.getAttribute('action')].join(' ');
+    const el2 = el.closest('button,[role=button],input');
+    return {
+      name: name(el), kind: el2 && !field && !/checkbox|radio/.test(el2.type) ? 'button' : (el.type || el.tagName).toLowerCase(),
+      submits: !!form && (el.type === 'submit' || el.type === 'image' || (el.tagName === 'BUTTON' && el.type !== 'button')),
+      secret: el.type === 'password' || /cc-|one-time-code|password/.test(el.autocomplete || ''),
+      pays: !!form && !!form.querySelector('[autocomplete^=cc-],input[name*=card i]'),
+      editable: !!field, search: !!form && form.method === 'post' ? false : /search|(^|\s)q(\s|$)|query/i.test(words),
+      blind: /^(IFRAME|FRAME|CANVAS|EMBED|OBJECT)$/.test(el.tagName),
+    };
+  };
+  const under = (x, y) => { let el = document.elementFromPoint(x, y); while (el && el.shadowRoot && el.shadowRoot.elementFromPoint(x, y) && el.shadowRoot.elementFromPoint(x, y) !== el) el = el.shadowRoot.elementFromPoint(x, y); return el; };
+  const holds = (a, b) => { for (let e = b; e; e = e.parentNode || e.host) if (e === a) return true; return false; };
   K.point = (n) => {
     const el = refs[n - 1];
     if (!el || !el.isConnected) return { error: 'That element is gone. List the page elements again.' };
     el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    const r = el.getBoundingClientRect();
-    const form = el.form || el.closest('form');
-    return {
-      x: r.left + r.width / 2, y: r.top + r.height / 2, name: name(el), kind: (el.type || el.tagName).toLowerCase(),
-      submits: !!form && (el.type === 'submit' || (el.tagName === 'BUTTON' && el.type !== 'button')),
-      secret: el.type === 'password' || /cc-|one-time-code|password/.test(el.autocomplete || ''),
-      pays: !!form && !!form.querySelector('[autocomplete^=cc-],input[name*=card i]'),
-    };
+    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = under(x, y);
+    // A click goes to whatever is on top, which may be a banner, or something put there on purpose.
+    if (hit && !holds(el, hit) && !holds(hit, el) && !(el.labels && [...el.labels].some((l) => holds(l, hit)))) return { error: `Something covers it: "${name(hit) || hit.tagName.toLowerCase()}". Close or move that first.` };
+    return { x, y, ...facts(el) };
+  };
+  K.spot = (px, py) => ({ x: Math.min(Math.max(px, 0), 1000) / 1000 * innerWidth, y: Math.min(Math.max(py, 0), 1000) / 1000 * innerHeight });
+  let last = null;
+  K.at = (px, py) => {
+    const p = K.spot(px, py), hit = under(p.x, p.y);
+    if (!hit) return { error: 'There is nothing at that position.' };
+    last = p;
+    const el = hit.closest('a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[contenteditable=""],[contenteditable=true],[onclick]') || hit;
+    return { ...p, ...facts(el) };
+  };
+  K.drop = (px, py) => { const p = K.spot(px, py), a = last || p; return { ...p, midx: (a.x + p.x) / 2, midy: (a.y + p.y) / 2 }; };
+  K.focused = () => {
+    let el = document.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el && el !== document.body ? { x: 0, y: 0, ...facts(el) } : { x: 0, y: 0, name: '', kind: 'body' };
   };
   K.focus = (n) => { const el = refs[n - 1]; if (el) { el.focus(); if (el.select) el.select(); else getSelection().selectAllChildren(el); } return !!el; };
   K.pick = (n, v) => {
@@ -101,6 +134,26 @@
     return true;
   };
   K.scroll = (d) => { scrollBy({ top: d * innerHeight * 0.85, behavior: 'instant' }); return { at: Math.round(scrollY), end: Math.round(document.documentElement.scrollHeight - innerHeight) }; };
+  // While the person teaches a routine: what they click and fill in, never what a password field holds.
+  let lesson = false;
+  const tell = (what, el, more) => { if (lesson) { const f = facts(el); send({ t: 'taught', what, name: f.name, secret: f.secret, ...more }); } };
+  const isField = (el) => el.matches && el.matches(EDIT + ',select');
+  document.addEventListener('click', (e) => {
+    if (!lesson || !e.isTrusted) return;
+    const el = e.composedPath()[0], hit = el.closest && el.closest('a[href],button,summary,label,input,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[onclick]');
+    if (hit && !isField(hit)) tell('click', hit);
+  }, true);
+  document.addEventListener('change', (e) => {
+    const el = e.composedPath()[0];
+    if (!lesson || !e.isTrusted || !isField(el)) return;
+    const f = facts(el);
+    send({ t: 'taught', what: 'type', name: label(el), secret: f.secret || K.ours.has(el), value: f.secret || K.ours.has(el) ? '' : el.tagName === 'SELECT' ? el.selectedOptions[0]?.text || '' : String(el.value).slice(0, 300) });
+  }, true);
+  // A field's own name, not what was typed into it.
+  const label = (el) => (el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.placeholder || el.title || el.name || 'field').replace(/\s+/g, ' ').trim().slice(0, 90);
+  document.addEventListener('keydown', (e) => { const el = e.composedPath()[0]; if (lesson && e.isTrusted && e.key === 'Enter' && isField(el) && el.tagName !== 'TEXTAREA') { const f = facts(el); send({ t: 'taught', what: 'type', name: label(el), secret: f.secret || K.ours.has(el), value: f.secret || K.ours.has(el) ? '' : String(el.value).slice(0, 300) }); send({ t: 'taught', what: 'enter', name: label(el) }); } }, true);
+  K.teach = (on) => { lesson = !!on; };
+
   // Outlines what the assistant is about to use, so the person can see where it is.
   K.mark = (n) => {
     const el = refs[n - 1];

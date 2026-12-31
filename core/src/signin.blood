@@ -162,7 +162,7 @@ pub fn traded(mut a: glasstide.app.App, first: bool, status: i64, text: str) nee
             save(a)
             say(mut a, "Your ChatGPT sign-in ran out. Please sign in again.")
         }
-        if a.login.waiting { a.login.waiting = false; glasstide.helper.give_up(mut a, if a.login.on() { "Could not reach ChatGPT to renew your sign-in. Please try again in a moment." } else { a.login.problem }) }
+        if a.login.waiting { a.login.waiting = false; glasstide.jobs.signed_in(mut a, if a.login.on() { "Could not reach ChatGPT to renew your sign-in. Please try again in a moment." } else { a.login.problem }) }
         return
     }
     let ident = glasstide.json.get(m, "id_token")
@@ -182,11 +182,11 @@ pub fn traded(mut a: glasstide.app.App, first: bool, status: i64, text: str) nee
     save(a)
     glasstide.helper.check_key(mut a)
     glasstide.helper.ai_state(a)
-    if a.login.waiting { a.login.waiting = false; glasstide.helper.send_again(mut a) }
+    if a.login.waiting { a.login.waiting = false; glasstide.jobs.signed_in(mut a, "") }
 }
 
 pub fn leave(mut a: glasstide.app.App) needs { glasstide.app.Live } {
-    if a.ai.busy { glasstide.helper.stop(mut a) }
+    glasstide.jobs.stop_all(mut a)
     if a.login.on() { let _ = a.fetch("login_end", "POST", "${door(a)}/oauth/revoke", FORM, "token=${q(a.login.refresh)}&token_type_hint=refresh_token&client_id=${q(a.login.client)}") }
     a.login.refresh = ""
     a.login.access = ""

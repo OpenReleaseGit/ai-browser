@@ -297,6 +297,7 @@ pub fn page_answered(mut a: glasstide.app.App, tab: u64, id: u64, ok: bool, text
     if !ok { return true }
     if why == "filled" || why == "more" {
         let n = glasstide.json.items(glasstide.json.get(v, "done")).len()
+        if n > 0 { a.tabs[i].yours = true }
         if why == "more" { return true }
         a.tabs[i].typed = true
         let o = card("filled")
@@ -343,7 +344,7 @@ pub fn page_answered(mut a: glasstide.app.App, tab: u64, id: u64, ok: bool, text
 /// A form was sent. `fields` is what the person typed into it.
 pub fn typed(mut a: glasstide.app.App, i: u64, fields: str) needs { glasstide.app.Live } {
     let t = a.tabs[i].clone()
-    if t.sealed || t.url.starts_with("glasstide://") || shady(a, i) { return }
+    if t.sealed || t.by_ai || t.url.starts_with("glasstide://") || shady(a, i) { return }
     learn(mut a, glasstide.fields.read(fields), glasstide.addr.site_of(glasstide.addr.host_of(t.url)))
 }
 

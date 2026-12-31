@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
-let all = [], ai = {}, up = {}, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+let all = [], ai = {}, up = {}, people = null, timer = 0;
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -44,7 +44,29 @@ function updates() {
   return h('div.set', { id: 'update' }, h('div.grow', null, h('div', null, up.mine === 'dev' ? 'Lume, built by hand' : `Lume ${up.mine || ''}`), h('div.soft', { role: 'status' }, (UPDATE[up.state] || UPDATE.idle)() + when)), b, h('button.btn', { disabled: busy, onclick: () => send('update_check') }, 'Check now'));
 }
 on('update', (m) => { up = m; $('#update')?.replaceWith(updates()); });
+// ---- accounts ----
+function account(a) {
+  const mine = a.id === people.me, save = (more) => send('account_edit', { account: a.id, name: a.name, color: a.color, ...more });
+  const name = h('input', { value: a.name, maxLength: 40, spellcheck: false, 'aria-label': 'Account name', onchange: () => { if (name.value.trim()) save({ name: name.value }); else name.value = a.name; } });
+  let sure = 0;
+  const bin = h('button.btn.bad', { onclick: () => {
+    if (sure) { clearTimeout(sure); bin.disabled = true; send('account_remove', { account: a.id }); return; }
+    bin.textContent = 'Delete all of it?'; bin.title = 'Deletes its sign-ins, history, bookmarks and settings from this computer. Downloaded files stay.';
+    sure = setTimeout(() => { sure = 0; bin.textContent = 'Remove'; }, 5000);
+  } }, 'Remove');
+  return h('div.set.person', null, face(a, 34), h('div.grow', null, name), dots(a.color, (color) => save({ color })),
+    h('div.does', null, mine ? h('span.soft', null, 'This window') : h('button.btn', { onclick: () => send('account_open', { account: a.id }) }, 'Open'), !mine && a.id !== 'main' && bin));
+}
+function newcomer() {
+  const name = h('input', { placeholder: 'Name, such as Work', maxLength: 40, spellcheck: false, 'aria-label': 'New account name' });
+  const add = () => { if (!name.value.trim()) return name.focus(); send('account_add', { name: name.value, color: COLORS.find((c) => !people.rows.some((a) => a.color === c)) || 'violet' }); name.value = ''; name.blur(); };
+  name.onkeydown = (e) => { if (e.key === 'Enter') add(); };
+  return h('div.set', null, h('div.grow', null, h('div', null, 'Add an account'), h('div.soft', null, people.note || 'Each account has its own window, website and ChatGPT sign-ins, history, bookmarks and settings.')), name, h('button.btn.main', { onclick: add }, 'Add'));
+}
+const accounts = () => h('div', { id: 'accounts' }, ...(people ? [...people.rows.map(account), newcomer()] : []));
+on('accounts', (m) => { people = m; const old = $('#accounts'); if (old && !(old.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && !m.note)) old.replaceWith(accounts()); });
 const EXTRAS = {
+  Accounts: () => { send('accounts'); return [accounts()]; },
   Updates: () => { send('update'); return [updates()]; },
   'Your details': () => [extra('See and change them', 'Everything I would fill in, and how it is locked.', h('button.btn', { onclick: () => send('you_page') }, 'Open'))],
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
@@ -64,7 +86,7 @@ function settings() {
   const search = old || h('input.q', { placeholder: 'Search settings', 'aria-label': 'Search settings', oninput: (e) => { wants = e.target.value.trim().toLowerCase(); settings(); } });
   const body = h('div.card', null, ...(group === 'Assistant' && !wants ? [...EXTRAS.Assistant(), ...hits.map(setting)] : [...hits.map(setting), ...(!wants && EXTRAS[group] ? EXTRAS[group]() : [])]));
   if (old) { while (old.nextSibling) old.nextSibling.remove(); } else main.replaceChildren(search);
-  main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length ? body : none('No setting matches.'));
+  main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length || (!wants && EXTRAS[group]) ? body : none('No setting matches.'));
 }
 
 // ---- lists ----
@@ -106,6 +128,38 @@ const DRAW = {
         h('div.acts', null, ...(run ? [h('button.btn', { onclick: d(f.state === 'paused' ? 'resume' : 'pause') }, f.state === 'paused' ? 'Resume' : 'Pause'), h('button.btn', { onclick: d('cancel') }, 'Cancel')] : f.state === 'held' ? [h('button.btn.main', { onclick: d('delete') }, 'Delete'), h('button.btn.bad', { onclick: d('keep') }, 'Keep anyway')] : f.state === 'done' ? [/\.pdf$/i.test(f.name) && h('button.btn', { onclick: () => send('pdf_file', { id: f.id }) }, 'Fill in'), h('button.btn', { onclick: d('open') }, 'Open'), h('button.btn', { onclick: d('reveal') }, 'Show in folder')] : [h('button.btn', { onclick: d('retry') }, 'Try again')])));
     })) : none('Files you download appear here, already checked.')));
     send('downloads');
+  },
+  routines() {
+    let steps = [], shown = false;
+    const EVERY = { daily: 'Every day', weekdays: 'Weekdays', weekly: 'Once a week' }, two = (n) => String(n).padStart(2, '0'), time = (at) => `${two(Math.floor(at / 60))}:${two(at % 60)}`;
+    const form = h('div'), edit = (x) => {
+      const name = h('input', { value: x.name || '', placeholder: 'Morning news', 'aria-label': 'Name' }), text = h('textarea', { value: x.text || '', placeholder: 'Open the three news sites I read and sum up what is new.', 'aria-label': 'What to do', rows: 7, style: 'width:100%' });
+      const when = h('select', { 'aria-label': 'When' }, h('option', { value: '' }, 'Only when I ask'), ...Object.entries(EVERY).map(([v, n]) => h('option', { value: v }, n))), at = h('input', { type: 'time', value: x.at >= 0 ? time(x.at) : '08:00', 'aria-label': 'Time' });
+      when.value = x.at >= 0 ? x.every : ''; const sync = () => { at.hidden = !when.value; }; when.onchange = sync; sync();
+      const save = () => { if (!name.value.trim()) return name.focus(); if (!text.value.trim()) return text.focus(); const [hh, mm] = (at.value || '08:00').split(':').map(Number); send('routine_keep', { id: x.id || 0, name: name.value, text: text.value, at: when.value ? hh * 60 + mm : -1, every: when.value || 'daily' }); if (x.taught) send('teach', { on: false }); form.replaceChildren(); };
+      form.replaceChildren(h('div.card', { style: 'margin-bottom:18px' }, h('div.set', null, h('div.grow', null, 'Name'), name), h('div.set.tall', null, h('div.grow', null, h('div', null, x.taught ? 'What you showed it' : 'What to do'), h('div.soft', null, x.taught ? 'Change or remove steps as you like. It follows the idea, not the exact clicks.' : 'In your own words.')), text), h('div.set', null, h('div.grow', null, h('div', null, 'When'), h('div.soft', null, 'It runs while Lume is open. If it was closed, it runs later the same day.')), when, at),
+        h('div.set', null, h('div.grow'), h('button.btn', { onclick: () => { form.replaceChildren(); if (x.taught) send('teach', { on: false }); } }, 'Cancel'), h('button.btn.main', { onclick: save }, 'Save'))));
+      name.focus();
+    };
+    main.append(head('Routines', h('button.btn', { onclick: () => edit({}) }, 'Write one'), h('button.btn.main', { onclick: () => { send('teach', { on: true }); send('go', { text: 'glasstide://newtab/' }); } }, 'Teach by doing')), h('p.soft', { style: 'margin-bottom:16px' }, 'Things the assistant repeats for you. It works in its own tabs and still asks before it buys, sends or deletes.'), form, holder);
+    on('routines', (m) => {
+      steps = m.steps;
+      if (location.search === '?taught' && m.teaching && !shown) { shown = true; edit({ taught: true, text: steps.join('\n') }); }
+      holder.replaceChildren(m.rows.length ? h('div.card', null, ...m.rows.map((r) => h('div.it', { style: 'padding:13px 16px' }, icon('loop'), h('div.grow', null, h('div.cut', null, r.name), h('div.soft', null, (r.at >= 0 ? `${EVERY[r.every]} at ${time(r.at)}` : 'When you ask'))), h('div.acts', null, h('button.btn.main', { onclick: () => send('routine_run', { id: r.id }) }, 'Run now'), h('button.btn', { onclick: () => edit(r) }, 'Edit'), h('button.btn.bad', { onclick: () => send('routine_forget', { id: r.id }) }, 'Delete'))))) : none('No routines yet. Write one in your own words, or do something once and let the assistant watch.'));
+    });
+    send('routines');
+  },
+  activity() {
+    main.append(head('Assistant activity', h('button.btn.bad', { onclick: () => send('activity_clear') }, 'Clear all')), h('p.soft', { style: 'margin-bottom:16px' }, 'Everything the assistant looked at and did, newest request first. The list stays on this computer.'), holder);
+    const SAID = { looked: ['eye', ''], did: ['check', ''], allowed: ['check', 'You allowed it'], refused: ['x', 'You said no'], stopped: ['stop', ''] };
+    on('activity', (m) => {
+      const jobs = [];
+      for (const r of m.rows) { const no = r.job || 0; let j = r.how === 'task' ? null : jobs.findLast((x) => x.job === no); if (!j) { j = { title: r.how === 'task' ? r.what : 'Earlier', at: r.at, job: no, rows: [] }; jobs.push(j); } if (r.how !== 'task') j.rows.push(r); }
+      holder.replaceChildren(...(jobs.length ? jobs.reverse().map((j) => h('div.card', { style: 'margin-bottom:14px' }, h('div.it', { style: 'padding:13px 16px' }, h('b.grow', { style: 'overflow-wrap:anywhere' }, j.title, j.job ? h('span.faint', null, '  In the background') : ''), h('span.faint', null, ago(j.at))),
+        ...j.rows.map((r) => h('div.it', { style: 'align-items:flex-start' }, icon((SAID[r.how] || SAID.did)[0]), h('div.grow.soft', { style: 'overflow-wrap:anywhere' }, r.what), h('span.faint', null, (SAID[r.how] || SAID.did)[1]))))) : [none('Nothing yet. Ask the assistant to do something and every step appears here.')]));
+    });
+    on('ai', () => send('activity')); on('jobs', () => send('activity'));
+    send('activity');
   },
   extensions() {
     main.append(head('Extensions', h('button.btn', { onclick: () => send('open', { url: 'https://chromewebstore.google.com/' }) }, 'Chrome Web Store'), h('button.btn.main', { onclick: () => send('chrome_page', { page: 'extensions' }) }, 'Add or remove')), h('p.soft', { style: 'margin-bottom:16px' }, 'Lume reads what each extension is allowed to do and tells you in plain words.'), holder);

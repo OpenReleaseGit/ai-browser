@@ -487,7 +487,7 @@ pub fn App.load(mut a: App) needs { std.sys.Fs, std.sys.Random, glasstide.bridge
     }
     let name = fresh_key()
     a.event_name = std.enc.hex_str(name)
-    a.sentinel = "${(std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name)}\n${std.sys.Fs.read_text("${a.ui}/page/form.js") ?? ""}"
+    a.sentinel = "${(std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name).replace("__WELCOME__", "${glasstide.gate.WELCOME}${glasstide.watch.SIGN_IN}${glasstide.watch.PAYMENT}")}\n${std.sys.Fs.read_text("${a.ui}/page/form.js") ?? ""}"
 }
 
 pub fn App.index_visits(mut a: App) {
@@ -562,7 +562,7 @@ pub fn App.say(a: App, text: str) needs { glasstide.bridge.Host } {
 // ---- the filter thread's copy of the rules ----
 
 pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
-    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network"), ("windows", "shield.popups")] {
+    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network"), ("windows", "shield.popups"), ("strict", "shield.strict")] {
         glasstide.bridge.send(["filter", "set", k.clone(), if a.settings.on(name) { "1" } else { "0" }])
     }
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }

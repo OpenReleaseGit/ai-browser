@@ -51,7 +51,8 @@ pub fn filter_thread() {
         let onion = false
         while true {
             let now = glasstide.app.now_ms()
-            for f in gate.due(now) { settle_window(f, mut again) }
+            for f in gate.due(r, now) { settle_window(f, mut again) }
+            again.append_move(std.mem.take(mut gate.back))
             let m: Vec<str> = []
             if again.len() > 0 { m = again.remove(0) ?? [] }
             else {
@@ -68,9 +69,7 @@ pub fn filter_thread() {
                     if gate.park(m[2], m) { continue }
                     if nav {
                         let no = gate.refusal(m[2])
-                        // Code 4 is a condition: only a file may come back. The verdict itself still follows.
-                        if no == "maybe" || gate.probing(m[2]) { glasstide.bridge.Host.verdict(id, 4, if no == "maybe" { "detour" } else { "popup" }) }
-                        else if !no.is_empty() { glasstide.bridge.Host.verdict(id, 2, no); continue }
+                        if !no.is_empty() { glasstide.bridge.Host.verdict(id, 2, no); continue }
                     }
                     if nav && sites {
                         let host = glasstide.addr.host_of(m[3])
@@ -121,12 +120,10 @@ pub fn filter_thread() {
                 }
                 // A page opened a window: window, tab it came from, address, page and frame.
                 "popup" => if gate.popup(r, m[1], m[2], m[3], m[4], m[5], now) is .Some(f) { settle_window(f, mut again) }
-                // A tab is about to go somewhere: tab, address, page it leaves, redirected, sends a form.
-                "leave" => for f in gate.leave(r, m[1], m[2], m[3], m[4] == "1", m[5] == "1", now) { settle_window(f, mut again) }
-                // What a doubtful address answered with: tab, and whether it is a file.
-                "answer" => if gate.answered(m[1], m[2] == "1", now) is .Some(f) { settle_window(f, mut again) }
+                // A tab is about to go somewhere: tab, address, page it leaves, redirected, sends a form, a click is behind it.
+                "leave" => for f in gate.leave(r, m[1], m[2], m[3], m[4] == "1", m[5] == "1", m[6] == "1", now) { settle_window(f, mut again) }
                 "own" => gate.sent(m[1], now)
-                "press" => for f in gate.pressed(r, m[1], glasstide.gate.Press { kind: m[2].clone(), href: m[3].clone(), unseen: m[4] == "1", at: now }, now) { settle_window(f, mut again) }
+                "press" => for f in gate.pressed(r, m[1], glasstide.gate.Press { kind: m[2].clone(), href: m[3].clone(), unseen: m[4] == "1", bait: m[5] == "1", names: m[6].clone(), at: now }, now) { settle_window(f, mut again) }
                 "windows" => gate.allow(m[1], m[2] == "1")
                 // Which of these hosts belong to ad networks?
                 "doubt" => {
@@ -147,6 +144,7 @@ pub fn filter_thread() {
                         "sites" => sites = on
                         "watch" => w.on = on
                         "windows" => gate.on = on
+                        "strict" => gate.strict = on
                         _ => {}
                     }
                 }

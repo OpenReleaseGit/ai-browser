@@ -2,14 +2,17 @@
 
 **The web, lighter.**
 
-A light desktop browser with one slim strip, a ChatGPT assistant and a threat monitor that speaks up. Pages are drawn by Chromium. Everything the browser decides is written in [Blood](https://github.com/anomalyco/blood).
+A light desktop browser with two slim rows, a ChatGPT assistant and a threat monitor that speaks up. Pages are drawn by Chromium. Everything the browser decides is written in [Blood](https://github.com/anomalyco/blood).
 
 Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-browser/releases/latest). Early build: see [Not tested](#not-tested).
 
 ## What it does
 
-- One strip holds everything. The tab you are on opens up and is the address as well, so there is no second row
-- Drag tabs to reorder them, rest on one to see its picture, or press Ctrl+Shift+A to see them all
+- The address sits in the middle of the window, and the tabs have a row of their own under it. Each tab keeps its place, whichever one is open
+- Drag tabs to reorder them, rest on one to see its picture, press its sound icon to mute it. When names would no longer fit, the row scrolls
+- Pick several tabs with Ctrl or Shift, then move, pin, mute, group or close them together
+- Tab groups with a name and a color. Press the name to fold the group away, drag it to move the whole group. Groups survive a restart
+- A closed tab comes back in its old place and group (Ctrl+Shift+T). Ctrl+Shift+A shows every tab and the ones closed last
 - Ctrl+L opens a command bar that finds addresses, searches, open tabs, history and actions in one box
 - Offers to read terms of service, privacy policies and sign-up pages for you. It marks the worrying parts on the page and explains them in plain words. Nothing is sent to OpenAI until you say yes
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, Updates

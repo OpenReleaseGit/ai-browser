@@ -72,6 +72,9 @@ jobs:
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1
+      - name: Work the row of tabs
+        timeout-minutes: 5
+        run: node tools\try-tabs.mjs build\windows\lume.exe
       - name: Try pop-ups, fake buttons and files from other sites
         timeout-minutes: 8
         run: node tools\try-popups.mjs build\windows\lume.exe

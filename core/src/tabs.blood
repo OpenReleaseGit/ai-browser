@@ -1,0 +1,248 @@
+/// The row of tabs: its order, its groups, and what happens to several tabs at once.
+namespace glasstide.tabs
+
+/// Tabs kept together under a name and a color. One that has no tabs left is gone.
+pub struct Group { pub id: u64, pub name: str = "", pub color: str = "ice", pub folded: bool = false }
+
+/// A closed tab, with enough to put it back where it was.
+pub struct Shut {
+    pub url: str
+    pub title: str = ""
+    pub icon: str = ""
+    pub place: u64 = 0
+    pub pinned: bool = false
+    pub group: Group = Group { id: 0 }
+}
+
+pub const COLORS: Vec<str> = ["ice", "violet", "green", "gold", "rose", "ember"]
+
+/// Where each tab belongs, as places in the old order: pinned ones first, and a group in one piece from
+/// where its first tab is.
+pub fn order(row: Vec<(bool, u64)>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..row.len() { if row[i].0 { out.push(i) } }
+    let done: Vec<u64> = []
+    for i in 0..row.len() {
+        let g = row[i].1
+        if row[i].0 || (g > 0 && done.contains(g)) { continue }
+        if g == 0 { out.push(i); continue }
+        done.push(g)
+        for j in i..row.len() { if !row[j].0 && row[j].1 == g { out.push(j) } }
+    }
+    out
+}
+
+/// The group a tab is in once it is dropped between two others: theirs if they share one, its own if it is still at the edge of it.
+pub fn joined(left: u64, right: u64, own: u64) -> u64 {
+    if left > 0 && left == right { left } else if own > 0 && (own == left || own == right) { own } else { 0 }
+}
+
+/// The tabs a message is about: a list of numbers, or a single one.
+pub fn chosen(a: glasstide.app.App, m: Map<str, str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for w in glasstide.json.get(m, "ids").split(",") { let id = glasstide.app.id_of(w); if a.at(id).is_some() && !out.contains(id) { out.push(id) } }
+    if out.len() == 0 && !m.contains("ids") {
+        let id = if m.contains("id") { glasstide.json.int(m, "id").to_u64() } else { a.active }
+        if a.at(id).is_some() { out.push(id) }
+    }
+    out
+}
+
+pub fn find(a: glasstide.app.App, id: u64) -> Option<u64> { a.groups.find_index { g => g.id == id } }
+
+/// Puts the row in order and drops groups that have become empty. Runs after every change to it.
+pub fn tidy(mut a: glasstide.app.App) {
+    let row: Vec<(bool, u64)> = []
+    for i in 0..a.tabs.len() {
+        if a.tabs[i].pinned || find(a, a.tabs[i].group).is_none() { a.tabs[i].group = 0 }
+        row.push((a.tabs[i].pinned, a.tabs[i].group))
+    }
+    let to = order(row)
+    let same = true
+    for i in 0..to.len() { if to[i] != i { same = false } }
+    if !same {
+        let tabs: Vec<glasstide.app.Tab> = []
+        for i in to { tabs.push(a.tabs[i].clone()) }
+        a.tabs = tabs
+    }
+    let left: Vec<Group> = []
+    for g in a.groups { if a.tabs.find_index({ t => t.group == g.id }).is_some() { left.push(g.clone()) } }
+    a.groups = left
+    a.changed = true
+    a.save_session = true
+}
+
+/// Moves tabs, in the order they are in, so that the first lands at `to` among those that stay.
+/// `group` is the one they join; without it their new neighbors decide.
+pub fn move_to(mut a: glasstide.app.App, ids: Vec<u64>, to: u64, group: Option<u64>) {
+    let stay: Vec<glasstide.app.Tab> = []
+    let go: Vec<glasstide.app.Tab> = []
+    for t in a.tabs { if ids.contains(t.id) { go.push(t.clone()) } else { stay.push(t.clone()) } }
+    if go.len() == 0 { return }
+    let at = std.num.min(to, stay.len())
+    let left = if at > 0 { stay[at - 1].group } else { 0u64 }
+    let right = if at < stay.len() { stay[at].group } else { 0u64 }
+    let row: Vec<glasstide.app.Tab> = []
+    for i in 0..at { row.push(stay[i].clone()) }
+    for t in mut go { t.group = if group is .Some(g) { g } else { joined(left, right, t.group) }; row.push(t.clone()) }
+    for i in at..stay.len() { row.push(stay[i].clone()) }
+    a.tabs = row
+    tidy(mut a)
+}
+
+/// Puts tabs in a group, or in none. They go to its end; a tab taken out ends up just behind the group it was in.
+pub fn put(mut a: glasstide.app.App, ids: Vec<u64>, group: u64) {
+    if ids.len() == 0 { return }
+    for id in ids { if a.at(id) is .Some(i) { a.tabs[i].pinned = false } }
+    let was = if a.at(ids[0]) is .Some(i) { a.tabs[i].group } else { 0u64 }
+    let near = if group > 0 { group } else { was }
+    let at: u64 = 0
+    let first: u64 = 0
+    let n: u64 = 0
+    let seen = false
+    for t in a.tabs {
+        if ids.contains(t.id) { if !seen { first = n; seen = true }; continue }
+        n += 1
+        if near > 0 && t.group == near { at = n }
+    }
+    move_to(mut a, ids, if at > 0 { at } else { first }, .Some(group))
+}
+
+/// A new group with a color not used yet. It has no name until the person gives it one.
+pub fn begin(mut a: glasstide.app.App, ids: Vec<u64>, name: str) -> u64 {
+    if ids.len() == 0 { return 0 }
+    let id = a.next_group
+    a.next_group += 1
+    let color = COLORS[id % COLORS.len()].clone()
+    for c in COLORS { if a.groups.find_index({ g => g.color == c }).is_none() { color = c.clone(); break } }
+    a.groups.push(Group { id, name: name.clone(), color })
+    // Tabs from other groups come along without dragging their old group to a new place.
+    let first = a.tabs.find_index({ t => ids.contains(t.id) }) ?? 0
+    move_to(mut a, ids, first, .Some(id))
+    id
+}
+
+pub fn members(a: glasstide.app.App, group: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for t in a.tabs { if t.group == group { out.push(t.id) } }
+    out
+}
+
+/// Out of sight in the row, because its group is folded.
+pub fn hidden(a: glasstide.app.App, i: u64) -> bool { if find(a, a.tabs[i].group) is .Some(g) { a.groups[g].folded } else { false } }
+
+/// The tab to show when those in `gone` go: the next one that can be seen, then the one before, then any.
+pub fn heir(a: glasstide.app.App, gone: Vec<u64>) -> u64 {
+    let i = a.at(a.active) ?? 0
+    for j in i..a.tabs.len() { if !gone.contains(a.tabs[j].id) && !hidden(a, j) { return a.tabs[j].id } }
+    let j = i
+    while j > 0 { j -= 1; if !gone.contains(a.tabs[j].id) && !hidden(a, j) { return a.tabs[j].id } }
+    for t in a.tabs { if !gone.contains(t.id) { return t.id } }
+    0
+}
+
+/// Closes several tabs without opening those in between on the way.
+pub fn close(mut a: glasstide.app.App, ids: Vec<u64>) needs { glasstide.bridge.Host, std.sys.Clock } {
+    if ids.len() > 1 && ids.contains(a.active) {
+        let next = heir(a, ids)
+        if next > 0 { a.show(next) } else { let _ = a.open("glasstide://newtab/", true, false, 0) }
+    }
+    for id in ids { a.close(id) }
+}
+
+/// Folds or opens a group. The tab on screen is never folded away: one outside the group takes over.
+pub fn fold(mut a: glasstide.app.App, group: u64, on: bool) needs { glasstide.bridge.Host, std.sys.Clock } {
+    let .Some(g) = find(a, group) else { return }
+    a.groups[g].folded = on
+    if on && a.at(a.active) is .Some(i) {
+        if a.tabs[i].group == group {
+            let next = heir(a, members(a, group))
+            let seen = if a.at(next) is .Some(j) { !hidden(a, j) } else { false }
+            if seen { a.show(next) } else { let _ = a.open("glasstide://newtab/", true, false, 0) }
+        }
+    }
+    a.changed = true
+    a.save_session = true
+}
+
+/// Opens a closed tab again, in its old place and group. 0 is the one closed last.
+pub fn reopen(mut a: glasstide.app.App, back: u64) needs { glasstide.bridge.Host, std.sys.Clock } {
+    if back >= a.closed.len() { return }
+    let t = try { a.closed.remove(a.closed.len() - 1 - back)? } catch { NotFound => { return } }
+    let id = a.open(t.url, false, false, 0)
+    if t.group.id > 0 && find(a, t.group.id).is_none() { a.groups.push(t.group.clone()) }
+    if a.at(id) is .Some(i) { a.tabs[i].pinned = t.pinned; a.tabs[i].title = t.title.clone(); a.tabs[i].icon = t.icon.clone() }
+    move_to(mut a, [id], t.place, .Some(t.group.id))
+    a.show(id)
+}
+
+/// The tabs closed last, newest first.
+pub fn shut(a: glasstide.app.App) -> str {
+    let rows: Vec<str> = []
+    for i in 0..std.num.min(a.closed.len(), 12) {
+        let t = a.closed[a.closed.len() - 1 - i].clone()
+        let o = glasstide.json.Obj.new()
+        o.text("url", t.url)
+        o.text("title", t.title)
+        o.text("icon", t.icon)
+        rows.push(o.end())
+    }
+    glasstide.json.list(rows)
+}
+
+/// What the row draws for its groups.
+pub fn groups(a: glasstide.app.App) -> str {
+    let rows: Vec<str> = []
+    for g in a.groups {
+        let o = glasstide.json.Obj.new()
+        o.num("id", g.id.to_i64())
+        o.text("name", g.name)
+        o.text("color", g.color)
+        if g.folded { o.flag("folded", true) }
+        rows.push(o.end())
+    }
+    glasstide.json.list(rows)
+}
+
+priv fn row_of(tabs: Vec<(u64, u64)>) -> glasstide.app.App {
+    let a = glasstide.app.App.new()
+    for t in tabs {
+        if t.1 > 0 && find(a, t.1).is_none() { a.groups.push(Group { id: t.1 }) }
+        a.tabs.push(glasstide.app.Tab { id: t.0, group: t.1 })
+    }
+    a.next_group = 9
+    a
+}
+priv fn ids_of(a: glasstide.app.App) -> Vec<u64> { let out: Vec<u64> = []; for t in a.tabs { out.push(t.id) }; out }
+
+test "pinned first, groups in one piece" {
+    assert order([(false, 0), (false, 7), (true, 0), (false, 0), (false, 7)]) == [2, 0, 1, 4, 3]
+    assert order([]) == []
+}
+
+test "neighbors decide the group of a dropped tab" {
+    assert joined(3, 3, 0) == 3 && joined(3, 0, 3) == 3 && joined(3, 0, 0) == 0 && joined(3, 4, 5) == 0 && joined(0, 0, 3) == 0
+}
+
+test "moving, grouping and taking out" {
+    let a = row_of([(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)])
+    move_to(mut a, [1, 2], 2, .None)
+    assert ids_of(a) == [3, 4, 1, 2, 5]
+    let g = begin(mut a, [3, 1], "Work")
+    assert ids_of(a) == [3, 1, 4, 2, 5] && members(a, g) == [3, 1]
+    put(mut a, [5], g)
+    assert ids_of(a) == [3, 1, 5, 4, 2]
+    move_to(mut a, [2], 1, .None)
+    assert ids_of(a) == [3, 2, 1, 5, 4] && members(a, g) == [3, 2, 1, 5]
+    put(mut a, [2], 0)
+    assert ids_of(a) == [3, 1, 5, 2, 4] && members(a, g) == [3, 1, 5]
+    put(mut a, [3, 1, 5], 0)
+    assert a.groups.len() == 0
+}
+
+test "the next tab is one you can see" {
+    let a = row_of([(1, 0), (2, 0), (3, 7), (4, 0)])
+    a.groups[0].folded = true
+    a.active = 2
+    assert heir(a, [2]) == 4 && heir(a, [2, 4]) == 1 && heir(a, [1, 2, 4]) == 3 && heir(a, [1, 2, 3, 4]) == 0
+}

@@ -151,6 +151,7 @@ pub fn tools(history: bool, files: bool, act: bool, shop: bool, group: bool, alo
         t.push(tool("open_tab", "Open an address or a web search in a new tab.", "\"address\":{\"type\":\"string\"},\"background\":{\"type\":\"boolean\"}", "\"address\",\"background\""))
         t.push(tool("switch_tab", "Show a tab.", TAB, "\"tab\""))
         t.push(tool("close_tabs", "Close tabs by number.", "\"tabs\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}", "\"tabs\""))
+        t.push(tool("group_tabs", "Put tabs together in the row under a name of one or two words. An empty name takes them out of their group.", "\"tabs\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}},\"name\":{\"type\":\"string\"}", "\"tabs\",\"name\""))
         t.push(tool("go_to", "Load an address in a tab, or go \"back\", \"forward\" or \"reload\".", "$TAB,\"address\":{\"type\":\"string\"}", "\"tab\",\"address\""))
         t.push(tool("click", "Click an element.", "$TAB,\"element\":{\"type\":\"integer\"}", "\"tab\",\"element\""))
         t.push(tool("type_text", "Type into a field, replacing what is there. Set enter to press Enter afterwards.", "$TAB,\"element\":{\"type\":\"integer\"},\"text\":{\"type\":\"string\"},\"enter\":{\"type\":\"boolean\"}", "\"tab\",\"element\",\"text\",\"enter\""))
@@ -484,5 +485,5 @@ test "long conversations are cut at a question" {
 test "a handed-off task gets no hold of the browser's controls" {
     let t = tools(true, true, true, true, false, true)
     for name in ["open_tab", "click", "read_tabs"] { assert t.contains("\"name\":\"$name\"") }
-    for name in ["change_setting", "browser_action", "hand_off", "switch_tab", "forget_history", "site_blocking"] { assert !t.contains("\"name\":\"$name\"") && !alone_may(name) }
+    for name in ["change_setting", "browser_action", "hand_off", "switch_tab", "group_tabs", "forget_history", "site_blocking"] { assert !t.contains("\"name\":\"$name\"") && !alone_may(name) }
 }

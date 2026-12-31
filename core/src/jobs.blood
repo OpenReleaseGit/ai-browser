@@ -1,0 +1,171 @@
+/// Tasks handed to the assistant that run in tabs of their own while the person browses on.
+///
+/// Each one is a whole `Agent`. The code in `helper.blood` always works on `a.ai`, so a task takes
+/// that place while its turn lasts and the person's own conversation waits in the task's slot.
+namespace glasstide.jobs
+
+const MOST: u64 = 4
+
+priv fn swap(mut a: glasstide.app.App, i: u64) { std.mem.swap(mut a.ai, mut a.jobs[i]) }
+
+/// Starts a task and returns its number, or 0 when it cannot start. Any part of the browser may use
+/// this: `label` is what the person sees, `text` is what the assistant is told to do.
+/// `own` says the person wrote `text` themselves. Only their own words may go to any site unasked.
+pub fn start(mut a: glasstide.app.App, label: str, text: str, own: bool) -> u64 needs { glasstide.app.Live } {
+    let running: u64 = 0
+    for j in a.jobs { if j.busy { running += 1 } }
+    if running >= MOST || text.trim().is_empty() || !a.settings.on("ai.on") || !a.can_ask() { return 0 }
+    // Finished tasks make room for new ones, oldest first.
+    while a.jobs.len() >= 12 {
+        let .Some(old) = a.jobs.find_index({ j => !j.busy }) else { break }
+        let _ = try { a.jobs.remove(old)? } catch { NotFound => { break } }
+    }
+    let id = a.next_job
+    a.next_job += 1
+    let j = glasstide.agent.Agent.new()
+    j.id = id
+    j.label = label.clone()
+    j.key = a.ai.key.clone()
+    // What the conversation knows may be in the words it hands over, so the same care goes along.
+    j.private = a.ai.private.clone()
+    j.tainted = a.ai.tainted
+    j.said = a.ai.said.clone()
+    a.jobs.push(move j)
+    let i = a.jobs.len() - 1
+    swap(mut a, i)
+    let said = a.ai.said.clone()
+    glasstide.helper.ask(mut a, text)
+    if !own { a.ai.said = said }
+    swap(mut a, i)
+    tell(a)
+    id
+}
+
+/// What every task is doing, for the panel and the strip.
+pub fn tell(a: glasstide.app.App) needs { glasstide.bridge.Host } {
+    let rows: Vec<str> = []
+    for j in a.jobs { if j.id > 0 { rows.push(row(j)) } else { rows.push(row(a.ai)) } }
+    let o = glasstide.json.Obj.of("jobs")
+    o.raw("rows", glasstide.json.list(rows))
+    a.to_all(o.end())
+}
+
+priv fn row(j: glasstide.agent.Agent) -> str {
+    let o = glasstide.json.Obj.new()
+    o.num("id", j.id.to_i64())
+    o.text("label", j.label)
+    o.text("state", if !j.asking.is_empty() { "asks" } else if j.busy { "works" } else if j.trouble.is_empty() { "done" } else { "failed" })
+    o.text("now", j.now)
+    o.text("answer", if j.busy { "" } else if j.trouble.is_empty() { j.text.clone() } else { j.trouble.clone() })
+    if !j.asking.is_empty() { o.raw("ask", j.asking) }
+    if !j.plan.is_empty() { o.raw("plan", j.plan) }
+    o.raw("tabs", std.json.encode(j.tabs))
+    o.end()
+}
+
+/// The tasks as the assistant reads them.
+pub fn describe(a: glasstide.app.App) -> str {
+    let rows: Vec<str> = []
+    for j in a.jobs { rows.push("${j.id} ${j.label}: ${if !j.asking.is_empty() { "waits for the person's yes" } else if j.busy { "still working (${j.now})" } else if j.trouble.is_empty() { "done. ${j.text}" } else { "failed. ${j.trouble}" }}") }
+    if rows.len() > 0 { std.text.join(rows, "\n") } else { "No tasks were handed off." }
+}
+
+priv fn slot(a: glasstide.app.App, id: u64) -> Option<u64> { a.jobs.find_index { j => j.id == id } }
+
+/// Whether a tab belongs to a task that is still running.
+pub fn owns(a: glasstide.app.App, tab: u64) -> bool {
+    for j in a.jobs { if j.busy && j.tabs.contains(tab) { return true } }
+    a.ai.id > 0 && a.ai.tabs.contains(tab)
+}
+
+/// A page that a task works on opened another one. It joins the task instead of jumping in front.
+pub fn adopt(mut a: glasstide.app.App, opener: u64, tab: u64) {
+    for i in 0..a.jobs.len() { if a.jobs[i].tabs.contains(opener) { a.jobs[i].tabs.push(tab); return } }
+}
+
+// ---- each event goes to whoever it is for ----
+
+pub fn heard(mut a: glasstide.app.App, net: str, chunk: str) -> bool needs { glasstide.app.Live } {
+    if net == a.ai.net { glasstide.helper.heard(mut a, chunk); return true }
+    let .Some(i) = a.jobs.find_index({ j => j.net == net }) else { return false }
+    swap(mut a, i)
+    glasstide.helper.heard(mut a, chunk)
+    swap(mut a, i)
+    true
+}
+
+pub fn finished(mut a: glasstide.app.App, net: str, status: i64, error: i64) needs { glasstide.app.Live } {
+    if net == a.ai.net { glasstide.helper.finished(mut a, status, error); return }
+    let .Some(i) = a.jobs.find_index({ j => j.net == net }) else { return }
+    swap(mut a, i)
+    glasstide.helper.finished(mut a, status, error)
+    swap(mut a, i)
+}
+
+pub fn page_answered(mut a: glasstide.app.App, id: u64, ok: bool, text: str) needs { glasstide.app.Live } {
+    if id == 0 || glasstide.helper.page_answered(mut a, id, ok, text) { return }
+    let .Some(i) = a.jobs.find_index({ j => j.step.wait_cdp == id }) else { return }
+    swap(mut a, i)
+    let _ = glasstide.helper.page_answered(mut a, id, ok, text)
+    swap(mut a, i)
+}
+
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    glasstide.helper.tick(mut a)
+    for i in 0..a.jobs.len() {
+        if a.jobs[i].step.due == 0 { continue }
+        swap(mut a, i)
+        glasstide.helper.tick(mut a)
+        swap(mut a, i)
+    }
+}
+
+pub fn wait_ms(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
+    let w = glasstide.helper.wait_ms(a.ai)
+    for j in a.jobs { w = std.num.min(w, glasstide.helper.wait_ms(j)) }
+    w
+}
+
+/// Everyone who waited for a fresh sign-in carries on, or gives up when `why` says it failed.
+pub fn signed_in(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    glasstide.helper.after_renewal(mut a, why)
+    for i in 0..a.jobs.len() {
+        swap(mut a, i)
+        glasstide.helper.after_renewal(mut a, why)
+        swap(mut a, i)
+    }
+}
+
+// ---- what the person does with a task ----
+
+pub fn answered(mut a: glasstide.app.App, id: u64, yes: bool, always: bool) needs { glasstide.app.Live } {
+    if id == 0 { glasstide.helper.answered(mut a, yes, always); return }
+    let .Some(i) = slot(a, id) else { return }
+    swap(mut a, i)
+    glasstide.helper.answered(mut a, yes, always)
+    swap(mut a, i)
+    tell(a)
+}
+
+pub fn stop(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    if id == 0 { glasstide.helper.stop(mut a); return }
+    let .Some(i) = slot(a, id) else { return }
+    if !a.jobs[i].busy { return }
+    swap(mut a, i)
+    a.ai.trouble = "You stopped it."
+    glasstide.helper.stop(mut a)
+    swap(mut a, i)
+    tell(a)
+}
+
+pub fn stop_all(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.ai.busy { glasstide.helper.stop(mut a) }
+    for j in a.jobs.clone() { stop(mut a, j.id) }
+}
+
+/// Takes a finished task off the list. Its tabs stay.
+pub fn dismiss(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    stop(mut a, id)
+    a.jobs.retain { j => j.id != id }
+    tell(a)
+}

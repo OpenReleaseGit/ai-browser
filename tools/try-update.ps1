@@ -40,8 +40,16 @@ try {
   Wait-For "settings carried over from Glasstide" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }
   Wait-For "old program folder gone" 20 { !(Test-Path $old) }
   Wait-For "update downloaded and its SHA-256 checked" 60 { Test-Path "$data\update\ready.json" }
+  # A second account is open: the update must wait for it, and it must take the update over.
+  $second = "$data\accounts\a0000beef"; New-Item -ItemType Directory -Force $second | Out-Null
+  $q = Start-Process "$app\lume.exe" "--account=a0000beef", "--update-feed=http://localhost:8099/latest.json" -PassThru
+  Wait-For "second account open" 20 { $q.Refresh(); $q.MainWindowHandle -ne 0 }
   $p.Refresh(); $p.CloseMainWindow() | Out-Null
   Wait-For "browser closed" 20 { $p.HasExited }
+  Wait-For "second account took the update over" 60 { "$(Get-Content "$second\update.json" -Raw -ErrorAction SilentlyContinue)" -match '"state":"ready"' }
+  if ((Get-Content "$app\ui\version.txt" -Raw) -ne "0.0.1" -or (Get-Process LumeSetup* -ErrorAction SilentlyContinue)) { throw "the installer ran while an account was open" }
+  $q.Refresh(); $q.CloseMainWindow() | Out-Null
+  Wait-For "second account closed" 20 { $q.HasExited }
   Wait-For "update installed on quit" 120 { (Get-Content "$app\ui\version.txt" -Raw -ErrorAction SilentlyContinue) -eq $Version }
   Wait-For "installer finished" 60 { !(Get-Process LumeSetup*, GlasstideSetup* -ErrorAction SilentlyContinue) }
   # "Restart and update" runs the installer from inside the old data folder, which then has to move.

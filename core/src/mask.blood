@@ -228,12 +228,23 @@ pub fn ready(a: glasstide.app.App) -> bool {
     if kind == "tor" { a.mask.state == "ready" } else if kind == "proxy" { !proxy_of(a.settings.get("mask.proxy")).is_empty() } else { true }
 }
 
+/// Whether an ordinary tab may not open this address.
+pub fn wanted(a: glasstide.app.App, url: str) -> bool {
+    let host = glasstide.addr.host_of(url)
+    if host.is_empty() || glasstide.addr.is_local(host) { return false }
+    listed(a.settings.get("mask.sites"), host) || (a.settings.get("mask.when") == "all" && !listed(a.settings.get("mask.except"), host))
+}
+
+/// What the assistant hears instead of such a page. Masked tabs are private from it, so opening one would only lose its place.
+pub fn refusal(url: str) -> str { "${glasstide.addr.host_of(url)} only opens in a masked tab, and masked tabs are private from you. Tell the person. They can open it themselves, or change this under Settings, Mask." }
+
 /// A site on the person's list was about to open in an ordinary tab. Nothing was sent to it yet.
 pub fn divert(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.app.Live } {
     let id = a.tabs[i].id
     let shown = id == a.active
     a.tabs[i].loading = false
     a.tabs[i].going = ""
+    if glasstide.jobs.owns(a, id) { a.changed = true; return }
     let empty = a.tabs[i].went.is_empty() || a.tabs[i].went.starts_with("glasstide://")
     let _ = open(mut a, url, shown, id)
     if empty { a.close(id) }

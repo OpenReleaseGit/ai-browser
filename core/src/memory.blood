@@ -32,6 +32,25 @@ pub fn retitle(mut a: glasstide.app.App, url: str, title: str) {
     if a.visit_at.get_cloned(url) is .Some(i) { a.visits[i].title = title.clone(); a.save_visits = true }
 }
 
+/// The assistant's search: pages that match any of the words, those that match most first, visited
+/// between `from` and `to` (seconds).
+pub fn recall(a: glasstide.app.App, words: str, from: i64, to: i64, most: u64) -> Vec<glasstide.app.Visit> {
+    let want = std.text.ascii_lower_str(words.replace(",", " ").trim()).split(" ")
+    want.retain { w => !w.is_empty() }
+    let found: Vec<(i64, i64, u64)> = []
+    for i in 0..a.visits.len() {
+        if a.visits[i].at < from || a.visits[i].at > to { continue }
+        let v = std.text.ascii_lower_str("${a.visits[i].title} ${a.visits[i].url}")
+        let hits: i64 = 0
+        for w in want { if v.contains(w) { hits += 1 } }
+        if hits > 0 || want.len() == 0 { found.push((hits, a.visits[i].at, i)) }
+    }
+    found.sort_by { x, y => if x.0 != y.0 { y.0.cmp(x.0) } else { y.1.cmp(x.1) } }
+    let out: Vec<glasstide.app.Visit> = []
+    for f in found { if out.len() < most { out.push(a.visits[f.2].clone()) } }
+    out
+}
+
 /// The best matches for every word, the often and recently used first.
 pub fn search(a: glasstide.app.App, words: str, most: u64) -> Vec<glasstide.app.Visit> {
     let want = std.text.ascii_lower_str(words.trim()).split(" ")

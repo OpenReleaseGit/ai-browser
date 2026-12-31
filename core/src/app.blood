@@ -39,6 +39,8 @@ pub struct Tab {
     pub opener: u64 = 0
     /// The identity of a masked tab, or 0. Masked tabs are sealed as well.
     pub who: u64 = 0
+    /// Given a size of its own, because the assistant works in it while it is out of sight.
+    pub sized: bool = false
 }
 
 @derive(std.Json)
@@ -69,7 +71,14 @@ pub struct File {
 pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
 
 pub struct App {
+    /// This account's own folder. For the first account it is the same as `root`.
     pub data: str = ""
+    /// The folder all accounts share.
+    pub root: str = ""
+    pub account: str = "main"
+    pub accounts: Vec<glasstide.accounts.Account> = []
+    /// One window at a time looks after updates for all of them.
+    pub lead: bool = false
     pub ui: str = ""
     pub downloads: str = ""
     pub platform: str = ""
@@ -84,6 +93,8 @@ pub struct App {
     pub visit_at: Map<str, u64>
     pub files: Vec<File> = []
     pub alerts: Vec<Alert> = []
+    pub acts: Vec<glasstide.activity.Act> = []
+    pub save_acts: bool = false
     pub update: glasstide.update.Update = glasstide.update.Update {}
     pub asks: Vec<Ask> = []
     pub trusted: Vec<str> = []
@@ -146,6 +157,15 @@ pub struct App {
     pub cap_w: i64 = 460
     pub next_cdp: u64 = 1
     pub ai: glasstide.agent.Agent
+    pub jobs: Vec<glasstide.agent.Agent> = []
+    pub next_job: u64 = 1
+    pub routines: Vec<glasstide.routines.Routine> = []
+    pub lesson: glasstide.routines.Lesson = glasstide.routines.Lesson {}
+    /// Minutes the person's clock is behind UTC, once the strip has said so.
+    pub zone: i64 = 0
+    pub zoned: bool = false
+    /// The clock on the wall, as the panel wrote it. The assistant needs it for words like "yesterday".
+    pub local_time: str = ""
     pub login: glasstide.signin.Login
     pub mask: glasstide.mask.Route = glasstide.mask.Route {}
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
@@ -208,14 +228,34 @@ pub fn App.open_as(mut a: App, url: str, show: bool, sealed: bool, opener: u64, 
     id
 }
 
+/// Loads a sleeping tab again without showing it.
+pub fn App.wake(mut a: App, id: u64) needs { glasstide.bridge.Host } {
+    let .Some(i) = a.at(id) else { return }
+    if !a.tabs[i].asleep { return }
+    a.tabs[i].asleep = false
+    a.tabs[i].loading = true
+    glasstide.bridge.send(["tab_new", n(id), a.tabs[i].url.clone(), "0"])
+}
+
+/// A tab out of sight has no size, so nothing in it can be clicked or pictured. This gives it one.
+pub fn App.size_unseen(mut a: App, id: u64) needs { glasstide.bridge.Host } {
+    let .Some(i) = a.at(id) else { return }
+    // Every page a tab loads forgets its size for clicks, so this is sent each time and not once.
+    if id == a.active { return }
+    a.tabs[i].sized = true
+    let _ = a.cdp(id, "Emulation.setDeviceMetricsOverride", "{\"width\":1280,\"height\":850,\"deviceScaleFactor\":1,\"mobile\":false}")
+    let _ = a.cdp(id, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")
+}
+
 pub fn App.show(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clock } {
     let .Some(i) = a.at(id) else { return }
     let was = a.active
     if a.at(was) is .Some(j) { a.tabs[j].seen = now_ms() }
-    if a.tabs[i].asleep {
-        a.tabs[i].asleep = false
-        a.tabs[i].loading = true
-        glasstide.bridge.send(["tab_new", n(id), a.tabs[i].url.clone(), "0"])
+    a.wake(id)
+    if a.tabs[i].sized {
+        a.tabs[i].sized = false
+        let _ = a.cdp(id, "Emulation.clearDeviceMetricsOverride", "{}")
+        let _ = a.cdp(id, "Emulation.setFocusEmulationEnabled", "{\"enabled\":false}")
     }
     a.thaw(id)
     a.active = id
@@ -283,7 +323,7 @@ pub fn App.rest(mut a: App) needs { glasstide.bridge.Host, std.sys.Clock } {
     let freeze = a.settings.on("speed.freeze")
     for i in 0..a.tabs.len() {
         let id = a.tabs[i].id
-        if id == a.active || a.tabs[i].asleep || !a.tabs[i].ready || a.tabs[i].loading || a.tabs[i].playing || a.tabs[i].live { continue }
+        if id == a.active || a.tabs[i].asleep || !a.tabs[i].ready || a.tabs[i].loading || a.tabs[i].playing || a.tabs[i].live || glasstide.jobs.owns(a, id) { continue }
         if a.tabs[i].url.starts_with("glasstide://") { continue }
         let host = glasstide.addr.host_of(a.tabs[i].url)
         let keep = false
@@ -295,6 +335,7 @@ pub fn App.rest(mut a: App) needs { glasstide.bridge.Host, std.sys.Clock } {
             a.tabs[i].frozen = false
             a.tabs[i].ready = false
             a.tabs[i].world = ""
+            a.tabs[i].sized = false
             glasstide.bridge.send(["tab_close", n(id)])
             a.changed = true
         } else if freeze && idle >= 60000 && !a.tabs[i].frozen {
@@ -339,8 +380,9 @@ pub fn App.fetch(mut a: App, why: str, method: str, url: str, headers: str, body
 // ---- files on disk ----
 
 /// Writes through a temporary file, so a crash never leaves half a file behind.
-pub fn App.write(a: App, name: str, text: str) needs { std.sys.Fs } {
-    let path = "${a.data}/$name"
+pub fn App.write(a: App, name: str, text: str) needs { std.sys.Fs } { put("${a.data}/$name", text) }
+
+pub fn put(path: str, text: str) needs { std.sys.Fs } {
     try {
         std.sys.write_text("$path.new", text)?
         std.sys.Fs.rename("$path.new", path)?

@@ -65,6 +65,35 @@ void MarkRunning() {
   // running from there. This only ever removes an empty folder.
   RemoveDirectoryW(W(Known(FOLDERID_LocalAppData) + "/Programs/Glasstide").c_str());
 }
+bool HoldFile(const std::string& path) {
+  // Nobody else can open it, and Windows removes it when this process ends, however that happens.
+  for (int i = 0; i < 5; i++) {
+    HANDLE h = CreateFileW(W(path).c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+    if (h != INVALID_HANDLE_VALUE) return true;  // kept open on purpose
+    if (GetLastError() != ERROR_SHARING_VIOLATION && GetLastError() != ERROR_ACCESS_DENIED) return false;
+    Sleep(10);  // another window may only be looking
+  }
+  return false;
+}
+bool FileIsHeld(const std::string& path) {
+  HANDLE h = CreateFileW(W(path).c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return false; }
+  return GetLastError() == ERROR_SHARING_VIOLATION;
+}
+void LaunchSelf(const std::vector<std::string>& args) {
+  wchar_t exe[32768];
+  if (!GetModuleFileNameW(nullptr, exe, 32768)) return;
+  std::wstring line = L"\"" + std::wstring(exe) + L"\"";
+  for (auto& s : args) line += L" \"" + W(s) + L"\"";  // ids and paths, which cannot hold a quote
+  STARTUPINFOW si = {sizeof si};
+  PROCESS_INFORMATION pi = {};
+  if (CreateProcessW(exe, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+  }
+}
 void RunInstaller(const std::string& path, bool reopen) {
   std::wstring file = W(path);
   for (auto& c : file) if (c == L'/') c = L'\\';

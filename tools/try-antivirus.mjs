@@ -44,6 +44,9 @@ if (windows) {
   changed[Math.floor(good.length / 2)] ^= 1;
   FILES.push(['signed.exe', good, 'done'], ['changed.exe', changed, 'held']);
 }
+// Set when the computer's antivirus is known to be on. This text is Microsoft's own test for it, and nothing in Lume knows it.
+const guarded = process.env.LUME_ANTIVIRUS === '1';
+if (guarded) FILES.push(['sample.txt', 'AMSI Test Sample: ' + '7e72c3ce-861b-4339-' + '8740-0ac1484c1386', 'held']);
 const SCARE = '<h1>Windows Defender Security Center</h1><p>Your computer is infected with a Trojan virus. Access to this PC has been blocked. Call Microsoft Support now: +1 (888) 555-0142</p>';
 const full = `<script>document.addEventListener('click', () => document.documentElement.requestFullscreen())</script>`;
 const wav = () => { const n = 8000, b = Buffer.alloc(44 + n, 128); b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40); return b; };
@@ -83,6 +86,9 @@ const say = (ok, what, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${wh
 try {
   const bar = await find((u) => u.startsWith('glasstide://bar')), go = (u) => bar.run(`send('go', { text: ${JSON.stringify(u)} })`);
   const page = await find((u) => u.includes('files.example'));
+  // A page takes no clicks before it has been drawn once.
+  for (let i = 0; i < 40 && !(await page.run(`document.readyState === 'complete' && !!document.getElementById('made')`)); i++) await wait(250);
+  await page.call('Page.captureScreenshot', { format: 'png' });
   await wait(1200);
   for (let i = 0; i < FILES.length; i++) {
     const [name, , want] = FILES[i];
@@ -90,6 +96,7 @@ try {
     const f = await settled(name), there = fs.existsSync(path.join(files, name)), kept = fs.existsSync(path.join(files, name + '.held'));
     // An antivirus that watches the disk may be faster, which is just as good.
     say(f && (want === 'done' ? f.state === 'done' && there && f.score < 40 : (f.state === 'held' && kept && !there) || (f.state === 'failed' && !there)), name, `${f?.state} ${f?.score} by=${f?.by} signer=${f?.signer} ${f?.why.join(' ')}`);
+    if (guarded && name === 'notes.zip') say(f?.by === 'both', 'the computer\'s antivirus answered', f?.by);
     if (name === 'signed.exe') say(!!f?.signer, 'names who signed it', f?.signer);
   }
   await page.click('made');

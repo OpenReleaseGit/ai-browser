@@ -216,7 +216,9 @@ pub fn examine(path: str, name: str, source: str, made: bool, told: str) -> Foun
         defer std.sys.Fs.close_quiet(move fd)
         size = std.sys.Fs.size(fd)?
         head = piece(fd, 0, 65536)
-        r = glasstide.threat.judge_file(name, head[0..std.num.min(head.len(), 512)], source)
+        // A good signature also proves that nobody swapped the file on an open connection.
+        let from = if sign == "ok" && source.starts_with("http://") { "https://${source[7..source.len()]}" } else { source.clone() }
+        r = glasstide.threat.judge_file(name, head[0..std.num.min(head.len(), 512)], from)
         // Pages, papers and scripts are read whole, up to a size none of them needs.
         let whole = head.clone()
         if size > 65536 && !is_program(head) && (one_of(SCRIPTS, ext) || one_of(" html htm xhtml shtml svg pdf ", ext)) { whole = piece(fd, 0, 4194304) }

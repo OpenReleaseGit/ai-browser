@@ -76,6 +76,11 @@ jobs:
         timeout-minutes: 6
         run: |
           New-Item -ItemType Directory -Force build\shots | Out-Null
+          # GitHub's machines come with the antivirus asleep. With it awake, the second opinion is tried for real.
+          try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; Start-Sleep 8 } catch { Write-Host $_ }
+          $on = try { (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { Write-Host $_; $false }
+          Write-Host "antivirus on: $on"
+          $env:LUME_ANTIVIRUS = if ($on) { "1" } else { "0" }
           node tools\try-antivirus.mjs build\windows\lume.exe build\shots
       - name: Try pop-ups, fake buttons and files from other sites
         timeout-minutes: 8

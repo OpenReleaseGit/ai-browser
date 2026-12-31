@@ -69,6 +69,9 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
           blood --version
           tools\build-windows.ps1 -Cef build\sdk -Tor build\tor -Version "0.1.$env:GITHUB_RUN_NUMBER"
+      - name: Go through the settings
+        timeout-minutes: 4
+        run: tools\try-settings.ps1
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1

@@ -38,8 +38,8 @@ foreach ($name in $pages.Keys) {
 $prof = Join-Path ([IO.Path]::GetTempPath()) "lume-details"
 $p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://you/" -PassThru
 Start-Sleep 8
-function Ask($js, $where = "you") {
-  $page = (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object url -like "glasstide://$where*" | Select-Object -First 1
+function Ask($js) {
+  $page = (Invoke-RestMethod http://127.0.0.1:9333/json) | Where-Object url -like "glasstide://you*" | Select-Object -First 1
   $ws = New-Object Net.WebSockets.ClientWebSocket; $none = [Threading.CancellationToken]::None
   $ws.ConnectAsync($page.webSocketDebuggerUrl, $none).Wait()
   $out = [Text.Encoding]::UTF8.GetBytes((@{ id = 1; method = "Runtime.evaluate"; params = @{ expression = $js; returnByValue = $true } } | ConvertTo-Json -Compress))
@@ -62,27 +62,6 @@ try {
   Write-Host "details: code=$code guard='$guard' size=$($file.Length) locked=$shut opened again=$back"
   if ($code -ne 39 -or $file.Contains("Quillfeather") -or !$shut -or !$back) { $bad++ }
 } catch { Write-Host "details: $_"; $bad++ }
-if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
-Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-# Settings: every page has rows, a switch is kept, and a folder can be picked in the Windows dialog.
-$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-settings"; $pick = Join-Path (Resolve-Path build).Path "lume-picked"  # not under TEMP: SendKeys reads the ~ in RUNNER~1 as Enter
-New-Item -ItemType Directory -Force $pick | Out-Null
-$p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://settings/" -PassThru
-Start-Sleep 8
-try {
-  foreach ($n in "General", "Appearance", "Accounts", "Assistant", "Autofill", "Privacy", "Security", "Masked tabs", "Shopping", "Performance", "About Lume") {
-    Ask "show('$n')" "settings" | Out-Null; Start-Sleep -Milliseconds 700
-    $rows = Ask "document.querySelectorAll('main .set').length" "settings"; Snap "settings-$($n.ToLower().Replace(' ', '-'))"
-    Write-Host "settings, $n`: $rows rows"; if ($rows -lt 1) { $bad++ }
-  }
-  Ask "show('Appearance'); document.querySelector('[data-key=`"look.home`"]').click()" "settings" | Out-Null
-  Ask "show('General'); document.querySelector('[data-key=`"files.folder`"]').click()" "settings" | Out-Null; Start-Sleep 4
-  $p.Refresh(); $front = $p.MainWindowTitle
-  Snap "settings-folder"; [Windows.Forms.SendKeys]::SendWait($pick + "{ENTER}"); Start-Sleep 3
-  $kept = Get-Content "$prof\settings.json" -Raw | ConvertFrom-Json
-  Write-Host "settings: home button=$($kept.'look.home') folder=$($kept.'files.folder') window in front='$front'"
-  if ($kept.'look.home' -ne "true" -or $kept.'files.folder' -notlike "*lume-picked") { $bad++ }
-} catch { Write-Host "settings: $_"; $bad++ }
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 # Tabs, worked the way a person does: open, type, switch, look at them all, close.

@@ -26,7 +26,7 @@ pub fn core_thread() {
 }
 
 priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
-    let w = std.num.min(glasstide.jobs.wait_ms(a), glasstide.you.wait_ms(a))
+    let w = std.num.min(glasstide.jobs.wait_ms(a), std.num.min(glasstide.you.wait_ms(a), glasstide.shop.wait_ms(a)))
     if a.mask.state == "starting" { return std.num.min(w, 300) }
     if a.shot_due > 0 { return std.num.min(w, 750) }
     if a.save_session || a.save_visits || a.save_acts { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
@@ -37,6 +37,7 @@ priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
 pub fn filter_thread() {
     provide { glasstide.bridge.Host } {
         let r = glasstide.filter.Rules.new()
+        let w = glasstide.watch.Watch.new()
         let accepted: Map<str, bool> = Map.new()
         let sites = true
         // Tabs that already wear a mask, and which sites may only open in one.
@@ -70,10 +71,29 @@ pub fn filter_thread() {
                         let to = glasstide.filter.onion_of(m[3])
                         if to != m[3] { glasstide.bridge.Host.verdict(id, 3, to); continue }
                     }
-                    match r.decide(m[3], m[4], nav) {
+                    let v = r.decide(m[3], m[4], nav)
+                    let stopped = v is .Block { .. }
+                    if w.on && m.len() >= 9 && !(stopped && nav) {
+                        // For a new page, `m[6]` is the one it leaves. For a part of a page, it is the frame that asks.
+                        let c = glasstide.watch.Call {
+                            tab: m[2].clone(), url: m[3].clone(), page: if nav { m[6].clone() } else { m[4].clone() }, frame: if nav { "" } else { m[6].clone() },
+                            kind: std.num.parse_u64(m[5]) ?? 6, sent: std.num.parse_u64(m[7]) ?? 0, body: if stopped { "" } else { m[8].clone() },
+                        }
+                        let site = glasstide.addr.site_of(glasstide.addr.host_of(m[4]))
+                        if w.see(c) is .Some(f) {
+                            if !stopped { report(m[2], f) }
+                            if f.stop && !stopped && !accepted.contains(glasstide.addr.host_of(m[3])) && !r.trusted.contains(site) {
+                                w.blocked(m[2], m[3], "risk")
+                                glasstide.bridge.Host.verdict(id, 2, "risk")
+                                continue
+                            }
+                        }
+                    }
+                    match v {
                         .Allow => glasstide.bridge.Host.verdict(id, 0, [])
                         .AllowSignal => glasstide.bridge.Host.verdict(id, 1, [])
                         .Block { why } => {
+                            w.blocked(m[2], m[3], why)
                             if nav && accepted.contains(glasstide.addr.host_of(m[3])) { glasstide.bridge.Host.verdict(id, 0, []) }
                             else { glasstide.bridge.Host.verdict(id, 2, why) }
                         }
@@ -91,12 +111,16 @@ pub fn filter_thread() {
                         "signal" => r.signal = on
                         "threats" => r.threats = on
                         "sites" => sites = on
+                        "watch" => w.on = on
                         _ => {}
                     }
                 }
                 "masked" => masked.insert(m[1].clone(), true)
                 "mask" => { when = m[1].clone(); behind = m[2].clone(); never = m[3].clone(); onion = m[4] == "1" }
                 "trust" => if m[2] == "1" { r.trusted.insert(m[1].clone(), true) } else { let _ = r.trusted.remove(m[1]) }
+                "typed" => if w.typed(m[1], m[2], m[3]) is .Some(f) { report(m[1], f) }
+                "report" => glasstide.bridge.send(["tell", "network", m[2].clone(), w.report(m[1])])
+                "gone" => w.forget(m[1])
                 "accept" => accepted.insert(m[1].clone(), true)
                 "plain" => r.plain_ok.insert(m[1].clone(), true)
                 "list" => {
@@ -106,4 +130,10 @@ pub fn filter_thread() {
             }
         }
     }
+}
+
+/// Passes what the network watch found to the core, which decides how to say it.
+priv fn report(tab: str, f: glasstide.watch.Finding) needs { glasstide.bridge.Host } {
+    if f.level.is_empty() { return }
+    glasstide.bridge.send(["tell", "finding", tab.clone(), f.level.clone(), f.kind.clone(), f.title.clone(), f.detail.clone(), f.site.clone()])
 }

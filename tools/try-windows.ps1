@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 New-Item -ItemType Directory -Force $Shots | Out-Null
 $Dir = (Resolve-Path $Dir).Path; $Shots = (Resolve-Path $Shots).Path
-$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; monitor = "glasstide://shield/"; pdf = "glasstide://pdf/" }
+$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; shopping = "glasstide://shopping/"; monitor = "glasstide://shield/"; pdf = "glasstide://pdf/" }
 $bad = 0
 function Snap($name) {
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -90,6 +90,8 @@ Keys "^l" 900; Snap "command"; Keys "{ESC}"
 Keys "^l" 500; Keys "yout" 900; Snap "finish"; Keys "{ESC}"
 Keys "^+a" 1200; Snap "all-tabs"; Keys "{ESC}"
 Keys "^e" 1800; Snap "assistant"; Keys "^e"
+Keys "{F12}" 5000; Snap "devtools"; Keys "{F12}" 900
+Check "developer tools opened and closed" 6
 Keys "^w" 200; Keys "^w" 200; Keys "^w" 200
 Check "closed three tabs" 3
 Keys "^+t" 1200; Check "brought one back" 4

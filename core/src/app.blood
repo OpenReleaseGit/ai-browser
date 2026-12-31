@@ -45,6 +45,8 @@ pub struct Tab {
     pub opener: u64 = 0
     /// The identity of a masked tab, or 0. Masked tabs are sealed as well.
     pub who: u64 = 0
+    /// The page sells something.
+    pub product: bool = false
     /// Given a size of its own, because the assistant works in it while it is out of sight.
     pub sized: bool = false
 }
@@ -56,7 +58,7 @@ pub struct Mark { pub url: str, pub title: str, pub icon: str = "" }
 pub struct Visit { pub url: str, pub title: str, pub at: i64, pub times: u64 = 1 }
 
 @derive(std.Json)
-pub struct Alert { pub at: i64, pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str }
+pub struct Alert { pub at: i64, pub level: str, pub kind: str, pub title: str, pub detail: str, pub site: str, pub hush: bool = false }
 
 @derive(std.Json)
 pub struct File {
@@ -115,6 +117,8 @@ pub struct App {
     pub event_name: str = ""
     pub panel: bool = false
     pub panel_w: i64 = 380
+    /// The strip above docked developer tools exists.
+    pub tools: bool = false
     pub pop: str = ""
     pub pop_x: i64 = 0
     /// Distance from the top, or -1 for just under the strip.
@@ -176,6 +180,7 @@ pub struct App {
     pub local_time: str = ""
     pub login: glasstide.signin.Login
     pub mask: glasstide.mask.Route = glasstide.mask.Route {}
+    pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
@@ -201,6 +206,7 @@ pub fn to_page(where: str, json: str) needs { glasstide.bridge.Host } { glasstid
 pub fn App.to_all(a: App, json: str) needs { glasstide.bridge.Host } {
     to_page("bar", json)
     if a.panel { to_page("panel", json) }
+    if a.tools { to_page("dev", json) }
     for t in a.tabs { if t.ready && t.url.starts_with("glasstide://") { to_page("tab:${t.id}", json) } }
 }
 
@@ -291,6 +297,7 @@ pub fn App.close(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clo
         if a.closed.len() > 50 { a.closed.drop_front(1) }
     }
     if !t.asleep { glasstide.bridge.send(["tab_close", n(id)]) }
+    glasstide.bridge.send(["filter", "gone", n(id)])
     if a.active == id {
         a.active = 0
         if a.tabs.len() == 0 { let _ = a.open("glasstide://newtab/", true, false, 0) }
@@ -415,7 +422,9 @@ pub fn App.save_guard(a: App) needs { std.sys.Fs } {
     let k = glasstide.json.Obj.new()
     a.blocked_kinds.for_each { kind, v => k.num(kind, v) }
     o.raw("kinds", k.end())
-    o.raw("alerts", std.json.encode(a.alerts))
+    let kept = a.alerts.clone()
+    kept.retain { x => !x.hush }
+    o.raw("alerts", std.json.encode(kept))
     a.write("guard.json", o.end())
 }
 
@@ -504,10 +513,19 @@ pub fn App.unseal(a: App, name: str) -> Vec<u8> needs { std.sys.Fs, glasstide.br
 
 /// `level` is `danger`, `warning` or `note`. Shows it, speaks it and writes it down.
 pub fn App.alert(mut a: App, level: str, kind: str, title: str, detail: str, site: str) needs { glasstide.bridge.Host, std.sys.Clock, std.sys.Fs } {
+    let hush = false
+    if !site.is_empty() {
+        for t in a.tabs { if t.sealed && (t.id == a.active || glasstide.addr.host_of(t.url) == site || glasstide.addr.host_of(t.going) == site) { hush = true } }
+    }
+    a.alert_as(level, kind, title, detail, site, hush)
+}
+
+/// `hush` marks what a sealed or masked tab ran into. It is shown, but never written down.
+pub fn App.alert_as(mut a: App, level: str, kind: str, title: str, detail: str, site: str, hush: bool) needs { glasstide.bridge.Host, std.sys.Clock, std.sys.Fs } {
     let now = wall_s()
     // The same warning again within ten seconds adds nothing.
     for p in a.alerts { if p.title == title && p.site == site && now - p.at < 10 { return } }
-    let it = Alert { at: now, level: level.clone(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), site: site.clone() }
+    let it = Alert { at: now, level: level.clone(), kind: kind.clone(), title: title.clone(), detail: detail.clone(), site: site.clone(), hush }
     let o = glasstide.json.Obj.of("alert")
     o.raw("alert", std.json.encode(it))
     let json = o.end()
@@ -532,7 +550,7 @@ pub fn App.say(a: App, text: str) needs { glasstide.bridge.Host } {
 // ---- the filter thread's copy of the rules ----
 
 pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
-    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites")] {
+    for (k, name) in [("on", "shield.on"), ("ads", "shield.ads"), ("trackers", "shield.trackers"), ("https", "shield.https"), ("strip", "shield.strip"), ("signal", "shield.signal"), ("threats", "guard.malware"), ("sites", "guard.sites"), ("watch", "guard.network")] {
         glasstide.bridge.send(["filter", "set", k.clone(), if a.settings.on(name) { "1" } else { "0" }])
     }
     for s in a.trusted { glasstide.bridge.send(["filter", "trust", s.clone(), "1"]) }
@@ -545,6 +563,11 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
 
 /// One strip, the same height on every page, plus a row for bookmarks if the person wants them.
 pub fn App.strip_height(a: App) -> i64 { if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 88i64 } else { 56i64 } }
+
+/// Tells the host where developer tools go and how much room they get.
+pub fn App.dock(a: App) needs { glasstide.bridge.Host } {
+    glasstide.bridge.send(["dev_dock", a.settings.get("dev.dock"), a.settings.get("dev.size")])
+}
 
 /// Whether the assistant has a way to reach OpenAI.
 pub fn App.can_ask(a: App) -> bool { a.login.on() || !a.ai.key.is_empty() }

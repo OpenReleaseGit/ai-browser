@@ -28,11 +28,15 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     }
     if kind == "key" { key(mut a, at(m, 1)); return }
     if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(glasstide.addr.from_input(at(m, 1), glasstide.memory.engine(a)), true, false, 0) }; return }
+    if glasstide.shop.own(mut a, m) { return }
     if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
     if kind == "vault" { glasstide.you.vault(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
+    if kind == "network" { glasstide.app.to_page(at(m, 1), at(m, 2)); return }
+
     let id = glasstide.app.id_of(at(m, 1))
+    if kind == "finding" { let hush = if a.at(glasstide.app.id_of(at(m, 1))) is .Some(i) { a.tabs[i].sealed } else { true }; a.alert_as(at(m, 2), at(m, 3), at(m, 4), at(m, 5), at(m, 6), hush); return }
     if kind == "perm" { permission(mut a, m); return }
     if kind == "tab_adopted" {
         // A pop-up the engine made itself, such as a Google sign-in window.
@@ -88,6 +92,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
                 }
                 return
             }
+            if glasstide.shop.answered(mut a, call, at(m, 3) == "1", at(m, 4)) { return }
             if glasstide.you.page_answered(mut a, id, call, at(m, 3) == "1", at(m, 4)) { return }
             glasstide.jobs.page_answered(mut a, glasstide.app.id_of(at(m, 2)), at(m, 3) == "1", at(m, 4)) }
         "cdp_event" => if at(m, 2) == "Runtime.bindingCalled" { noticed(mut a, i, at(m, 3)) }
@@ -110,10 +115,12 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     a.terms_never = std.json.decode<Vec<str>>(a.read("terms.json")) ?? []
     a.ai.key = std.text.from_utf8_lossy(a.unseal("openai.key"))
     glasstide.signin.load(mut a)
+    glasstide.shop.load(mut a)
     glasstide.activity.load(mut a)
     glasstide.routines.load(mut a)
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
+    a.dock()
     glasstide.you.start(a)
     glasstide.update.start(mut a, at(m, 6))
     let mode = a.settings.get("start.open")
@@ -169,6 +176,7 @@ priv fn arrived(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.ap
     a.tabs[i].yours = false
     a.tabs[i].by_ai = false
     a.tabs[i].typed = false
+    a.tabs[i].product = false
     glasstide.routines.arrived(mut a, id, url)
     if host != was { a.tabs[i].blocked = 0; a.tabs[i].icon = "" }
     a.tabs[i].risk = if a.settings.on("guard.sites") { glasstide.threat.judge_url(url) } else { glasstide.threat.Risk {} }
@@ -197,7 +205,11 @@ priv fn blocked(mut a: glasstide.app.App, i: u64, url: str, why: str, nav: bool)
     a.blocked_total += 1
     let n = a.blocked_kinds.get_cloned(why) ?? 0
     a.blocked_kinds.insert(why.clone(), n + 1)
-    if nav {
+    if nav && why == "risk" {
+        // The watch has already said what was wrong.
+        a.tabs[i].loading = false
+        a.go(id, "glasstide://blocked/?why=risk&url=${encoded(url)}")
+    } else if nav {
         a.tabs[i].loading = false
         let r = glasstide.threat.judge_url(url)
         let detail = if why == "lookalike" { std.text.join(r.reasons, " ") } else { "$host is on a list of sites known to spread malware." }
@@ -237,6 +249,7 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
         "hello" => { a.tabs[i].world = glasstide.json.get(p, "executionContextId"); if a.lesson.on { glasstide.routines.watch(mut a, id) } }
         "taught" => glasstide.routines.saw(mut a, id, m)
         "typed" => a.tabs[i].typed = true
+        "product" => { a.tabs[i].product = glasstide.json.yes(m, "on"); a.changed = true; if a.tabs[i].product { glasstide.shop.visited(mut a, i) } }
         "media" => { a.tabs[i].playing = glasstide.json.yes(m, "on"); a.changed = true }
         "clip" => {
             let r = glasstide.threat.judge_clipboard(glasstide.json.get(m, "text"))
@@ -246,9 +259,15 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
         "learn" => glasstide.you.typed(mut a, i, glasstide.json.get(m, "fields"))
         "pdf" => glasstide.you.paper_seen(mut a, i)
         "terms" => terms(mut a, id, host, glasstide.json.get(m, "link"), glasstide.json.get(m, "name"))
-        "password" => password(mut a, id, host, glasstide.json.get(m, "value"))
+        "card" => secret(a, id, "card", glasstide.json.get(m, "value"))
+        "password" => { secret(a, id, "password", glasstide.json.get(m, "value")); password(mut a, id, host, glasstide.json.get(m, "value")) }
         _ => {}
     }
+}
+
+/// Lets the network watch recognize what was typed if the page sends it away. It stays in memory.
+priv fn secret(a: glasstide.app.App, id: u64, kind: str, value: str) needs { glasstide.bridge.Host } {
+    if a.settings.on("guard.network") { glasstide.bridge.send(["filter", "typed", glasstide.app.n(id), kind.clone(), value.clone()]) }
 }
 
 /// Offers to read legal text, once per document and only when the assistant could do it.
@@ -348,7 +367,9 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+O" => { let _ = a.open("glasstide://bookmarks/", true, false, 0) }
         "CS+B" => { let on = a.settings.on("look.bookmarks"); let _ = a.settings.set("look.bookmarks", if on { "false" } else { "true" }); settings_changed(mut a, "look.bookmarks") }
         "C+P" => glasstide.bridge.send(["print", glasstide.app.n(id)])
-        "F12" | "CS+I" => glasstide.bridge.send(["devtools", glasstide.app.n(id)])
+        "F12" | "CS+I" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "toggle", ""])
+        "CS+J" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "open", "console"])
+        "CS+C" => glasstide.bridge.send(["devtools", glasstide.app.n(id), "open", "inspect"])
         "F11" => glasstide.bridge.send(["win", "full"])
         "A+Left" => glasstide.bridge.send(["back", glasstide.app.n(id)])
         "A+Right" => glasstide.bridge.send(["forward", glasstide.app.n(id)])
@@ -491,6 +512,7 @@ pub fn settings_changed(mut a: glasstide.app.App, key: str) needs { glasstide.ap
     if key.starts_with("shield.") || key.starts_with("guard.") || key.starts_with("mask.") { a.tell_filter() }
     if key.starts_with("mask.") { glasstide.mask.changed(mut a, key); glasstide.mask.tell(a) }
     if key == "shield.lists" { a.lists_at = 0 }
+    if key.starts_with("dev.") { a.dock() }
     if key.starts_with("look.") || key.starts_with("ai.") { a.layout() }
     if key == "voice.on" && !a.settings.on("voice.on") { glasstide.bridge.send(["hush"]) }
     a.changed = true
@@ -631,6 +653,14 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "download" => glasstide.files.act(mut a, glasstide.json.get(m, "op"), id)
 
         "shield" => shield(a, who)
+        "dev_size" => glasstide.bridge.send(["dev_dock", a.settings.get("dev.dock"), "${std.num.clamp(glasstide.json.int(m, "size"), 260, 1400)}"])
+        "network" => glasstide.bridge.send(["filter", "report", glasstide.app.n(id), who.clone()])
+        "dev" => {
+            let panel = glasstide.json.get(m, "panel")
+            if a.at(id).is_none() || !"|network|console|elements||".contains("|$panel|") { return }
+            a.show(id)
+            glasstide.bridge.send(["devtools", glasstide.app.n(id), if glasstide.json.yes(m, "close") { "close" } else { "open" }, panel])
+        }
         "trust" => {
             let s = glasstide.json.get(m, "site")
             let on = glasstide.json.yes(m, "on")
@@ -700,12 +730,13 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "ai_new" => glasstide.helper.forget(mut a)
         "ai_answer" => glasstide.jobs.answered(mut a, glasstide.app.id_of(glasstide.json.get(m, "job")), glasstide.json.yes(m, "yes"), glasstide.json.yes(m, "always"))
         "ai_listen" => listen(mut a, glasstide.json.get(m, "audio"), glasstide.json.get(m, "type"))
-        _ => glasstide.you.from_page(mut a, who, tab, m)
+        _ => if !glasstide.shop.message(mut a, m) { glasstide.you.from_page(mut a, who, tab, m) }
     }
 }
 
 /// The first message to a page: how to look, and the state it draws.
 priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
+    if who == "dev" { a.tools = true }
     glasstide.app.to_page(who, state(a))
         if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
         if a.pop == "alert" || a.pop == "terms" || a.pop == "you" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
@@ -732,6 +763,7 @@ priv fn send_suggestions(a: glasstide.app.App, web: Vec<str>) needs { glasstide.
 }
 
 priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasstide.app.Live } {
+    if kind == "shop" { glasstide.shop.open_pop(mut a); return }
     let o = glasstide.json.Obj.of("pop")
     o.text("kind", kind)
     o.num("id", id.to_i64())
@@ -794,7 +826,12 @@ pub fn state(a: glasstide.app.App) -> str {
         o.num("zoom", a.tabs[i].zoom)
         o.flag("marked", glasstide.memory.is_marked(a, a.tabs[i].url))
         o.text("host", glasstide.addr.host_of(a.tabs[i].url))
+        if a.settings.on("shop.on") && !a.tabs[i].sealed {
+            let on_list = glasstide.shop.knows(a, a.tabs[i].url)
+            if a.tabs[i].product || on_list { o.text("shop", if on_list { "listed" } else { "sells" }) }
+        }
     }
+    if a.shop.all.unseen > 0 { o.num("shop_news", a.shop.all.unseen.to_i64()) }
     let look = glasstide.json.Obj.new()
     for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
     o.raw("look", look.end())
@@ -889,6 +926,7 @@ pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     if !a.started { return }
     glasstide.jobs.tick(mut a)
     glasstide.mask.tick(mut a)
+    glasstide.shop.tick(mut a)
     glasstide.you.tick(mut a)
     if a.bar_h != a.strip_height() { a.layout(); a.changed = true }
     if a.changed { a.changed = false; push(a) }

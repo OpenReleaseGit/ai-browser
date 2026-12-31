@@ -1,0 +1,19 @@
+.shopping main > * { max-width: 820px; }
+.buy + .buy { border-top: 1px solid var(--line); }
+.buy > .top { display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 16px; min-height: 72px; }
+.tick { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; display: grid; place-items: center; color: transparent; } .tick svg.i { width: 13px; height: 13px; stroke-width: 2.6; }
+.tick:hover { border-color: var(--ink); } .tick[aria-checked=true] { background: var(--good); border-color: var(--good); color: var(--card); }
+.pic { width: 46px; height: 46px; border-radius: 12px; flex: none; background: #fff; object-fit: contain; } .pic.none { background: var(--press); display: grid; place-items: center; color: var(--faint); }
+.buy .name { font-size: 14px; font-weight: 550; text-align: left; padding: 0; display: block; width: 100%; } .buy.done .name { color: var(--faint); text-decoration: line-through; }
+.buy .sub { display: flex; align-items: center; gap: 7px; margin-top: 3px; color: var(--soft); font-size: 12.500px; min-width: 0; } .buy .sub b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.stock { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 8px; white-space: nowrap; background: var(--press); color: var(--soft); } .stock.in { background: var(--good-soft); color: var(--good); } .stock.low, .stock.soon { background: var(--warn-soft); color: var(--warn); } .stock.out { background: var(--bad-soft); color: var(--bad); }
+.chev svg { transform: rotate(90deg); } .buy.open .chev svg { transform: rotate(-90deg); } .moves .chev svg { transition: transform .16s; }
+.more { padding: 2px 16px 16px 98px; display: grid; gap: 12px; } .fields { display: flex; flex-wrap: wrap; gap: 10px 14px; } .fields label { display: grid; gap: 4px; font-size: 12px; color: var(--soft); } .fields label.wide { flex: 1; min-width: 180px; }
+.fields input { height: 34px; border: 1px solid var(--line); background: var(--page); border-radius: 12px; padding: 0 12px; color: var(--ink); font-size: 13px; } .fields input:focus { border-color: var(--accent); outline: none; } .fields .few { width: 70px; } .fields .cash { width: 130px; }
+.offer { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); } .offer .cost { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 84px; text-align: right; } .offer .cost small { display: block; font-weight: 400; color: var(--faint); font-size: 11px; }
+.offer a { color: inherit; text-decoration: none; font-weight: 550; } .offer a:hover { text-decoration: underline; text-underline-offset: 3px; } .offer .soft { font-size: 12px; overflow-wrap: anywhere; } .offer .warn { color: var(--warn); }
+.won { font-size: 11px; font-weight: 600; color: var(--good); white-space: nowrap; }
+.offer .sw { width: 36px; height: 21px; } .offer .sw::after { width: 17px; height: 17px; } .offer .sw[aria-checked=true]::after { left: 17px; }
+.sum { display: flex; align-items: center; gap: 12px; margin: 14px 4px 0; color: var(--soft); } .sum b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.add { margin-bottom: 18px; }
+@media (max-width: 820px) { .more { padding-left: 16px; } }

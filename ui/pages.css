@@ -28,6 +28,9 @@ h2 { font: 600 28px var(--display); letter-spacing: -.025em; margin-bottom: 18px
 .blocked main { background: linear-gradient(var(--bad-soft), var(--page) 62%); }
 .stop h2 { font-size: 27px; line-height: 1.25; margin: 20px 0 10px; } .stop p { font-size: 14.500px; color: var(--soft); margin-bottom: 10px; overflow-wrap: anywhere; } .stop p b { color: var(--ink); } .stop ul { padding-left: 20px; color: var(--soft); margin-bottom: 14px; font-size: 14px; } .stop .acts { display: flex; gap: 10px; margin: 24px 0; } .stop .btn { height: 38px; padding: 0 20px; }
 .stop details { color: var(--soft); } .stop summary { cursor: default; padding: 6px 0; }
+.net { align-items: flex-start; padding: 11px 16px; } .net .lvl { margin-top: 7px; } .net .nums { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.net .pow.off { background: var(--press); color: var(--soft); } .lvl.none { background: var(--faint); }
+.pick { height: 36px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); padding: 0 12px; max-width: 320px; }
 .foot { margin-top: auto; padding: 18px 0 0; } :root[data-theme=light] .foot .made { background: #0d0f16; }
 .person { gap: 14px; } .set.person input { min-width: 0; width: 100%; max-width: 220px; } #accounts .set { border-top: 1px solid var(--line); } #accounts .set:first-child { border-top: 0; }
 .does { display: flex; gap: 8px; align-items: center; justify-content: flex-end; min-width: 178px; }

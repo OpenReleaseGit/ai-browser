@@ -65,7 +65,7 @@ try {
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }
 Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 # Settings: every page has rows, a switch is kept, and a folder can be picked in the Windows dialog.
-$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-settings"; $pick = Join-Path ([IO.Path]::GetTempPath()) "lume-picked"
+$prof = Join-Path ([IO.Path]::GetTempPath()) "lume-settings"; $pick = Join-Path (Resolve-Path build).Path "lume-picked"  # not under TEMP: SendKeys reads the ~ in RUNNER~1 as Enter
 New-Item -ItemType Directory -Force $pick | Out-Null
 $p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://settings/" -PassThru
 Start-Sleep 8
@@ -76,10 +76,11 @@ try {
     Write-Host "settings, $n`: $rows rows"; if ($rows -lt 1) { $bad++ }
   }
   Ask "show('Appearance'); document.querySelector('[data-key=`"look.home`"]').click()" "settings" | Out-Null
-  Ask "show('General'); document.querySelector('[data-key=`"files.folder`"]').click()" "settings" | Out-Null; Start-Sleep 3
-  Snap "settings-folder"; [Windows.Forms.SendKeys]::SendWait($pick + "{ENTER}"); Start-Sleep 2
+  Ask "show('General'); document.querySelector('[data-key=`"files.folder`"]').click()" "settings" | Out-Null; Start-Sleep 4
+  $p.Refresh(); $front = $p.MainWindowTitle
+  Snap "settings-folder"; [Windows.Forms.SendKeys]::SendWait($pick + "{ENTER}"); Start-Sleep 3
   $kept = Get-Content "$prof\settings.json" -Raw | ConvertFrom-Json
-  Write-Host "settings: home button=$($kept.'look.home') folder=$($kept.'files.folder')"
+  Write-Host "settings: home button=$($kept.'look.home') folder=$($kept.'files.folder') window in front='$front'"
   if ($kept.'look.home' -ne "true" -or $kept.'files.folder' -notlike "*lume-picked") { $bad++ }
 } catch { Write-Host "settings: $_"; $bad++ }
 if (!$p.HasExited) { $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Write-Host "  did not close by itself"; $bad++; $p.Kill($true) } }

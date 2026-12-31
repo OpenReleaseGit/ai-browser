@@ -55,7 +55,7 @@ $pick = Join-Path (Resolve-Path build).Path "lume-picked"; New-Item -ItemType Di
 $p = Start-Process "$Dir\lume.exe" -ArgumentList "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://settings/" -PassThru
 Start-Sleep 9
 try {
-  foreach ($n in "General", "Appearance", "Accounts", "Assistant", "Autofill", "Privacy", "Security", "Masked tabs", "Shopping", "Performance", "About Lume") {
+  foreach ($n in "General", "Appearance", "Accounts", "Assistant", "Passwords", "Autofill", "Privacy", "Security", "Masked tabs", "Shopping", "Performance", "About Lume") {
     Ask "show('$n')" | Out-Null; Start-Sleep -Milliseconds 700
     $rows = Ask "document.querySelectorAll('main .set').length"; Snap "settings-$($n.ToLower().Replace(' ', '-'))"
     Write-Host "$n`: $rows rows"; if ($rows -lt 1) { $bad++ }
@@ -66,9 +66,10 @@ try {
   for ($i = 0; $i -lt 20 -and $d -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $d = [Win]::Dialog("Choose where to save files") }
   Snap "settings-folder"
   if ($d -eq [IntPtr]::Zero) { Write-Host "no folder dialog. Windows: $([Win]::Top() -join '; ')"; $bad++ }
-  else { Start-Sleep 2; Write-Host "folder dialog open, $([Win]::Choose($d, $pick))"; Start-Sleep 3
+  else { Start-Sleep 2; $said = [Win]::Choose($d, $pick); Write-Host "folder dialog open, $said"; Start-Sleep 3
     if ([Win]::Dialog("Choose where to save files") -ne [IntPtr]::Zero) { Write-Host "  one more press"; [Win]::Choose($d, $pick) | Out-Null; Start-Sleep 3 }
     if ([Win]::Dialog("Choose where to save files") -ne [IntPtr]::Zero) { Write-Host "  it is still open"; $bad++ } }
+  if ($said -notlike "*Select Folder*") { Write-Host "the button has the wrong words"; $bad++ }
   $kept = Get-Content "$prof\settings.json" -Raw | ConvertFrom-Json
   Write-Host "home button=$($kept.'look.home') folder=$($kept.'files.folder')"
   if ($kept.'look.home' -ne "true" -or $kept.'files.folder' -notlike "*lume-picked") { $bad++; Write-Host "windows: $([Win]::Top() -join '; ')" }

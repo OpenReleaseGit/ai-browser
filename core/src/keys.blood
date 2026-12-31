@@ -1,0 +1,826 @@
+/// Saved passwords. They live in the same vault as the person's details (`you.blood`), so one unlock
+/// opens both, and one recovery code brings both back.
+///
+/// The rules: a password is saved only when the person says so, goes only to the site it was saved on,
+/// is never typed into a page without a click, and is never shown to the assistant or to a pop-over.
+/// Sealed tabs save nothing.
+namespace glasstide.keys
+
+@derive(std.Json)
+pub struct Login {
+    pub id: u64 = 0
+    /// The host it was saved on.
+    pub host: str = ""
+    pub user: str = ""
+    pub pass: str = ""
+    /// The one before, in case a change did not take.
+    pub was: str = ""
+    pub note: str = ""
+    pub at: i64 = 0
+    /// Times it turned up in known leaks: -1 when never checked, 0 when it did not.
+    pub leaks: i64 = -1
+}
+
+/// What a page sent when the person signed in, until we know whether it worked and whether to keep it.
+pub struct Pending { pub tab: u64 = 0, pub host: str = "", pub user: str = "", pub pass: str = "", pub at: u64 = 0, pub tries: u64 = 0, pub shown: bool = false, pub change: bool = false }
+
+pub struct Keys {
+    /// Empty while the vault is locked.
+    pub list: Vec<Login> = []
+    /// Scrambled prints of sites and names in the vault, so that a locked one can still offer.
+    pub index: Vec<str> = []
+    pub never: Vec<str> = []
+    pub wait: Pending = Pending {}
+    /// The tab and the host an offer is about.
+    pub tab: u64 = 0
+    pub host: str = ""
+    pub want: str = ""
+    /// A made-up password that is on offer.
+    pub fresh: str = ""
+    pub calls: Map<u64, str>
+    pub shown: Vec<str> = []
+    /// Sites that ask for the name first and the password on the next page: tab, login, until when.
+    pub step: (u64, u64, u64)
+    /// The name typed on the page before: tab, host, name.
+    pub named: (u64, str, str)
+    pub queue: Vec<str> = []
+    pub checking: u64 = 0
+    pub failed: bool = false
+    /// When to take a copied password off the clipboard again.
+    pub wipe_at: u64 = 0
+}
+
+pub fn Keys.new() -> Keys { Keys { calls: Map.new(), step: (0, 0, 0), named: (0, "", "") } }
+
+const FILE: str = "keys.json"
+pub const HOME: str = "glasstide://passwords/"
+
+// ---- the list ----
+
+/// Whether a login saved on `home` may be used on `host`: the same host, or another name of the same site.
+pub fn fits(home: str, host: str) -> bool {
+    if home == host { return !host.is_empty() }
+    if home.is_empty() || host.is_empty() || glasstide.addr.is_local(host) || glasstide.addr.is_ip(host) || !host.contains(".") { return false }
+    let site = glasstide.addr.site_of(host)
+    site.contains(".") && site == glasstide.addr.site_of(home) && !crowded(site)
+}
+
+/// Places where every name under the site belongs to someone else.
+priv fn crowded(site: str) -> bool {
+    " appspot.com run.app wordpress.com tumblr.com weebly.com wixsite.com myshopify.com squarespace.com fly.dev surge.sh replit.app repl.co ngrok.io ngrok.app ngrok-free.app duckdns.org dyndns.org no-ip.org azurestaticapps.net cloudapp.net amazonaws.com railway.app deno.dev streamlit.app hf.space codesandbox.io stackblitz.io bitbucket.io readthedocs.io lovable.app framer.website webflow.io zendesk.com atlassian.net sharepoint.com okta.com auth0.com ".contains(" $site ")
+}
+
+/// Logins for `host`, the exact host first.
+pub fn matching(list: Vec<Login>, host: str) -> Vec<Login> {
+    let out: Vec<Login> = []
+    for l in list { if l.host == host && fits(l.host, host) { out.push(l.clone()) } }
+    for l in list { if l.host != host && fits(l.host, host) { out.push(l.clone()) } }
+    out
+}
+
+priv fn next_id(list: Vec<Login>) -> u64 {
+    let top: u64 = 0
+    for l in list { top = std.num.max(top, l.id) }
+    top + 1
+}
+
+/// Adds a login, or changes the one it replaces. Returns whether anything changed.
+pub fn put(mut list: Vec<Login>, x: Login) -> bool {
+    for l in mut list {
+        if l.host != x.host { continue }
+        if l.user == x.user {
+            if l.pass == x.pass { return false }
+            l.was = l.pass.clone()
+            l.pass = x.pass.clone()
+            l.at = x.at
+            l.leaks = -1
+            return true
+        }
+        if l.pass == x.pass && x.user.is_empty() { return false }
+        // Saved a moment before the name was known.
+        if l.pass == x.pass && l.user.is_empty() { l.user = x.user.clone(); return true }
+    }
+    let n = x.clone()
+    n.id = next_id(list)
+    list.push(move n)
+    true
+}
+
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+priv fn small(c: u8) -> bool { c >= 'a' && c <= 'z' }
+priv fn large(c: u8) -> bool { c >= 'A' && c <= 'Z' }
+
+const COMMON: str = " password passwort letmein welcome qwerty qwertz azerty iloveyou admin administrator monkey dragon football baseball sunshine princess master shadow superman batman trustno login abc abcd abcdef asdf asdfgh zxcvbn secret changeme hello whatever starwars pokemon "
+
+/// Whether a password could be guessed: short, a well-known word with a tail, or few different characters.
+pub fn weak(p: str) -> bool {
+    let b: [u8] = p
+    if b.len() < 9 { return true }
+    let kinds: u64 = 0
+    let has = [false, false, false, false]
+    let differ: Set<u8> = Set.new()
+    let letters = ""
+    for c in b {
+        if small(c) { has[0] = true } else if large(c) { has[1] = true } else if digit(c) { has[2] = true } else { has[3] = true }
+        let _ = differ.insert(c)
+        if small(c) || large(c) { letters.push_byte(if large(c) { c + 32 } else { c }) }
+    }
+    for h in has { if h { kinds += 1 } }
+    if differ.len() < 5 || (b.len() < 12 && kinds < 3 && !(b.len() > 10 && kinds == 2)) || (!has[0] && !has[1]) { return true }
+    b.len() < 16 && COMMON.contains(" $letters ")
+}
+
+/// A new password from random bytes. Letters and digits that look alike are left out.
+pub fn from_bytes(random: [u8], length: u64) -> str {
+    let set: [u8] = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789-_!*#"
+    let top = 256 - 256 % set.len()
+    let out = ""
+    for r in random {
+        if out.len() == length { break }
+        // Skipping the last few values keeps every character equally likely.
+        if r.to_u64() < top { out.push_byte(set[r.to_u64() % set.len()]) }
+    }
+    out
+}
+
+/// Whether it has every kind of character that sites ask for.
+priv fn rounded(p: str) -> bool {
+    let b: [u8] = p
+    let has = [false, false, false, false]
+    for c in b { if small(c) { has[0] = true } else if large(c) { has[1] = true } else if digit(c) { has[2] = true } else { has[3] = true } }
+    has[0] && has[1] && has[2] && has[3]
+}
+
+priv fn invent(length: u64) -> str needs { std.sys.Random } {
+    for _ in 0..200 {
+        let r: Vec<u8> = std.sys.Random.bytes(length * 3) ?? []
+        let p = from_bytes(r, length)
+        if p.len() == length && rounded(p) { return p }
+    }
+    // No randomness, no password.
+    ""
+}
+
+// ---- other browsers' lists ----
+
+/// The rows of a CSV file.
+pub fn csv(text: str) -> Vec<Vec<str>> {
+    let b: [u8] = text
+    let rows: Vec<Vec<str>> = []
+    let row: Vec<str> = []
+    let cell = std.bytes.Bytes.new()
+    let quoted = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if quoted {
+            if c == '"' && i + 1 < b.len() && b[i + 1] == '"' { cell.push_byte('"'); i += 1 }
+            else if c == '"' { quoted = false }
+            else { cell.push_byte(c) }
+        } else if c == '"' && cell.len() == 0 { quoted = true }
+        else if c == ',' { row.push(std.text.from_utf8_lossy(cell)); cell = std.bytes.Bytes.new() }
+        else if c == '\n' {
+            row.push(std.text.from_utf8_lossy(cell))
+            cell = std.bytes.Bytes.new()
+            rows.push(row.clone())
+            row = []
+        } else if c != '\r' { cell.push_byte(c) }
+        i += 1
+    }
+    if cell.len() > 0 || row.len() > 0 { row.push(std.text.from_utf8_lossy(cell)); rows.push(row.clone()) }
+    rows
+}
+
+priv fn column(head: Vec<str>, names: str) -> i64 {
+    for want in names.split("|") {
+        for i in 0..head.len() { if std.text.ascii_lower_str(head[i].trim()) == want { return i.to_i64() } }
+    }
+    -1
+}
+priv fn cell_of(row: Vec<str>, i: i64) -> str { if i >= 0 && i.to_u64() < row.len() { row[i.to_u64()].clone() } else { "" } }
+
+/// Logins in a file exported by Chrome, Edge, Firefox, Safari, Bitwarden and others that name their columns.
+/// `.None` when it is not such a file.
+pub fn read_csv(text: str, at: i64) -> Option<Vec<Login>> {
+    let rows = csv(if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text.clone() })
+    if rows.len() == 0 { return .None }
+    let url = column(rows[0], "url|login_uri|website|web site|login url|site|uri")
+    let user = column(rows[0], "username|login_username|user name|login|user|email")
+    let pass = column(rows[0], "password|login_password")
+    let note = column(rows[0], "note|notes|extra|comment")
+    if url < 0 || pass < 0 { return .None }
+    let out: Vec<Login> = []
+    for i in 1..rows.len() {
+        let p = cell_of(rows[i], pass)
+        let host = host_from(cell_of(rows[i], url))
+        if p.is_empty() || host.is_empty() { continue }
+        out.push(Login { host, user: cell_of(rows[i], user).trim(), pass: p, note: cell_of(rows[i], note).trim(), at })
+    }
+    .Some(out)
+}
+
+/// The host in an address as people write it. Empty for apps and other things that are not websites.
+pub fn host_from(text: str) -> str {
+    let t = text.trim()
+    if t.is_empty() || t.contains(" ") { return "" }
+    let low = std.text.ascii_lower_str(t)
+    if low.contains("://") && !low.starts_with("http://") && !low.starts_with("https://") { return "" }
+    glasstide.addr.host_of(if low.contains("://") { low } else { "https://$low" })
+}
+
+// ---- in the vault ----
+
+/// Everything the vault keeps, as one text: details and logins.
+pub fn pack(facts: str, list: Vec<Login>) -> str {
+    let o = glasstide.json.Obj.new()
+    o.raw("facts", facts)
+    o.raw("logins", std.json.encode(list))
+    o.end()
+}
+
+/// Takes that text apart. A vault from before there were passwords is only a list of details. `.None` when
+/// it is neither, such as one written by a newer version: then nothing may be saved over it.
+pub fn unpack(text: str) -> Option<(str, Vec<Login>)> {
+    if text.trim().starts_with("[") { return .Some((text.clone(), [])) }
+    let m = glasstide.json.flat(text)
+    if !m.contains("facts") || !m.contains("logins") { return .None }
+    let list: Vec<Login> = try { std.json.decode<Vec<Login>>(glasstide.json.get(m, "logins"))? } catch { _ => { return .None } }
+    .Some((glasstide.json.get(m, "facts"), list))
+}
+
+pub fn load(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let m = glasstide.json.flat(a.read(FILE))
+    a.keys.index = std.json.decode<Vec<str>>(glasstide.json.get(m, "index")) ?? []
+    a.keys.never = std.json.decode<Vec<str>>(glasstide.json.get(m, "never")) ?? []
+}
+
+priv fn write(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.new()
+    o.raw("index", std.json.encode(a.keys.index))
+    o.raw("never", std.json.encode(a.keys.never))
+    a.write(FILE, o.end())
+}
+
+priv fn mark(a: glasstide.app.App, what: str) -> str { if a.print_key.len() == 32 { glasstide.guard.password_print(a.print_key, "login $what") } else { "" } }
+
+priv fn note_down(mut a: glasstide.app.App, l: Login) {
+    // The host, the site and the host with the name. A site print also answers for its other hosts.
+    let site = glasstide.addr.site_of(l.host)
+    for w in [l.host.clone(), if fits(l.host, "x.$site") { "*$site" } else { l.host.clone() }, "${l.host}\n${l.user}"] {
+        let p = mark(a, w)
+        if !p.is_empty() && !a.keys.index.contains(p) { a.keys.index.push(p) }
+    }
+}
+
+priv fn reindex(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let old = a.keys.index.clone()
+    a.keys.index = []
+    for l in a.keys.list.clone() { note_down(mut a, l) }
+    if a.keys.index != old { write(a) }
+}
+
+/// Whether there is a login for this host, known even while the vault is locked.
+priv fn known(a: glasstide.app.App, host: str) -> bool {
+    if a.you.state == "open" { return matching(a.keys.list, host).len() > 0 }
+    let site = glasstide.addr.site_of(host)
+    a.keys.index.contains(mark(a, host)) || (fits("x.$site", host) && a.keys.index.contains(mark(a, "*$site")))
+}
+
+/// The vault opened with these logins, and with what was saved while it was locked.
+pub fn opened(mut a: glasstide.app.App, move list: Vec<Login>) needs { glasstide.app.Live } {
+    a.keys.list = move list
+    let top = next_id(a.keys.list)
+    for l in mut a.keys.list { if l.id == 0 { l.id = top; top += 1 } }
+    reindex(mut a)
+}
+
+/// One bundle from the locked vault's inbox. Returns whether it was one of ours.
+pub fn arrived(mut a: glasstide.app.App, text: str) -> bool needs { glasstide.app.Live } {
+    if !text.starts_with("{") { return false }
+    for l in std.json.decode<Vec<Login>>(glasstide.json.get(glasstide.json.flat(text), "logins")) ?? [] { let _ = put(mut a.keys.list, l) }
+    reindex(mut a)
+    true
+}
+
+/// The vault is open and what the person wanted can go on.
+pub fn go_on(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let want = a.keys.want.clone()
+    a.keys.want = ""
+    if want == "fill" { choose(mut a) }
+}
+
+pub fn locked(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.keys.list = []
+    a.keys.queue = []
+    a.keys.checking = 0
+}
+
+/// Everything was erased.
+pub fn erased(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    locked(mut a)
+    a.keys.index = []
+    write(a)
+}
+
+priv fn saved(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    reindex(mut a)
+    glasstide.you.save(a)
+    tell(a)
+}
+
+/// Puts a login away, whatever state the vault is in.
+priv fn store(mut a: glasstide.app.App, l: Login) needs { glasstide.app.Live } {
+    match a.you.state {
+        "open" => if put(mut a.keys.list, l) { saved(mut a) }
+        "locked" => {
+            let o = glasstide.json.Obj.new()
+            o.raw("logins", "[${std.json.encode(l)}]")
+            glasstide.you.drop_in(a, o.end())
+            note_down(mut a, l)
+            write(a)
+        }
+        "none" => { let _ = put(mut a.keys.list, l); glasstide.you.make_for(mut a, HOME) }
+        _ => glasstide.you.page_at(mut a, HOME)
+    }
+}
+
+// ---- the page of passwords ----
+
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("keys")
+    let rows: Vec<str> = []
+    if a.you.state == "open" {
+        // Which sites share a password. The passwords themselves stay here until one is asked for.
+        let sites: Map<str, Vec<str>> = Map.new()
+        for l in a.keys.list {
+            let s = sites.get_cloned(l.pass) ?? []
+            let site = glasstide.addr.site_of(l.host)
+            if !s.contains(site) { s.push(site) }
+            sites.insert(l.pass.clone(), s)
+        }
+        for l in a.keys.list {
+            let r = glasstide.json.Obj.new()
+            r.num("id", l.id.to_i64())
+            r.text("host", l.host)
+            r.text("user", l.user)
+            r.text("note", l.note)
+            r.num("at", l.at)
+            r.num("leaks", l.leaks)
+            r.flag("weak", weak(l.pass))
+            r.flag("before", !l.was.is_empty())
+            r.num("shared", (sites.get_cloned(l.pass) ?? []).len().to_i64())
+            rows.push(r.end())
+        }
+    }
+    o.raw("rows", glasstide.json.list(rows))
+    o.raw("never", std.json.encode(a.keys.never))
+    o.num("checking", (a.keys.queue.len() + a.keys.checking).to_i64())
+    o.flag("failed", a.keys.failed)
+    let json = o.end()
+    for t in a.tabs { if t.url.starts_with(HOME) { glasstide.app.to_page("tab:${t.id}", json) } }
+}
+
+// ---- cards ----
+
+priv fn card(a: glasstide.app.App, kind: str) -> glasstide.json.Obj {
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "keys")
+    o.text("card", kind)
+    o.text("host", a.keys.host)
+    o.flag("locked", a.you.state != "open")
+    o.flag("hello", a.you.lock.contains("hello"))
+    o
+}
+priv fn pop(mut a: glasstide.app.App, move o: glasstide.json.Obj) needs { glasstide.app.Live } {
+    glasstide.core.open_pop(mut a, "keys", a.window_w - 436, -1, 424, false)
+    a.pop_says = o.end()
+    glasstide.app.to_page("pop", a.pop_says)
+}
+priv fn say(mut a: glasstide.app.App, text: str) needs { glasstide.app.Live } {
+    let o = card(a, "said")
+    o.text("text", text)
+    pop(mut a, move o)
+}
+
+priv fn people(list: Vec<Login>) -> str {
+    let rows: Vec<str> = []
+    for l in list {
+        if rows.len() == 8 { break }
+        let r = glasstide.json.Obj.new()
+        r.num("id", l.id.to_i64())
+        r.text("user", l.user)
+        r.text("host", l.host)
+        rows.push(r.end())
+    }
+    glasstide.json.list(rows)
+}
+
+// ---- filling ----
+
+priv fn safe(url: str) -> bool { url.starts_with("https://") || (url.starts_with("http://") && glasstide.addr.is_local(glasstide.addr.host_of(url))) }
+
+/// The page shows a sign-in or a sign-up. `kind` is `in`, `name`, `new` or `change`.
+pub fn seen(mut a: glasstide.app.App, i: u64, kind: str, longest: i64) needs { glasstide.app.Live } {
+    let t = a.tabs[i].clone()
+    let host = glasstide.addr.host_of(t.url)
+    if t.by_ai || !safe(t.url) || glasstide.you.shady(a, i) { return }
+    if kind == "in" && a.keys.step.0 == t.id && glasstide.app.now_ms() < a.keys.step.2 {
+        // The second page of a sign-in the person already said yes to.
+        let id = a.keys.step.1
+        a.keys.step = (0, 0, 0)
+        if a.you.state == "open" { type_in(mut a, t.id, id); return }
+    }
+    if t.sealed || t.id != a.active || !a.pop.is_empty() || (a.you.state != "open" && a.you.state != "locked") { return }
+    let mark = "${t.id} ${t.url.split("#")[0]} $kind"
+    if a.keys.shown.contains(mark) { return }
+    let offer = (kind == "in" || kind == "name") && a.settings.on("keys.offer") && known(a, host)
+    let make = (kind == "new" || kind == "change") && a.settings.on("keys.make")
+    if !offer && !make { return }
+    a.keys.shown.push(mark)
+    if a.keys.shown.len() > 200 { a.keys.shown.drop_front(100) }
+    a.keys.tab = t.id
+    a.keys.host = host.clone()
+    if make { suggest(mut a, longest); return }
+    let list = people(matching(a.keys.list, host))
+    let o = card(a, "offer")
+    o.raw("people", list)
+    pop(mut a, move o)
+}
+
+priv fn suggest(mut a: glasstide.app.App, longest: i64) needs { glasstide.app.Live } {
+    let want = a.settings.num("keys.length")
+    // A field with room for less than eight characters is no place for a password of ours.
+    if longest > 0 && longest < 8 { return }
+    a.keys.fresh = invent((if longest > 0 { std.num.min(want, longest) } else { want }).to_u64())
+    if a.keys.fresh.is_empty() { return }
+    let fresh = a.keys.fresh.clone()
+    let o = card(a, "make")
+    o.text("fresh", fresh)
+    pop(mut a, move o)
+}
+
+/// The person asked to fill in this page. A sign-in gets a password, anything else the details.
+pub fn fill(mut a: glasstide.app.App, tab: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(tab) else { return }
+    let id = if a.tabs[i].url.starts_with("http") { a.ask_page(tab, "K.signin()") } else { 0u64 }
+    if id == 0 { glasstide.you.fill(mut a, tab); return }
+    a.keys.tab = tab
+    a.keys.host = glasstide.addr.host_of(a.tabs[i].url)
+    a.keys.calls.insert(id, "ask")
+}
+
+/// Fills in the only login there is, or lets the person pick. The vault is open or gets opened first.
+priv fn choose(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.you.state != "open" { a.keys.want = "fill"; glasstide.you.open_for(mut a, "keys"); return }
+    let list = matching(a.keys.list, a.keys.host)
+    if list.len() == 0 { say(mut a, "I have no password for ${a.keys.host}."); return }
+    if list.len() == 1 { type_in(mut a, a.keys.tab, list[0].id); return }
+    let rows = people(list)
+    let o = card(a, "pick")
+    o.raw("people", rows)
+    pop(mut a, move o)
+}
+
+/// Types a login into a page, after checking once more that this is the site it belongs to.
+priv fn type_in(mut a: glasstide.app.App, tab: u64, id: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(tab) else { return }
+    let .Some(k) = a.keys.list.find_index({ l => l.id == id }) else { return }
+    let l = a.keys.list[k].clone()
+    let host = glasstide.addr.host_of(a.tabs[i].url)
+    if !fits(l.host, host) { return }
+    if glasstide.you.shady(a, i) {
+        a.alert("danger", "password", "I did not type your password", "This address looks like a fake of another site.", host)
+        return
+    }
+    if !safe(a.tabs[i].url) { say(mut a, "This page is not encrypted, so I will not type a password into it."); return }
+    glasstide.you.touch(mut a)
+    put_in(mut a, i, host, l.user, l.pass, "typed ${l.id}")
+}
+
+priv fn put_in(mut a: glasstide.app.App, i: u64, host: str, user: str, pass: str, why: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.new()
+    // The page checks the host again itself, because it may have moved on in the meantime.
+    o.text("host", host)
+    o.text("user", user)
+    o.text("pass", pass)
+    o.flag("fresh", why == "made")
+    let tab = a.tabs[i].id
+    let id = a.ask_page(tab, "K.login(${o.end()})")
+    if id == 0 { return }
+    a.tabs[i].yours = true
+    a.keys.calls.insert(id, why.clone())
+    if a.settings.on("guard.network") { glasstide.bridge.send(["filter", "typed", glasstide.app.n(tab), "password", pass.clone()]) }
+}
+
+/// A page answered one of our questions. Returns whether it was ours.
+pub fn page_answered(mut a: glasstide.app.App, tab: u64, id: u64, ok: bool, text: str) -> bool needs { glasstide.app.Live } {
+    let .Some(why) = a.keys.calls.get_cloned(id) else { return false }
+    let _ = a.keys.calls.remove(id)
+    let v = glasstide.json.flat(glasstide.json.get(glasstide.json.flat(glasstide.json.get(glasstide.json.flat(text), "result")), "value"))
+    let kind = glasstide.json.get(v, "kind")
+    if why == "worked" { if ok && v.contains("kind") { outcome(mut a, kind, glasstide.json.yes(v, "has")) }; return true }
+    let .Some(i) = a.at(tab) else { return true }
+    let host = glasstide.addr.host_of(a.tabs[i].url)
+    if why == "ask" {
+        if !ok || host != a.keys.host || a.you.state == "none" || a.you.state == "broken" { glasstide.you.fill(mut a, tab); return true }
+        if (kind == "new" || kind == "change") && !a.tabs[i].sealed && safe(a.tabs[i].url) && !glasstide.you.shady(a, i) { suggest(mut a, glasstide.json.int(v, "max")); return true }
+        if kind == "in" || (kind == "name" && known(a, host)) {
+            if known(a, host) { choose(mut a) } else { say(mut a, "I have no password for $host yet. Sign in once and I will offer to keep it.") }
+            return true
+        }
+        glasstide.you.fill(mut a, tab)
+        return true
+    }
+    if !ok || !(glasstide.json.yes(v, "user") || glasstide.json.yes(v, "pass")) {
+        if a.keys.step.0 != tab { say(mut a, "The page changed before I could fill it in. Try again.") }
+        return true
+    }
+    a.tabs[i].typed = true
+    if why == "made" {
+        // Kept right away: a password nobody has seen must not be lost when the page never says it was sent.
+        store(mut a, Login { host, user: glasstide.json.get(v, "name"), pass: a.keys.fresh.clone(), at: glasstide.app.wall_s() })
+        a.keys.fresh = ""
+        say(mut a, "Filled in and saved. You do not need to remember it.")
+        return true
+    }
+    if !glasstide.json.yes(v, "pass") && why.starts_with("typed ") { a.keys.step = (tab, std.num.parse_u64(why[6..why.len()]) ?? 0, glasstide.app.now_ms() + 120000) }
+    true
+}
+
+// ---- saving ----
+
+/// The person sent a sign-in, a sign-up or a password change.
+pub fn sent(mut a: glasstide.app.App, i: u64, m: Map<str, str>) needs { glasstide.app.Live } {
+    let t = a.tabs[i].clone()
+    let host = glasstide.addr.host_of(glasstide.json.get(m, "from"))
+    let user = glasstide.json.get(m, "user").trim()
+    let pass = glasstide.json.get(m, "pass")
+    if t.sealed || t.by_ai || !safe(t.url) || !safe(glasstide.json.get(m, "from")) || glasstide.you.shady(a, i) || !fits(host, glasstide.addr.host_of(t.url)) { return }
+    if pass.is_empty() { a.keys.named = (t.id, host, user); return }
+    if user.is_empty() && a.keys.named.0 == t.id && fits(a.keys.named.1, host) { user = a.keys.named.2.clone() }
+    if pass.len() > 500 || user.len() > 300 || !a.settings.on("keys.save") || a.keys.never.contains(host) || a.you.state == "broken" { return }
+    let change = glasstide.json.get(m, "kind") == "change"
+    if a.you.state == "open" {
+        let same = matching(a.keys.list, host)
+        // Someone changing a password is rarely asked for the name. With one login there is no doubt.
+        if user.is_empty() && change && same.len() == 1 { user = same[0].user.clone(); host = same[0].host.clone() }
+        for l in same {
+            if l.pass == pass && (l.user == user || user.is_empty()) { return }
+            // A made password was saved before its name was known.
+            if l.pass == pass && l.user.is_empty() { store(mut a, Login { host: l.host.clone(), user, pass, at: glasstide.app.wall_s() }); return }
+            if l.user == user { host = l.host.clone() }
+        }
+    } else if glasstide.json.yes(m, "ours") { return }
+    a.keys.wait = Pending { tab: t.id, host, user, pass, at: glasstide.app.now_ms() + 1500, change }
+}
+
+/// Asks to save only once the sign-in seems to have worked, so that a typo is not kept.
+priv fn outcome(mut a: glasstide.app.App, kind: str, has: bool) needs { glasstide.app.Live } {
+    if a.keys.wait.pass.is_empty() || a.keys.wait.shown { return }
+    let still = kind == "in" || kind == "name" || ((kind == "new" || kind == "change") && has)
+    if still { return }
+    ask_save(mut a)
+}
+
+priv fn ask_save(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    // Another card is open. This one waits its turn.
+    if !a.pop.is_empty() && a.pop != "alert" && a.pop != "peek" { return }
+    let w = Pending { tab: a.keys.wait.tab, host: a.keys.wait.host.clone(), user: a.keys.wait.user.clone(), pass: "", change: a.keys.wait.change }
+    a.keys.wait.shown = true
+    a.keys.host = w.host.clone()
+    let update = false
+    if a.you.state == "open" { for l in a.keys.list { if l.host == w.host && l.user == w.user { update = true } } }
+    else { update = a.keys.index.contains(mark(a, "${w.host}\n${w.user}")) }
+    let first = a.you.state == "none"
+    let o = card(a, "save")
+    o.text("user", w.user)
+    o.flag("update", update)
+    o.flag("first", first)
+    pop(mut a, move o)
+}
+
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let now = glasstide.app.now_ms()
+    if a.keys.wipe_at > 0 && now >= a.keys.wipe_at { a.keys.wipe_at = 0; glasstide.bridge.send(["copy_wipe"]) }
+    if !a.keys.wait.pass.is_empty() && !a.keys.wait.shown && now >= a.keys.wait.at {
+        a.keys.wait.tries += 1
+        a.keys.wait.at = now + 1500
+        if a.keys.wait.tries > 12 { a.keys.wait = Pending {}; return }
+        match a.at(a.keys.wait.tab) {
+            // Sign-in windows close by themselves when it worked.
+            .None => ask_save(mut a)
+            .Some(i) => if !a.tabs[i].loading { let id = a.ask_page(a.keys.wait.tab, "K.signin()"); if id > 0 { a.keys.calls.insert(id, "worked") } }
+        }
+    }
+    leaks_next(mut a)
+}
+
+pub fn wait_ms(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
+    let now = glasstide.app.now_ms()
+    let next: u64 = 20000
+    for t in [a.keys.wipe_at, if a.keys.wait.pass.is_empty() || a.keys.wait.shown { 0u64 } else { a.keys.wait.at }] { if t > 0 { next = std.num.min(next, if t > now { t - now + 1 } else { 1 }) } }
+    next.to_i64()
+}
+
+// ---- known leaks ----
+
+priv fn sha1(p: str) -> str { std.enc.hex_str_in(std.crypto.sha1(p), .Upper) }
+
+/// Asks Have I Been Pwned about the first five letters of each password's print. It answers with every
+/// print that starts so, and the comparing happens here: neither the password nor its print leaves.
+priv fn leaks(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    a.keys.failed = false
+    a.keys.queue = []
+    for l in a.keys.list { let p = sha1(l.pass)[0..5].clone(); if !a.keys.queue.contains(p) { a.keys.queue.push(p) } }
+    leaks_next(mut a)
+    tell(a)
+}
+
+priv fn leaks_next(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    while a.keys.checking < 4 && a.keys.queue.len() > 0 {
+        let p = try { a.keys.queue.pop()? } catch { NotFound => { return } }
+        a.keys.checking += 1
+        let _ = a.fetch("leaks:$p", "GET", "https://api.pwnedpasswords.com/range/$p", "Add-Padding: true\n", "")
+    }
+}
+
+pub fn leaks_heard(mut a: glasstide.app.App, prefix: str, ok: bool, text: str) needs { glasstide.app.Live } {
+    if a.keys.checking > 0 { a.keys.checking -= 1 }
+    if a.you.state != "open" { return }
+    if ok {
+        for l in mut a.keys.list { let p = sha1(l.pass); if p.starts_with(prefix) { l.leaks = leaked(text, p[5..p.len()].clone()) } }
+    } else { a.keys.failed = true; a.keys.queue = [] }
+    if a.keys.checking == 0 && a.keys.queue.len() == 0 { glasstide.you.save(a) }
+    tell(a)
+}
+
+/// How often a print is in the answer. Padding comes with a count of 0.
+pub fn leaked(text: str, rest: str) -> i64 {
+    for line in text.lines() { let p = line.trim().split(":"); if p.len() == 2 && p[0] == rest { return std.num.parse_i64(p[1]) ?? 0 } }
+    0
+}
+
+// ---- from our own pages ----
+
+/// Messages named `key_*`. Cards may use and save, only the page of passwords may show and change.
+pub fn from_page(mut a: glasstide.app.App, who: str, tab: u64, m: Map<str, str>) -> bool needs { glasstide.app.Live } {
+    let t = glasstide.json.get(m, "t")
+    if t != "keys" && !t.starts_with("key_") { return false }
+    let id = glasstide.json.int(m, "id").to_u64()
+    let mine = if a.at(tab) is .Some(i) { who.starts_with("tab:") && a.tabs[i].url.starts_with(HOME) } else { false }
+    let at = a.keys.list.find_index { l => l.id == id }
+    if who == "pop" {
+        match t {
+            "key_go" => { a.close_pop(); choose(mut a) }
+            "key_use" => { a.close_pop(); type_in(mut a, a.keys.tab, id) }
+            "key_make" => {
+                a.close_pop()
+                if a.at(a.keys.tab) is .Some(i) { let h = a.keys.host.clone(); if glasstide.addr.host_of(a.tabs[i].url) == h && !a.keys.fresh.is_empty() { let p = a.keys.fresh.clone(); put_in(mut a, i, h, "", p, "made") } }
+            }
+            "key_save" => {
+                a.close_pop()
+                let l = Login { host: a.keys.wait.host.clone(), user: a.keys.wait.user.clone(), pass: a.keys.wait.pass.clone(), at: glasstide.app.wall_s() }
+                a.keys.wait = Pending {}
+                if !l.pass.is_empty() { store(mut a, l) }
+            }
+            "key_never" => { a.close_pop(); if !a.keys.wait.host.is_empty() { a.keys.never.push(a.keys.wait.host.clone()); write(a) }; a.keys.wait = Pending {} }
+            "key_no" => { a.close_pop(); a.keys.wait = Pending {}; a.keys.fresh = "" }
+            _ => {}
+        }
+        return true
+    }
+    if t == "key_page" { a.close_pop(); glasstide.you.page_at(mut a, HOME); return true }
+    if !mine { return true }
+    if t == "keys" { tell(a); return true }
+    if t == "key_allow" { let h = glasstide.json.get(m, "host"); a.keys.never.retain { x => x != h }; write(a); tell(a); return true }
+    if a.you.state != "open" { return true }
+    glasstide.you.touch(mut a)
+    match t {
+        "key_show" => if at is .Some(k) {
+            let o = glasstide.json.Obj.of("key_shown")
+            o.num("id", id.to_i64())
+            o.text("value", if glasstide.json.yes(m, "before") { a.keys.list[k].was } else { a.keys.list[k].pass })
+            glasstide.app.to_page(who, o.end())
+        }
+        "key_copy" => if at is .Some(k) {
+            if glasstide.json.get(m, "what") == "user" { glasstide.bridge.send(["copy", a.keys.list[k].user.clone()]) }
+            else { glasstide.bridge.send(["copy_secret", a.keys.list[k].pass.clone()]); a.keys.wipe_at = glasstide.app.now_ms() + 60000 }
+        }
+        "key_invent" => { let o = glasstide.json.Obj.of("key_fresh"); o.text("value", invent(a.settings.num("keys.length").to_u64())); glasstide.app.to_page(who, o.end()) }
+        "key_set" => {
+            let host = host_from(glasstide.json.get(m, "host"))
+            let pass = glasstide.json.get(m, "pass")
+            let user = glasstide.json.get(m, "user").trim()
+            if host.is_empty() || (pass.is_empty() && at.is_none()) { return true }
+            if at is .Some(k) {
+                if !pass.is_empty() && pass != a.keys.list[k].pass { a.keys.list[k].was = a.keys.list[k].pass.clone(); a.keys.list[k].pass = pass; a.keys.list[k].leaks = -1; a.keys.list[k].at = glasstide.app.wall_s() }
+                a.keys.list[k].host = host
+                a.keys.list[k].user = user
+                a.keys.list[k].note = glasstide.json.get(m, "note").trim()
+            } else { let _ = put(mut a.keys.list, Login { host, user, pass, note: glasstide.json.get(m, "note").trim(), at: glasstide.app.wall_s() }) }
+            saved(mut a)
+        }
+        "key_forget" => { a.keys.list.retain { l => l.id != id }; saved(mut a) }
+        "key_leaks" => leaks(mut a)
+        "key_import" => {
+            let o = glasstide.json.Obj.of("key_imported")
+            match read_csv(glasstide.json.get(m, "text"), glasstide.app.wall_s()) {
+                .None => o.flag("bad", true)
+                .Some(rows) => {
+                    let r = take(mut a.keys.list, rows)
+                    o.num("added", r.0.to_i64())
+                    o.num("same", r.1.to_i64())
+                    o.num("kept", r.2.to_i64())
+                    if r.0 > 0 { saved(mut a) }
+                }
+            }
+            glasstide.app.to_page(who, o.end())
+        }
+        _ => {}
+    }
+    true
+}
+
+/// Adds an imported list. What is already here wins, because it is what this browser saw last.
+/// Returns how many were added, already here, and here with another password.
+pub fn take(mut list: Vec<Login>, rows: Vec<Login>) -> (u64, u64, u64) {
+    let out: (u64, u64, u64) = (0, 0, 0)
+    let have: Map<str, str> = Map.new()
+    for l in list { have.insert("${l.host}\n${l.user}", l.pass.clone()) }
+    let id = next_id(list)
+    for r in rows {
+        let k = "${r.host}\n${r.user}"
+        if have.get_cloned(k) is .Some(p) { if p == r.pass { out.1 += 1 } else { out.2 += 1 }; continue }
+        have.insert(k, r.pass.clone())
+        let n = r.clone()
+        n.id = id
+        id += 1
+        list.push(move n)
+        out.0 += 1
+    }
+    out
+}
+
+test "a password goes to its own site and nowhere else" {
+    assert fits("accounts.google.com", "accounts.google.com") && fits("www.bank.com", "login.bank.com") && fits("bank.com", "www.bank.com")
+    assert !fits("bank.com", "bank.com.evil.net") && !fits("bank.com", "evilbank.com") && !fits("bank.com", "bank.co") && !fits("", "") && !fits("bank.com", "")
+    assert !fits("me.github.io", "you.github.io") && !fits("a.co.uk", "b.co.uk") && !fits("one.myshopify.com", "two.myshopify.com")
+    assert fits("one.myshopify.com", "one.myshopify.com") && fits("192.168.1.1", "192.168.1.1") && !fits("192.168.1.1", "192.168.1.2") && !fits("com", "bank.com")
+    let l: Vec<Login> = [Login { id: 1, host: "bank.com", user: "a" }, Login { id: 2, host: "login.bank.com", user: "b" }, Login { id: 3, host: "other.com" }]
+    let m = matching(l, "login.bank.com")
+    assert m.len() == 2 && m[0].id == 2 && m[1].id == 1
+}
+
+test "saving adds, changes and completes" {
+    let l: Vec<Login> = []
+    assert put(mut l, Login { host: "a.com", user: "me", pass: "one" }) && !put(mut l, Login { host: "a.com", user: "me", pass: "one" })
+    assert put(mut l, Login { host: "a.com", user: "me", pass: "two" }) && l.len() == 1 && l[0].pass == "two" && l[0].was == "one"
+    assert put(mut l, Login { host: "a.com", user: "you", pass: "two" }) && l.len() == 2 && l[1].id == 2
+    assert put(mut l, Login { host: "b.com", pass: "made" }) && put(mut l, Login { host: "b.com", user: "me", pass: "made" }) && l.len() == 3 && l[2].user == "me"
+    assert !put(mut l, Login { host: "b.com", pass: "made" })
+}
+
+test "the vault keeps both, and older ones still open" {
+    let l: Vec<Login> = [Login { id: 4, host: "a.com", user: "\"me\"", pass: "p\\\"\u{E9}" }]
+    let .Some(x) = unpack(pack("[{\"key\":\"email\"}]", l)) else { assert false; return }
+    assert x.0 == "[{\"key\":\"email\"}]" && x.1.len() == 1 && x.1[0].pass == "p\\\"\u{E9}" && x.1[0].user == "\"me\"" && x.1[0].leaks == -1
+    let .Some(old) = unpack("[{\"key\":\"email\"}]") else { assert false; return }
+    assert old.0 == "[{\"key\":\"email\"}]" && old.1.len() == 0
+    assert unpack("{\"facts\":[]}").is_none() && unpack("").is_none() && unpack("{\"facts\":[],\"logins\":7}").is_none()
+}
+
+test "lists from other browsers" {
+    let chrome = "name,url,username,password,note\r\nbank,https://www.bank.com/login?x=1,me@x.com,\"a,\"\"b\"\"\nc\",\r\napp,android://hash@com.app/,me,pw,\r\nnone,https://e.com/,me,,\r\nplain,http://nas:5000/,admin,pw2,\"two\nlines\"\r\n"
+    let .Some(r) = read_csv(chrome, 5) else { assert false; return }
+    assert r.len() == 2 && r[0].host == "www.bank.com" && r[0].user == "me@x.com" && r[0].pass == "a,\"b\"\nc" && r[1].host == "nas" && r[1].note == "two\nlines"
+    let .Some(f) = read_csv("\u{FEFF}\"url\",\"username\",\"password\",\"httpRealm\"\n\"https://a.org\",\"u\",\"p\",\"\"", 0) else { assert false; return }
+    assert f.len() == 1 && f[0].host == "a.org" && f[0].pass == "p"
+    let .Some(b) = read_csv("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,,login,A,n,,0,a.org,u,p,", 0) else { assert false; return }
+    assert b.len() == 1 && b[0].host == "a.org" && b[0].user == "u" && b[0].note == "n"
+    assert read_csv("just some text", 0).is_none() && read_csv("", 0).is_none()
+    let l: Vec<Login> = [Login { id: 1, host: "a.org", user: "u", pass: "mine" }]
+    let t = take(mut l, f)
+    assert t.0 == 0 && t.2 == 1 && l[0].pass == "mine"
+    let t2 = take(mut l, r)
+    assert t2.0 == 2 && l.len() == 3 && l[2].id == 3
+}
+
+test "weak and strong" {
+    for p in ["short1!", "password123!", "Passw0rd", "11111111111111", "1234567890123", "aaaaaaaaaaaaaB1", "Welcome2026!", "abcdefghi"] { assert weak(p) }
+    for p in ["correct horse battery staple", "Tr0ub4dor&3xy", "k7-Hq_9mZr!v2WpT"] { assert !weak(p) }
+}
+
+test "made passwords" {
+    let r: Vec<u8> = []
+    for i in 0..256 { r.push(i.to_u8()) }
+    let p = from_bytes(r, 40)
+    assert p.len() == 40 && !p.contains("l") && !p.contains("0") && !p.contains("O")
+    assert from_bytes([255u8, 255u8], 1).is_empty() && rounded("aB3-") && !rounded("aB33")
+}
+
+test "leaks are found by the rest of the print" {
+    let p = sha1("password")
+    assert p == "5BAA61E4C9B93F3F0682250B6CF8331B7EE68FD8"
+    let text = "1D2DA4053E34E76F6576ED1DA63134B5E2A:2\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:52256179\r\n0018A45C4D1DEF81644B54AB7F969B88D65:0"
+    assert leaked(text, p[5..p.len()].clone()) == 52256179 && leaked(text, "0018A45C4D1DEF81644B54AB7F969B88D65") == 0 && leaked(text, "X") == 0
+}

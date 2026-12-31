@@ -64,7 +64,13 @@ pub fn all() -> Vec<Def> {
         more(number("ai.steps", "Assistant/Limits", "Check in with me after", "On long tasks it pauses and asks before it goes on.", "60", "5|200|5|steps")),
         more(words("ai.server", "Assistant/API key", "Server address", "Only used with an API key. Works with OpenAI and services compatible with its Responses API.", "text", "https://api.openai.com/v1")),
 
-        choice("you.learn", "Autofill/Forms", "Save what I type in forms", "Names, addresses and other answers, encrypted on this computer. Passwords, card security codes and one-time codes are never saved here.", "auto", "auto=Automatically|ask=Ask me each time|off=Never"),
+        toggle("keys.save", "Passwords/Saving and signing in", "Offer to save passwords", "Lume asks after you sign in. Nothing is saved until you say yes.", true),
+        toggle("keys.offer", "Passwords/Saving and signing in", "Offer to sign me in", "You can also press Ctrl+Shift+F on any sign-in page.", true),
+        toggle("keys.make", "Passwords/New passwords", "Suggest strong passwords", "When a website asks for a new password.", true),
+        number("keys.length", "Passwords/New passwords", "Length of new passwords", "Longer is safer.", "20", "12|40|1|characters"),
+        toggle("guard.password", "Passwords/Safety", "Warn me when I reuse a password", "Your passwords are never stored for this, only a scrambled fingerprint on this computer.", true),
+
+        choice("you.learn", "Autofill/Forms", "Save what I type in forms", "Names, addresses and other answers, encrypted on this computer. Card security codes and one-time codes are never saved.", "auto", "auto=Automatically|ask=Ask me each time|off=Never"),
         toggle("you.offer", "Autofill/Forms", "Offer to fill in forms", "You can also press Ctrl+Shift+F on any form.", true),
         number("you.stay", "Autofill/Forms", "Lock my details after", "", "5", "1|60|1|minutes"),
 
@@ -86,8 +92,7 @@ pub fn all() -> Vec<Def> {
         toggle("shield.popups", "Security/Pop-ups and fake buttons", "Block pop-ups and redirects", "Sign-in and payment windows still open.", true),
         toggle("shield.strict", "Security/Pop-ups and fake buttons", "Block buttons that open unexpected sites", "You can still choose to open the site.", true),
         toggle("shield.fakes", "Security/Pop-ups and fake buttons", "Block fake download buttons", "Marks ads that look like a download or play button, and stops them from opening.", true),
-        toggle("guard.files", "Security/Downloads and passwords", "Check downloads for danger", "Holds back programs that pretend to be something else.", true),
-        toggle("guard.password", "Security/Downloads and passwords", "Warn me when I reuse a password", "Your passwords are never stored for this, only a scrambled fingerprint on this computer.", true),
+        toggle("guard.files", "Security/Downloads", "Check downloads for danger", "Holds back programs that pretend to be something else.", true),
         toggle("voice.on", "Security/Spoken alerts", "Speak warnings out loud", "", true),
         when("voice.on=true", choice("voice.level", "Security/Spoken alerts", "Speak about", "", "warnings", "danger=Serious dangers only|warnings=Dangers and warnings|all=Everything Lume notices")),
         number("voice.rate", "Security/Spoken alerts", "Speaking speed", "", "0", "-5|8|1|"),

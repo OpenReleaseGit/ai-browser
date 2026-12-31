@@ -1392,7 +1392,10 @@ void Run(Msg m) {
       void OnFileDialogDismissed(const std::vector<CefString>& paths) override { if (!paths.empty()) Emit({"folder", paths[0].ToString()}); }
       IMPLEMENT_REFCOUNTING(Picked);
     };
-    if (b) b->GetHost()->RunFileDialog(FILE_DIALOG_OPEN_FOLDER, "Choose where to save files", arg(2), {}, new Picked);
+    if (!b || !g.window) return;
+    void* owner = reinterpret_cast<void*>(g.window->GetWindowHandle());
+    if (PickFolder(owner, "Choose where to save files", arg(2), [](const string& path) { Emit({"folder", path}); })) return;
+    b->GetHost()->RunFileDialog(FILE_DIALOG_OPEN_FOLDER, "Choose where to save files", arg(2), {}, new Picked);
   } else if (c == "print") { if (b) b->GetHost()->Print();
   } else if (c == "devtools") {  // tab, "toggle", "open" or "close", panel to show
     int id = static_cast<int>(N(arg(1)));
@@ -1525,6 +1528,8 @@ void Run(Msg m) {
   } else if (c == "speak") { Speak(arg(1), static_cast<int>(N(arg(2))), static_cast<int>(N(arg(3))));
   } else if (c == "hush") { Hush();
   } else if (c == "copy") { CopyText(arg(1));
+  } else if (c == "copy_secret") { CopySecret(arg(1));
+  } else if (c == "copy_wipe") { WipeSecret();
   } else if (c == "reveal") { OpenInFiles(arg(1));
   } else if (c == "chrome_page") {  // chrome://extensions and friends need Chromium's own window
     CefWindowInfo wi;

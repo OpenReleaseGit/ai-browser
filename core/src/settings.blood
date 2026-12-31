@@ -2,9 +2,13 @@
 /// setting added here appears everywhere at once.
 namespace glasstide.settings
 
-/// `kind` is `toggle`, `choice`, `text`, `lines` or `number`. `options` holds `value=Label` pairs
-/// split by `|` for a choice, and `min|max|step|unit` for a number.
-pub struct Def { pub key: str, pub group: str, pub label: str, pub help: str, pub kind: str, pub start: str, pub options: str = "" }
+/// `kind` is `toggle`, `choice`, `number`, `text`, `folder`, `lines` for free text, or a list with one
+/// entry per line: `site`, `link` or `name`. `options` holds `value=Label` pairs split by `|` for a
+/// choice, and `min|max|step|unit` for a number. `group` is `Page/Heading`; a page nobody has heard
+/// of gets its own entry in the menu. `more` goes under Advanced. `when`, as `key=value`, is what
+/// another setting must be for this one to matter; the page leaves it out otherwise.
+/// Labels and help are read by customers: say what it does for them, not how it works.
+pub struct Def { pub key: str, pub group: str, pub label: str, pub help: str, pub kind: str, pub start: str, pub options: str = "", pub more: bool = false, pub when: str = "" }
 
 priv fn toggle(key: str, group: str, label: str, help: str, on: bool) -> Def {
     Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: "toggle", start: if on { "true" } else { "false" } }
@@ -19,99 +23,107 @@ priv fn words(key: str, group: str, label: str, help: str, kind: str, start: str
     Def { key: key.clone(), group: group.clone(), label: label.clone(), help: help.clone(), kind: kind.clone(), start: start.clone() }
 }
 
+priv fn copy(d: Def, more: bool, when: str) -> Def {
+    Def { key: d.key.clone(), group: d.group.clone(), label: d.label.clone(), help: d.help.clone(), kind: d.kind.clone(), start: d.start.clone(), options: d.options.clone(), more, when: when.clone() }
+}
+priv fn more(d: Def) -> Def { copy(d, true, d.when) }
+priv fn when(rule: str, d: Def) -> Def { copy(d, d.more, rule) }
+
 pub fn all() -> Vec<Def> {
     [
-        choice("look.theme", "Appearance", "Theme", "Settings and other Lume pages. The strip is always dark.", "dark", "system=Match the computer|light=Light|dark=Dark"),
-        choice("look.accent", "Appearance", "Accent color", "", "ice", "ice=Ice|ember=Ember|green=Green|violet=Violet|white=White"),
-        choice("look.art", "Appearance", "Horizon", "The light on the new tab page.", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
-        toggle("look.bookmarks", "Appearance", "Show a bookmarks row", "", false),
-        toggle("look.home", "Appearance", "Show the home button", "", false),
-        toggle("look.motion", "Appearance", "Animations", "Turn off for a still interface.", true),
-        toggle("look.greeting", "Appearance", "Show the date and time on the new tab page", "", true),
+        choice("start.open", "General/When Lume opens", "Start with", "", "restore", "restore=My tabs from last time|new=A new tab|home=My home page"),
+        words("start.home", "General/When Lume opens", "Home page", "", "text", "https://www.google.com/"),
 
-        choice("start.open", "On startup", "Open with", "", "restore", "restore=The tabs from last time|new=A new tab|home=The home page"),
-        words("start.home", "On startup", "Home page", "", "text", "https://www.google.com/"),
+        choice("search.engine", "General/Search", "Search engine", "Used when you search from the address bar.", "google", "google=Google|bing=Bing|duckduckgo=DuckDuckGo|custom=Another one"),
+        when("search.engine=custom", words("search.custom", "General/Search", "Address of your search engine", "Put %s where your search words should go, like https://example.com/search?q=%s", "text", "")),
+        toggle("search.suggest", "General/Search", "Suggestions as you type", "Sends what you type in the address bar to Google. When off, suggestions come only from this computer.", true),
 
-        choice("search.engine", "Search", "Search engine", "", "google", "google=Google|bing=Bing|duckduckgo=DuckDuckGo|custom=Custom"),
-        words("search.custom", "Search", "Custom search address", "Put %s where the words go. Used when the engine is Custom.", "text", ""),
-        toggle("search.suggest", "Search", "Suggestions while typing", "Sends what you type in the address bar to Google. Off: suggestions come only from this computer.", true),
+        words("files.folder", "General/Downloads", "Save files in", "", "folder", ""),
+        toggle("files.ask", "General/Downloads", "Ask where to save each file", "", false),
 
-        toggle("speed.freeze", "Speed and memory", "Pause background tabs", "Tabs you are not looking at stop using the processor after a minute. Music, calls and the sites below keep running.", true),
-        number("speed.sleep", "Speed and memory", "Put tabs to sleep after", "A sleeping tab gives its memory back and reloads when you open it. 0 turns this off.", "30", "0|240|5|minutes"),
-        words("speed.awake", "Speed and memory", "Sites that always stay awake", "One site per line.", "lines", "mail.google.com\nmeet.google.com\nchat.google.com\ncalendar.google.com\nvoice.google.com\nmessages.google.com\nmusic.youtube.com"),
+        more(choice("dev.dock", "General/Developer tools", "Show developer tools", "For people who build websites. F12 opens and closes them.", "right", "right=Beside the page|bottom=Below the page|window=In their own window")),
+        more(number("dev.size", "General/Developer tools", "Developer tools size", "You can also drag their edge.", "520", "260|1400|10|pixels")),
 
-        toggle("shield.on", "Shield", "Block ads and trackers", "Google's own apps are never filtered.", true),
-        toggle("shield.ads", "Shield", "Ads", "", true),
-        toggle("shield.trackers", "Shield", "Trackers", "", true),
-        toggle("shield.https", "Shield", "Always use secure connections", "", true),
-        toggle("shield.strip", "Shield", "Remove tracking tags from links", "", true),
-        toggle("shield.signal", "Shield", "Tell sites not to sell or share my data", "Sends the Global Privacy Control signal.", true),
-        toggle("shield.popups", "Shield", "Block pop-ups and detours", "Stops windows and ad pages a click was not meant for before anything is loaded, and lifts invisible covers off the page. Sign-in and payment windows still open.", true),
-        toggle("shield.strict", "Shield", "Only open other sites I clicked a link to", "A button that opens a site it did not name is stopped too. A card lets you open it anyway.", true),
-        toggle("shield.fakes", "Shield", "Block fake download buttons", "Marks ads dressed up as a download or play button. A click on one opens nothing.", true),
-        words("shield.rules", "Shield", "My blocked sites", "One domain per line. EasyList domain rules work too.", "lines", ""),
-        words("shield.lists", "Shield", "Filter list addresses", "Downloaded once a day.", "lines", "https://easylist.to/easylist/easylist.txt\nhttps://easylist.to/easylist/easyprivacy.txt\nhttps://urlhaus.abuse.ch/downloads/hostfile/"),
+        choice("look.theme", "Appearance/Colors", "Theme", "For settings and other Lume pages. The top bar is always dark.", "dark", "light=Light|dark=Dark|system=Same as Windows"),
+        choice("look.accent", "Appearance/Colors", "Accent color", "", "ice", "ice=Ice|ember=Ember|green=Green|violet=Violet|white=White"),
+        toggle("look.motion", "Appearance/Colors", "Animations", "", true),
+        choice("look.art", "Appearance/New tab page", "Background", "", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
+        toggle("look.greeting", "Appearance/New tab page", "Show the date and time", "", true),
+        toggle("look.home", "Appearance/Top bar", "Show the home button", "", false),
+        toggle("look.bookmarks", "Appearance/Top bar", "Show my bookmarks below the top bar", "", false),
 
-        choice("mask.when", "Mask", "Wear a mask", "A masked tab hides your network address and machine, and forgets everything when it closes. Signing in to a site still tells it who you are.", "list", "list=On the sites below|all=Everywhere, except the sites I leave out"),
-        words("mask.sites", "Mask", "Always masked", "One site per line. They open in a masked tab by themselves, even from a link.", "lines", ""),
-        words("mask.except", "Mask", "Never masked", "Used with Everywhere. These keep your sign-ins.", "lines", "accounts.google.com\nmyaccount.google.com\nmail.google.com\ndocs.google.com\ndrive.google.com\ncalendar.google.com\nmeet.google.com\nchat.google.com\nauth.openai.com\nchatgpt.com"),
-        choice("mask.route", "Mask", "Hide my network address with", "Tor is free, built in and slower, and some sites turn it away. A proxy can be one that your VPN service gives you.", "tor", "tor=Tor|proxy=My own proxy|none=Nothing, I use a VPN for the whole computer"),
-        words("mask.proxy", "Mask", "Proxy address", "Like socks5://127.0.0.1:1080 or http://proxy.example:8080. Proxies that ask for a password do not work yet.", "text", ""),
-        choice("mask.place", "Mask", "Appear to be in", "Sets the location, time zone and, with Tor, the country you come out in. Nowhere in particular hides you best.", "none", glasstide.mask.PLACES),
-        words("mask.spot", "Mask", "Exact spot", "Latitude and longitude, like 48.8584, 2.2945. For testing sites that use your location.", "text", ""),
-        choice("mask.language", "Mask", "Language sites see", "", "en", "en=English (United States), the most common|place=The language of the place"),
-        choice("mask.machine", "Mask", "Appear to use", "", "windows", "windows=An ordinary Windows computer|mac=A Mac"),
-        toggle("mask.blur", "Mask", "Blur fingerprints", "Changes drawings and sounds that sites use to recognize this computer, too little to notice.", true),
-        toggle("mask.onion", "Mask", "Use Reddit's address inside Tor", "Reddit often turns away visitors it cannot place. Its own Tor address is made for them.", true),
+        toggle("ai.on", "Assistant/Your assistant", "Use the assistant", "When off, its button and all AI features are hidden.", true),
+        words("ai.model", "Assistant/Your assistant", "ChatGPT model", "Smarter models can take longer to answer.", "text", "gpt-6.2-sol"),
+        words("ai.extra", "Assistant/Your assistant", "Personal instructions", "Anything it should always know, or how you like your answers.", "lines", ""),
+        toggle("voice.assistant", "Assistant/Your assistant", "Read answers out loud", "Needs spoken warnings, under Security.", false),
+        choice("ai.freedom", "Assistant/What it can do", "Working on websites", "It always asks before it pays, sends or deletes anything, and it never types your passwords.", "risky", "all=Ask me before every action|risky=Ask me before risky actions|read=Only read, never act"),
+        toggle("ai.terms", "Assistant/What it can do", "Offer to explain terms and privacy policies", "Nothing is sent to OpenAI until you say yes.", true),
+        toggle("ai.history", "Assistant/What it can do", "Search my browsing history", "", true),
+        toggle("ai.files", "Assistant/What it can do", "Read files I downloaded", "", true),
+        toggle("ai.redact", "Assistant/What it can do", "Hide private numbers and keys", "Card numbers and secret keys are removed on this computer before anything is sent to OpenAI.", true),
+        more(number("ai.steps", "Assistant/Limits", "Check in with me after", "On long tasks it pauses and asks before it goes on.", "60", "5|200|5|steps")),
+        more(words("ai.server", "Assistant/API key", "Server address", "Only used with an API key. Works with OpenAI and services compatible with its Responses API.", "text", "https://api.openai.com/v1")),
 
-        toggle("guard.sites", "Threat monitor", "Stop look-alike sites", "Checks every address for misspelled and disguised names before it loads. Works offline.", true),
-        toggle("guard.clipboard", "Threat monitor", "Stop pages that plant commands", "Blocks a page from copying a harmful command for you to paste.", true),
-        toggle("guard.password", "Threat monitor", "Warn when a password is reused", "Warns when a password you use on one site is typed on another. Only a short scrambled print is kept, on this computer.", true),
-        toggle("guard.files", "Threat monitor", "Inspect downloads", "Opens every file you download and looks inside: archives, programs, documents and scripts. Dangerous ones are held back. Files never leave this computer.", true),
-        toggle("guard.windows", "Threat monitor", "Ask this computer's antivirus too", "A second opinion on each download from Windows' own protection, or the antivirus you installed.", true),
-        toggle("guard.scares", "Threat monitor", "Close fake virus warnings", "Closes pages that fill the screen or blare, claim your computer is infected and give a number to call.", true),
-        toggle("guard.malware", "Threat monitor", "Block known malware and mining sites", "", true),
+        toggle("keys.save", "Passwords/Saving and signing in", "Offer to save passwords", "Lume asks after you sign in. Nothing is saved until you say yes.", true),
+        toggle("keys.offer", "Passwords/Saving and signing in", "Offer to sign me in", "You can also press Ctrl+Shift+F on any sign-in page.", true),
+        toggle("keys.make", "Passwords/New passwords", "Suggest strong passwords", "When a website asks for a new password.", true),
+        number("keys.length", "Passwords/New passwords", "Length of new passwords", "Longer is safer.", "20", "12|40|1|characters"),
+        toggle("guard.password", "Passwords/Safety", "Warn me when I reuse a password", "Your passwords are never stored for this, only a scrambled fingerprint on this computer.", true),
 
-        toggle("guard.network", "Threat monitor", "Watch network activity", "Follows what each page sends and fetches. Warns when a password or card number you typed goes to another site, when a page searches your home network, and cuts off look-alike servers. Nothing leaves this computer.", true),
+        choice("you.learn", "Autofill/Forms", "Save what I type in forms", "Names, addresses and other answers, encrypted on this computer. Card security codes and one-time codes are never saved.", "auto", "auto=Automatically|ask=Ask me each time|off=Never"),
+        toggle("you.offer", "Autofill/Forms", "Offer to fill in forms", "You can also press Ctrl+Shift+F on any form.", true),
+        number("you.stay", "Autofill/Forms", "Lock my details after", "", "5", "1|60|1|minutes"),
 
-        toggle("voice.on", "Voice", "Speak warnings out loud", "", true),
-        choice("voice.level", "Voice", "Speak about", "", "warnings", "danger=Dangers only|warnings=Dangers and warnings|all=Everything the monitor notices"),
-        number("voice.rate", "Voice", "Speed", "", "0", "-5|8|1|"),
-        number("voice.volume", "Voice", "Volume", "", "90", "10|100|5|%"),
-        toggle("voice.assistant", "Voice", "Read the assistant's answers out loud", "", false),
+        toggle("shield.on", "Privacy/Ads and tracking", "Block ads and trackers", "Google's own apps are never affected.", true),
+        when("shield.on=true", toggle("shield.ads", "Privacy/Ads and tracking", "Block ads", "", true)),
+        when("shield.on=true", toggle("shield.trackers", "Privacy/Ads and tracking", "Block trackers", "Stops companies from following you between websites.", true)),
+        toggle("shield.strip", "Privacy/Ads and tracking", "Remove tracking from links", "", true),
+        toggle("shield.signal", "Privacy/Ads and tracking", "Ask websites not to sell or share my data", "Some places require websites to respect this.", true),
+        when("shield.on=true", words("shield.rules", "Privacy/Ads and tracking", "Also block content from", "Other websites cannot load anything from these. You can still visit them yourself.", "site", "")),
+        toggle("private.history", "Privacy/Browsing data", "Save my browsing history", "", true),
+        toggle("private.clear", "Privacy/Browsing data", "Clear cookies and history when I quit", "You will need to sign in to websites again.", false),
+        more(words("shield.lists", "Privacy/Blocklists", "Blocklists", "Lists of ads, trackers and dangerous sites. Updated once a day.", "link", "https://easylist.to/easylist/easylist.txt\nhttps://easylist.to/easylist/easyprivacy.txt\nhttps://urlhaus.abuse.ch/downloads/hostfile/")),
 
-        choice("you.learn", "Your details", "Remember what I type in forms", "Names, addresses and any other field, encrypted on this computer. Never passwords, card security codes or one-time codes, and never in a sealed tab.", "auto", "auto=By itself|ask=Ask me each time|off=Do not"),
-        toggle("you.offer", "Your details", "Offer to fill in forms", "Shows a small card when a form asks for something I know. Ctrl+Shift+F fills in a form at any time.", true),
-        number("you.stay", "Your details", "Lock again after", "", "5", "1|60|1|minutes"),
+        toggle("guard.sites", "Security/Dangerous websites", "Block fake websites", "Catches misspelled and disguised addresses before they open.", true),
+        toggle("guard.malware", "Security/Dangerous websites", "Block websites known to be harmful", "Includes sites that spread malware or secretly use your computer to mine cryptocurrency.", true),
+        toggle("guard.network", "Security/Dangerous websites", "Watch for suspicious activity", "Warns you if a page sends your password or card number to another site, or looks for devices on your home network.", true),
+        toggle("guard.clipboard", "Security/Dangerous websites", "Block harmful copy and paste", "Stops pages from tricking you into pasting a dangerous command.", true),
+        toggle("guard.scares", "Security/Dangerous websites", "Close fake virus warnings", "Closes pages that take over your screen, claim your computer is infected and give you a number to call.", true),
+        toggle("shield.https", "Security/Dangerous websites", "Always use secure connections", "", true),
+        toggle("shield.popups", "Security/Pop-ups and fake buttons", "Block pop-ups and redirects", "Sign-in and payment windows still open.", true),
+        toggle("shield.strict", "Security/Pop-ups and fake buttons", "Block buttons that open unexpected sites", "You can still choose to open the site.", true),
+        toggle("shield.fakes", "Security/Pop-ups and fake buttons", "Block fake download buttons", "Marks ads that look like a download or play button, and stops them from opening.", true),
+        toggle("guard.files", "Security/Downloads", "Check downloads for danger", "Looks inside every file you download and holds back dangerous ones. Your files never leave this computer.", true),
+        when("guard.files=true", toggle("guard.windows", "Security/Downloads", "Also ask Windows' own antivirus", "Or the antivirus you installed, as a second opinion.", true)),
+        toggle("voice.on", "Security/Spoken alerts", "Speak warnings out loud", "", true),
+        when("voice.on=true", choice("voice.level", "Security/Spoken alerts", "Speak about", "", "warnings", "danger=Serious dangers only|warnings=Dangers and warnings|all=Everything Lume notices")),
+        number("voice.rate", "Security/Spoken alerts", "Speaking speed", "", "0", "-5|8|1|"),
+        number("voice.volume", "Security/Spoken alerts", "Volume", "", "90", "10|100|5|%"),
 
-        toggle("ai.on", "Assistant", "Assistant", "Off removes the button and every AI feature.", true),
-        words("ai.model", "Assistant", "Model", "The ChatGPT model the assistant uses.", "text", "gpt-6.2-sol"),
-        words("ai.server", "Assistant", "Server address", "Only for an API key: OpenAI, or another server that speaks its Responses API.", "text", "https://api.openai.com/v1"),
-        choice("ai.freedom", "Assistant", "What it may do by itself", "It always asks before paying, sending or deleting, and never types passwords.", "risky", "all=Ask before every action|risky=Ask before risky actions|read=Only read, never act"),
-        toggle("ai.terms", "Assistant", "Offer to read terms and policies", "When a page shows terms of service, a privacy policy or a sign-up that links to them. Nothing is sent to OpenAI until you say yes.", true),
-        toggle("ai.redact", "Assistant", "Hide secrets before sending", "Card numbers, keys and tokens are removed on this computer before anything goes to OpenAI.", true),
-        toggle("ai.history", "Assistant", "May search my history", "", true),
-        toggle("ai.files", "Assistant", "May read files I downloaded", "", true),
-        number("ai.steps", "Assistant", "Most steps per request", "It stops there and asks before going on.", "60", "5|200|5|steps"),
-        words("ai.extra", "Assistant", "Always tell it", "Anything it should know or how it should answer.", "lines", ""),
+        choice("mask.when", "Masked tabs/When to use them", "Open websites in a masked tab", "A masked tab hides your location and computer from websites, and forgets everything when you close it. If you sign in, the site still knows it is you.", "list", "list=Only the sites I choose|all=Every site, with exceptions"),
+        words("mask.sites", "Masked tabs/When to use them", "Always masked", "These open in a masked tab automatically, even from a link.", "site", ""),
+        when("mask.when=all", words("mask.except", "Masked tabs/When to use them", "Never masked", "You stay signed in to these.", "site", "accounts.google.com\nmyaccount.google.com\nmail.google.com\ndocs.google.com\ndrive.google.com\ncalendar.google.com\nmeet.google.com\nchat.google.com\nauth.openai.com\nchatgpt.com")),
+        choice("mask.route", "Masked tabs/What websites see", "Hide my internet address with", "Tor is free and built in. It is slower, and some websites refuse it.", "tor", "tor=Tor|proxy=My own proxy|none=Nothing, I already use a VPN"),
+        when("mask.route=proxy", words("mask.proxy", "Masked tabs/What websites see", "Proxy address", "Your VPN or proxy service can give you this, like socks5://127.0.0.1:1080. Proxies that need a password are not supported yet.", "text", "")),
+        choice("mask.place", "Masked tabs/What websites see", "Appear to be in", "Nowhere in particular hides you best.", "none", glasstide.mask.PLACES),
+        choice("mask.machine", "Masked tabs/What websites see", "Appear to use", "", "windows", "windows=A Windows PC|mac=A Mac"),
+        choice("mask.language", "Masked tabs/What websites see", "Appear to speak", "English is the most common, so it hides you best.", "en", "en=English (United States)|place=The language of the place"),
+        toggle("mask.blur", "Masked tabs/What websites see", "Make this computer harder to recognize", "Slightly changes hidden details that websites use to identify you.", true),
+        more(toggle("mask.onion", "Masked tabs/Fine tuning", "Use Reddit's private address", "Reddit often blocks Tor visitors. This uses the address Reddit made for them.", true)),
+        more(words("mask.spot", "Masked tabs/Fine tuning", "Exact location", "Latitude and longitude, like 48.8584, 2.2945.", "text", "")),
 
-        toggle("shop.on", "Shopping", "Shopping", "Shows a shopping button on product pages and watches the products you pick. Off stops every check.", true),
-        number("shop.every", "Shopping", "Check watched products every", "Only while the browser is open, one page at a time.", "30", "15|720|15|minutes"),
-        toggle("shop.voice", "Shopping", "Say it out loud when something is back or cheaper", "Needs spoken warnings to be on.", true),
-        words("shop.place", "Shopping", "Where I shop", "A country, city or postal code for comparing delivery costs. It is sent to OpenAI when you ask for the cheapest place.", "text", ""),
-        words("shop.skip", "Shopping", "Stores to leave out", "One per line.", "lines", ""),
+        toggle("shop.on", "Shopping/Shopping", "Shopping helper", "Shows a button on product pages and watches the products you pick.", true),
+        when("shop.on=true", number("shop.every", "Shopping/Shopping", "Check my products every", "Only while Lume is open.", "30", "15|720|15|minutes")),
+        when("shop.on=true", toggle("shop.voice", "Shopping/Shopping", "Tell me out loud about price drops and restocks", "Needs spoken warnings, under Security.", true)),
+        words("shop.place", "Shopping/Finding the best price", "Where I shop", "Your country, city or postal code, to compare delivery costs. Sent to OpenAI when you ask for the best price.", "text", ""),
+        words("shop.skip", "Shopping/Finding the best price", "Stores to leave out", "", "name", ""),
 
-        words("files.folder", "Downloads", "Save files to", "Empty means the computer's Downloads folder.", "text", ""),
-        toggle("files.ask", "Downloads", "Ask where to save each file", "", false),
+        toggle("speed.freeze", "Performance/Tabs in the background", "Pause tabs I am not using", "Saves battery and keeps your computer fast. Music and calls keep going.", true),
+        number("speed.sleep", "Performance/Tabs in the background", "Put unused tabs to sleep after", "Frees up memory. A sleeping tab reloads when you open it.", "30", "0|240|5|minutes"),
+        words("speed.awake", "Performance/Tabs in the background", "Always keep active", "These sites are never paused or put to sleep.", "site", "mail.google.com\nmeet.google.com\nchat.google.com\ncalendar.google.com\nvoice.google.com\nmessages.google.com\nmusic.youtube.com"),
 
-        choice("dev.dock", "Developer tools", "Open them", "F12 opens and closes them.", "right", "right=Beside the page|bottom=Under the page|window=In their own window"),
-        number("dev.size", "Developer tools", "Room they take", "You can also drag their top bar.", "520", "260|1400|10|pixels"),
-
-        toggle("update.auto", "Updates", "Update by itself", "Downloads new versions in the background and installs them when you quit. Every download must match its published SHA-256.", true),
-        number("update.every", "Updates", "Check every", "", "1", "1|24|1|hours"),
-
-        toggle("private.history", "Privacy", "Remember the pages I visit", "", true),
-        toggle("private.clear", "Privacy", "Clear cookies and history when I quit", "", false),
+        toggle("update.auto", "About Lume/Updates", "Update automatically", "Updates are checked for safety, then installed when you close Lume.", true),
+        more(number("update.every", "About Lume/Updates", "Check for updates every", "", "1", "1|24|1|hours")),
     ]
 }
 
@@ -161,11 +173,15 @@ pub fn Store.describe(s: Store) -> str {
     for d in all() {
         let o = glasstide.json.Obj.new()
         o.text("key", d.key)
-        o.text("group", d.group)
+        let at = d.group.split("/")
+        o.text("group", at[0])
+        o.text("part", if at.len() > 1 { at[1].clone() } else { "" })
         o.text("label", d.label)
         o.text("help", d.help)
         o.text("kind", d.kind)
         o.text("options", d.options)
+        if d.more { o.flag("more", true) }
+        if !d.when.is_empty() { o.text("when", d.when) }
         o.text("value", s.get(d.key))
         rows.push(o.end())
     }
@@ -186,4 +202,13 @@ test "settings keep only values that make sense" {
 test "every key is unique" {
     let seen: Set<str> = Set.new()
     for d in all() { assert seen.insert(d.key.clone()) }
+}
+
+test "a setting that depends on another names a real one and a value it takes" {
+    let s = Store.load("{}")
+    for d in all() {
+        if d.when.is_empty() { continue }
+        let p = d.when.split("=")
+        assert p.len() == 2 && s.set(p[0], p[1])
+    }
 }

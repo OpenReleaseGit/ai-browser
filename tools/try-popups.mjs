@@ -109,7 +109,7 @@ async function visit(at, host, ok) {
     const click = async () => { for (const [type, ms] of [...(at === '/slowframe' ? [] : [['mouseMoved', 40]]), ['mousePressed', 60], ['mouseReleased', 0]]) { await page.call('Input.dispatchMouseEvent', { type, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, ...spot }); await wait(ms); } };
     const look = async () => {
       const now = await tabs();
-      return { now: now.map((x) => x.url), extra: now.filter((x) => !mine.some((m) => m.id === x.id)).map((x) => x.url), ad: touched > 0, store: hits.some((x) => x.startsWith('store')), file: have() > had, title: await page.run('document.title'), card: await pop.run(`document.querySelector('#in').innerText.replace(/\\s+/g, ' ')`) };
+      return { now: now.map((x) => x.url), extra: now.filter((x) => !mine.some((m) => m.id === x.id)).map((x) => x.url), ad: touched > 0, store: hits.some((x) => x.startsWith('store')), hits, file: have() > had, title: await page.run('document.title'), card: await pop.run(`document.querySelector('#in').innerText.replace(/\\s+/g, ' ')`) };
     };
     await click();
     // Good news may take a moment. Bad news needs one to show up, so there is always a wait.

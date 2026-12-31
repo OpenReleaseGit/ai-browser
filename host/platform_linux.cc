@@ -74,6 +74,18 @@ void Speak(const std::string& text, int rate, int volume) {
 void CopyText(const std::string& text) {
   if (FILE* f = popen("xclip -selection clipboard 2>/dev/null", "w")) { fwrite(text.data(), 1, text.size(), f); pclose(f); }
 }
+static std::string secret;
+void CopySecret(const std::string& text) { CopyText(secret = text); }
+void WipeSecret() {
+  std::string now;
+  if (FILE* f = popen("xclip -selection clipboard -o 2>/dev/null", "r")) {
+    char b[600];
+    now.assign(b, fread(b, 1, sizeof b, f));
+    pclose(f);
+  }
+  if (!secret.empty() && now == secret) CopyText("");
+  secret.clear();
+}
 void OpenInFiles(const std::string& path) {
   auto dir = std::filesystem::path(path).parent_path().string();
   std::thread([dir] { if (pid_t p = Start({"xdg-open", dir})) waitpid(p, nullptr, 0); }).detach();
@@ -95,6 +107,7 @@ void StopTor() {
   if (tor > 0) { kill(tor, SIGTERM); for (int i = 0; i < 150 && kill(tor, 0) == 0; i++) usleep(20000); }  // it holds its folder until it is gone
   tor = 0;
 }
+bool PickFolder(void*, const std::string&, const std::string&, std::function<void(const std::string&)>) { return false; }
 void OpenSystemPage(const std::string&) {}
 // No key store is guaranteed on Linux: the core keeps the file readable by its owner only.
 int64_t Protect(int32_t, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {

@@ -80,6 +80,9 @@ jobs:
           try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop; Start-Sleep 8 } catch { Write-Host $_ }
           $on = try { (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { Write-Host $_; $false }
           Write-Host "antivirus on: $on"
+          Set-Content build\obj\sample.txt ("AMSI Test Sample: " + "7e72c3ce-861b-4339-" + "8740-0ac1484c1386") -NoNewline
+          build\obj\opinion_test.exe build\obj\sample.txt README.md (Get-Command node).Source
+          Get-ChildItem HKLM:\SOFTWARE\Microsoft\AMSI\Providers -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "provider $($_.PSChildName) $((Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$($_.PSChildName)\InprocServer32" -ErrorAction SilentlyContinue).'(default)')" }
           $env:LUME_ANTIVIRUS = if ($on) { "1" } else { "0" }
           node tools\try-antivirus.mjs build\windows\lume.exe build\shots
       - name: Try pop-ups, fake buttons and files from other sites

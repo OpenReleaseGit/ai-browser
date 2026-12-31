@@ -6,9 +6,6 @@
 #include <sapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
-#include <softpub.h>
-#include <wintrust.h>
-#include <amsi.h>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -198,64 +195,6 @@ int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t 
   return r;
 }
 void StepBack() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); }
-// Asks whichever antivirus the computer has, through the door Windows keeps for that.
-static std::string Virus(const std::wstring& path) {
-  static const HMODULE lib = LoadLibraryExW(L"amsi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-  if (!lib) return "none";
-  static const auto start = reinterpret_cast<decltype(&AmsiInitialize)>(GetProcAddress(lib, "AmsiInitialize"));
-  static const auto look = reinterpret_cast<decltype(&AmsiScanBuffer)>(GetProcAddress(lib, "AmsiScanBuffer"));
-  static HAMSICONTEXT with = [] {
-    HAMSICONTEXT c = nullptr;
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    return start && SUCCEEDED(start(L"Lume", &c)) ? c : nullptr;
-  }();
-  if (!with || !look) return "none";
-  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-  if (f == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_VIRUS_INFECTED || GetLastError() == ERROR_VIRUS_DELETED ? "bad" : "none";
-  std::string say = "none";
-  LARGE_INTEGER size = {};
-  // Larger files are left to its own watch over the disk, which sees every file as it is written.
-  if (GetFileSizeEx(f, &size) && size.QuadPart > 0 && size.QuadPart <= 64 << 20) {
-    std::string data(static_cast<size_t>(size.QuadPart), 0);
-    DWORD got = 0;
-    AMSI_RESULT r = AMSI_RESULT_CLEAN;
-    if (ReadFile(f, &data[0], static_cast<DWORD>(data.size()), &got, nullptr)) {
-      if (SUCCEEDED(look(with, data.data(), got, path.c_str(), nullptr, &r))) say = AmsiResultIsMalware(r) ? "bad" : "clean";
-    } else if (GetLastError() == ERROR_VIRUS_INFECTED || GetLastError() == ERROR_VIRUS_DELETED) say = "bad";
-  }
-  CloseHandle(f);
-  return say;
-}
-static std::string Signature(const std::wstring& path) {
-  WINTRUST_FILE_INFO file = {sizeof file};
-  file.pcwszFilePath = path.c_str();
-  WINTRUST_DATA d = {sizeof d};
-  d.dwUIChoice = WTD_UI_NONE;
-  d.fdwRevocationChecks = WTD_REVOKE_NONE;
-  d.dwUnionChoice = WTD_CHOICE_FILE;
-  d.pFile = &file;
-  d.dwStateAction = WTD_STATEACTION_VERIFY;
-  d.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;  // nobody outside hears about the file
-  GUID how = WINTRUST_ACTION_GENERIC_VERIFY_V2;
-  const LONG r = WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &how, &d);
-  std::string say = "sign=none";
-  if (r == ERROR_SUCCESS) {
-    say = "sign=ok";
-    auto* p = WTHelperProvDataFromStateData(d.hWVTStateData);
-    auto* s = p ? WTHelperGetProvSignerFromChain(p, 0, FALSE, 0) : nullptr;
-    auto* c = s ? WTHelperGetProvCertFromChain(s, 0) : nullptr;
-    wchar_t name[200] = L"";
-    if (c && CertGetNameStringW(c->pCert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, name, 200) > 1) say += "\nby=" + U(name);
-  } else if (r == TRUST_E_BAD_DIGEST) say = "sign=altered";
-  else if (r == TRUST_E_EXPLICIT_DISTRUST || r == CERT_E_REVOKED) say = "sign=refused";
-  d.dwStateAction = WTD_STATEACTION_CLOSE;
-  WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &how, &d);
-  return say;
-}
-std::string Opinion(const std::string& path) {
-  const std::wstring w = W(NativePath(path));
-  return "virus=" + Virus(w) + "\n" + Signature(w);
-}
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance, LPTSTR, int, void* sandbox, cef_version_info_t*) {
   return LumeRun(CefMainArgs(instance), sandbox);
 }

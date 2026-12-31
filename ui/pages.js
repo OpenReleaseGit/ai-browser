@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, people = null, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -68,6 +68,7 @@ on('accounts', (m) => { people = m; const old = $('#accounts'); if (old && !(old
 const EXTRAS = {
   Accounts: () => { send('accounts'); return [accounts()]; },
   Updates: () => { send('update'); return [updates()]; },
+  'Your details': () => [extra('See and change them', 'Everything I would fill in, and how it is locked.', h('button.btn', { onclick: () => send('you_page') }, 'Open'))],
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
   Assistant: () => {
     const plan = ai.plan ? extra('Signed in with ChatGPT', `${ai.who ? ai.who + '. ' : ''}The assistant runs on your ChatGPT plan.`, h('button.btn', { onclick: () => send('open', { url: 'https://chatgpt.com/settings/usage' }) }, 'Manage usage'), h('button.btn.bad', { onclick: () => send('ai_logout') }, 'Sign out'))
@@ -104,6 +105,7 @@ const holder = h('div');
 const head = (title, ...right) => h('div.head', null, h('h2', null, title), ...right);
 const DRAW = {
   shopping() { shopping(); },
+  you: () => YOU(),
   settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
   history() {
     const box = h('input.q', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: () => { clearTimeout(timer); timer = setTimeout(() => send('history', { words: box.value }), 90); } });
@@ -124,7 +126,7 @@ const DRAW = {
       const run = f.state === 'active' || f.state === 'paused', d = (op) => () => send('download', { op, id: f.id });
       const words = { active: `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}, ${size(f.speed)}/s`, paused: 'Paused', done: `${size(f.size)} from ${hostOf(f.url)}`, failed: 'Failed', canceled: 'Canceled', held: f.why.join(' ') }[f.state];
       return h('div.it', { style: 'padding:13px 16px' }, icon(f.state === 'held' ? 'alert' : 'doc'), h('div.grow', null, h('div.cut', null, f.name), h('div.soft', { style: f.state === 'held' ? 'color:var(--bad)' : '' }, words), run && f.size > 0 && h('div.bar', null, h('i', { style: `width:${100 * f.got / f.size}%` }))),
-        h('div.acts', null, ...(run ? [h('button.btn', { onclick: d(f.state === 'paused' ? 'resume' : 'pause') }, f.state === 'paused' ? 'Resume' : 'Pause'), h('button.btn', { onclick: d('cancel') }, 'Cancel')] : f.state === 'held' ? [h('button.btn.main', { onclick: d('delete') }, 'Delete'), h('button.btn.bad', { onclick: d('keep') }, 'Keep anyway')] : f.state === 'done' ? [h('button.btn', { onclick: d('open') }, 'Open'), h('button.btn', { onclick: d('reveal') }, 'Show in folder')] : [h('button.btn', { onclick: d('retry') }, 'Try again')])));
+        h('div.acts', null, ...(run ? [h('button.btn', { onclick: d(f.state === 'paused' ? 'resume' : 'pause') }, f.state === 'paused' ? 'Resume' : 'Pause'), h('button.btn', { onclick: d('cancel') }, 'Cancel')] : f.state === 'held' ? [h('button.btn.main', { onclick: d('delete') }, 'Delete'), h('button.btn.bad', { onclick: d('keep') }, 'Keep anyway')] : f.state === 'done' ? [/\.pdf$/i.test(f.name) && h('button.btn', { onclick: () => send('pdf_file', { id: f.id }) }, 'Fill in'), h('button.btn', { onclick: d('open') }, 'Open'), h('button.btn', { onclick: d('reveal') }, 'Show in folder')] : [h('button.btn', { onclick: d('retry') }, 'Try again')])));
     })) : none('Files you download appear here, already checked.')));
     send('downloads');
   },

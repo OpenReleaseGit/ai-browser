@@ -12,6 +12,7 @@ $flags = "/nologo", "/std:c++20", "/O2", "/Z7", "/MT", "/EHsc", "/W3", "/DNDEBUG
 # The same compiler as the CEF wrapper below: clang passes CefRefPtr in a register and cl does not.
 cl @flags /c host\host.cc /Fobuild\obj\host.obj
 cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
+cl @flags /c host\vault_win.cc /Fobuild\obj\vault.obj
 
 # Any 64-bit processor, not only those with AVX2.
 $env:BLOOD_CPU = "x86-64"
@@ -24,9 +25,13 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
-lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj `
+lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj build\obj\vault.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
-  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib
+  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+
+# The vault guards people's details, so it proves itself on every build.
+cl @flags host\vault_test.cc build\obj\vault.obj /Fobuild\obj\vault_test.obj /Febuild\obj\vault_test.exe /link user32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+& build\obj\vault_test.exe build\obj\test.lume
 
 Copy-Item "$Cef\Release\*" $Out -Recurse -Force -Exclude *.lib, bootstrapc.exe, bootstrap.exe
 Copy-Item "$Cef\Release\bootstrap.exe" "$Out\lume.exe" -Force

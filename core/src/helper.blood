@@ -301,6 +301,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         let .Some(i) = a.at(tab) else { reply(mut a, "There is no tab $tab."); return }
         where = glasstide.addr.host_of(a.tabs[i].url)
         if a.tabs[i].sealed { reply(mut a, "Tab $tab is sealed. Sealed tabs are private from the assistant."); return }
+        if glasstide.you.is_private(a.tabs[i].url) && s.name != "switch_tab" { reply(mut a, "Tab $tab shows the person's own saved details. They are private from the assistant."); return }
         if page_tool && glasstide.agent.is_private(where) { a.ai.saw_private(where) }
         if page_tool {
             if a.tabs[i].asleep { if a.ai.id == 0 { a.show(tab) } else { a.wake(tab) } }
@@ -371,6 +372,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
         "page_elements" => { doing(mut a, "Looking over $where"); let id = a.ask_page(tab, "K.items()"); wait_for(mut a, "items", id) }
         "see_page" => {
+            if a.at(tab) is .Some(i) && a.tabs[i].yours { reply(mut a, "The person's saved details are filled in on this page, so there are no pictures of it. Use page_elements and read_page."); return }
             doing(mut a, "Looking at $where")
             front(mut a, tab)
             let id = a.cdp(tab, "Page.captureScreenshot", "{\"format\":\"jpeg\",\"quality\":60}")
@@ -605,6 +607,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     let s = a.ai.step.clone()
     let tab = s.tab
     doing(mut a, describe(a, s))
+    if (s.name == "type_text" || s.name == "type_here" || s.name == "choose") && a.at(tab) is .Some(i) { a.tabs[i].by_ai = true }
     match s.name {
         "click" => {
             let _ = a.ask_page(tab, "K.mark(${glasstide.json.int(s.args, "element")})")
@@ -740,7 +743,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
         "change_setting" => {
             let key = told(s.args, "key")
-            if key.starts_with("ai.") { reply(mut a, "The assistant cannot change its own settings. Tell the person where to find them."); return }
+            if key.starts_with("ai.") || key.starts_with("you.") { reply(mut a, "The assistant cannot change its own settings or those for the person's details. Tell the person where to find them."); return }
             if a.settings.set(key, told(s.args, "value")) { a.save_settings(); glasstide.core.settings_changed(mut a, key); reply(mut a, "Changed.") }
             else { reply(mut a, "That setting or value does not exist. Use list_settings.") }
         }

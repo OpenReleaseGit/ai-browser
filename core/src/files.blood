@@ -19,12 +19,16 @@ priv fn begin(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     let tab = glasstide.app.id_of(m[2])
     let hush = if a.at(tab) is .Some(i) { a.tabs[i].sealed } else { false }
     let lone = m.len() > 7 && m[7] == "1" && a.at(tab).is_some()
-    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, tab: if lone && hush { tab } else { 0u64 }, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
+    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, tab: if lone { tab } else { 0u64 }, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
     let ask = a.settings.on("files.ask")
-    glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path } else { "$path.checking" }, if ask { "1" } else { "0" }])
+    glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path.clone() } else { "$path.checking" }, if ask { "1" } else { "0" }])
     a.changed = true
-    // A sealed tab takes its connection with it, so an empty one has to wait for its file.
-    if lone && !hush { a.close(tab) }
+    if lone && a.at(tab) is .Some(i) {
+        // Back to the page the person clicked on. The empty tab goes when the file is here.
+        a.tabs[i].title = "Downloading ${leaf(path)}"
+        let from = a.tabs[i].opener
+        if a.active == tab && a.at(from).is_some() { a.show(from) }
+    }
     let o = glasstide.json.Obj.of("download_started")
     o.text("name", name)
     glasstide.app.to_page("bar", o.end())

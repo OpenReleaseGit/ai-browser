@@ -74,7 +74,7 @@ pub struct File {
     pub at: i64 = 0
     pub score: u64 = 0
     pub why: Vec<str> = []
-    /// A sealed tab opened only for this file, to close once it is here.
+    /// An empty tab opened only for this file. The engine stops reporting if it closes before the file is here.
     pub tab: u64 = 0
     /// Came from a sealed or masked tab: its address is not written down, and a retry would go out in the open.
     pub hush: bool = false

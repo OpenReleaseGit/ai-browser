@@ -10,7 +10,7 @@ PAGE = """<!doctype html><title>Files</title>
 <a id=attr download=attr.txt href=/text>download attribute</a> <a id=moved href=/moved>redirect</a>
 <a id=exe href=/setup.exe>program</a> <a id=pdf href=/paper.pdf>pdf</a>
 <form method=post action=/posted><button id=post>post</button></form>
-<button id=blob onclick="const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['made here']));a.download='blob.txt';a.click()">blob</button>
+<button id=blob onclick="const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['made here']));a.download='blob.txt';a.click()">blob</button>
 <button id=late onclick="setTimeout(()=>location.href='/late.zip',1500)">later</button>
 <button id=win onclick="window.open('/win.zip')">window.open</button>
 <button id=frame onclick="const f=document.createElement('iframe');f.src='/frame.zip';f.hidden=true;document.body.append(f)">frame</button>

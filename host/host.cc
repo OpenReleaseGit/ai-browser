@@ -248,6 +248,37 @@ bool RemoveAccount(const string& id) {
   return true;
 }
 // What a removal could not finish last time.
+// Copies what the core reads from one of Chrome's profiles. Returns the names of files that would not copy.
+string CopyChrome(const string& from, const string& to) {
+  namespace fs = std::filesystem;
+  std::error_code e;
+  fs::remove_all(FsPath(to), e);
+  fs::create_directories(FsPath(to), e);
+  string lost;
+  for (const string name : {"History", "Favicons", "Web Data"}) {
+    const auto path = FsPath(from + "/" + name);
+    if (!fs::exists(path, e)) continue;
+    // The file and its log belong together. If Chrome wrote to the file meanwhile, take both again.
+    for (int i = 0; i < 4; i++) {
+      const auto before = fs::last_write_time(path, e);
+      const bool ok = CopyOpenFile(from + "/" + name, to + "/" + name);
+      fs::remove(FsPath(to + "/" + name + "-wal"), e);
+      if (fs::exists(FsPath(from + "/" + name + "-wal"), e)) CopyOpenFile(from + "/" + name + "-wal", to + "/" + name + "-wal");
+      if (!ok && i == 3) lost += (lost.empty() ? "" : " ") + name;
+      if (ok && fs::last_write_time(path, e) == before) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+  }
+  // The names hold the time each session began, so the last ones by name are the newest.
+  std::vector<string> days;
+  for (fs::directory_iterator it(FsPath(from + "/Sessions"), e), end; !e && it != end; it.increment(e)) {
+    const string name = it->path().filename().string();
+    if (name.rfind("Session_", 0) == 0) days.push_back(name);
+  }
+  std::sort(days.rbegin(), days.rend());
+  for (size_t i = 0; i < days.size() && i < 2; i++) CopyOpenFile(from + "/Sessions/" + days[i], to + "/Session_" + S(i + 1));
+  return lost;
+}
 void SweepRemoved() {
   for (auto& n : FoldersIn(g.root + "/accounts"))
     if (n.rfind(".gone-", 0) == 0 && AccountId(n.substr(6)))
@@ -1333,6 +1364,12 @@ void Run(Msg m) {
     RunTor(arg(1), arg(2), [] { Emit({"tor_end"}); });
   } else if (c == "tor_stop") { StopTor();
   } else if (c == "system") { OpenSystemPage(arg(1));
+  } else if (c == "default") {
+    if (arg(1) == "set") ChooseStandardBrowser();
+    else Emit({"default", "look", IsStandardBrowser()});
+  } else if (c == "chrome" && arg(1) == "look") { Emit({"chrome", "look", ChromeDir()});
+  } else if (c == "chrome" && arg(1) == "copy") {  // a profile of Chrome's, and where the copies go
+    std::thread([from = arg(2), to = arg(3)] { Emit({"chrome", "copied", CopyChrome(from, to)}); }).detach();
   } else if (c == "tab_new") {  // id, url, sealed, identity
     if (!g.content) return;
     int id = static_cast<int>(N(arg(1)));

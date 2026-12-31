@@ -20,3 +20,5 @@ footer { position: absolute; left: 14px; right: 14px; bottom: 10px; display: fle
 @media (max-width: 920px) { #apps { grid-template-columns: repeat(6, 78px); } section { top: calc(var(--hz) + 6vh); } }
 @media (max-height: 560px) { #mine, time { display: flex; gap: 14px; display: none; } section { top: calc(var(--hz) + 7vh); } }
 @media (max-width: 520px) { #apps { grid-template-columns: repeat(4, 78px); } #links { display: none; } }
+#offer { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; padding: 7px 8px 7px 20px; border-radius: 25px; background: #0b0d13e6; box-shadow: 0 0 0 1px #ffffff24; color: var(--soft); white-space: nowrap; z-index: 2; transition: opacity .15s; } body.typing #offer { opacity: .12; pointer-events: none; }
+@media (max-width: 720px), (max-height: 560px) { #offer { display: none; } }

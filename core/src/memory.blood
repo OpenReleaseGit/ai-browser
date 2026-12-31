@@ -162,6 +162,14 @@ pub fn suggest(a: glasstide.app.App, text: str, ending: Ending) -> Vec<str> {
     out
 }
 
+/// The bookmarks for the row and the new tab page: those in no folder, and no more than fit. This goes out with
+/// every change of state, so it stays short however many there are.
+pub fn front(a: glasstide.app.App) -> Vec<glasstide.app.Mark> {
+    let out: Vec<glasstide.app.Mark> = []
+    for m in a.marks { if out.len() < 40 && m.folder.is_empty() { out.push(m.clone()) } }
+    out
+}
+
 pub fn is_marked(a: glasstide.app.App, url: str) -> bool { a.marks.find_index({ m => m.url == url }).is_some() }
 
 /// Adds the page in a tab to the bookmarks.

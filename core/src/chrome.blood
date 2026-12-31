@@ -1,0 +1,472 @@
+/// Moving in from Chrome: bookmarks, history, open tabs, a few settings and the address, read straight from
+/// Chrome's own folder on this computer. Also the question whether Lume is the default browser.
+///
+/// Chrome locks passwords, cards and website sign-ins to itself. Lume does not try to get around that.
+namespace glasstide.chrome
+
+/// What is brought over at most. Chrome itself forgets after 90 days.
+const MOST_VISITS: u64 = 10000
+const MOST_TABS: u64 = 300
+
+pub struct Move {
+    /// Chrome's folder, empty when there is none.
+    pub dir: str = ""
+    pub people: Vec<Person> = []
+    pub busy: bool = false
+    /// What the person ticked, split by spaces.
+    pub want: str = ""
+    pub from: str = ""
+    /// What came of each part: its name and a few words.
+    pub got: Vec<(str, str)> = []
+    pub done: bool = false
+    /// Do not offer again.
+    pub hush: bool = false
+    /// `yes`, `no`, `missing` when Windows does not know Lume because it was not installed, or empty.
+    pub standard: str = ""
+}
+
+/// One of Chrome's profiles.
+pub struct Person { pub id: str, pub name: str }
+
+const STATE: str = "move.json"
+
+pub fn start(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let m = glasstide.json.flat(a.read(STATE))
+    a.move_in.done = glasstide.json.yes(m, "done")
+    a.move_in.hush = glasstide.json.yes(m, "hush")
+    // Left behind if Lume was closed halfway through.
+    let _ = try std.sys.Fs.remove_tree(box_of(a))
+    glasstide.bridge.send(["chrome", "look"])
+    glasstide.bridge.send(["default", "look"])
+}
+
+priv fn save(a: glasstide.app.App) needs { std.sys.Fs } {
+    let o = glasstide.json.Obj.new()
+    o.flag("done", a.move_in.done)
+    o.flag("hush", a.move_in.hush)
+    a.write(STATE, o.end())
+}
+
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("move")
+    o.flag("found", a.move_in.people.len() > 0)
+    let who: Vec<str> = []
+    for p in a.move_in.people {
+        let r = glasstide.json.Obj.new()
+        r.text("id", p.id)
+        r.text("name", p.name)
+        who.push(r.end())
+    }
+    o.raw("people", glasstide.json.list(who))
+    o.flag("busy", a.move_in.busy)
+    o.flag("done", a.move_in.done)
+    o.text("from", a.move_in.from)
+    let got = glasstide.json.Obj.new()
+    for g in a.move_in.got { got.text(g.0, g.1) }
+    o.raw("got", got.end())
+    o.text("standard", a.move_in.standard)
+    o.text("offer", offer(a.move_in, a.account == "main"))
+    // The passwords page has its own reader for the file Chrome exports.
+    o.flag("passwords", std.sys.Fs.exists("${a.ui}/passwords.html") ?? false)
+    a.to_all(o.end())
+}
+
+/// What a new tab suggests, if anything.
+pub fn offer(m: Move, main: bool) -> str {
+    if m.hush { "" } else if m.people.len() > 0 && !m.done { "bring" } else if m.standard == "no" && main { "default" } else { "" }
+}
+
+/// From the host.
+pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
+    if m.len() < 3 { return }
+    if m[0] == "default" { if a.move_in.standard != m[2] { a.move_in.standard = m[2].clone(); tell(a) }; return }
+    if m[1] == "look" {
+        a.move_in.dir = m[2].clone()
+        a.move_in.people = if m[2].is_empty() { [] } else { people(m[2]) }
+        tell(a)
+        return
+    }
+    if m[1] == "copied" && a.move_in.busy {
+        unpack(mut a, m[2])
+        a.move_in.busy = false
+        a.move_in.done = true
+        let _ = try std.sys.Fs.remove_tree(box_of(a))
+        save(a)
+        a.changed = true
+        a.layout()
+        tell(a)
+    }
+}
+
+/// From our own pages.
+pub fn message(mut a: glasstide.app.App, who: str, m: Map<str, str>) -> bool needs { glasstide.app.Live } {
+    match glasstide.json.get(m, "t") {
+        "move" => { tell(a); glasstide.bridge.send(["default", "look"]) }
+        "move_look" => glasstide.bridge.send(["chrome", "look"])
+        "move_not" => { a.move_in.hush = true; save(a); tell(a) }
+        "move_default" => glasstide.bridge.send(["default", "set"])
+        "move_extensions" => {
+            let o = glasstide.json.Obj.of("move_extensions")
+            let id = glasstide.json.get(m, "from")
+            o.raw("list", if known(a, id) { glasstide.plugins.list_in("${a.move_in.dir}/$id/Extensions") } else { "[]" })
+            glasstide.app.to_page(who, o.end())
+        }
+        "move_go" => {
+            let id = glasstide.json.get(m, "from")
+            if a.move_in.busy || !known(a, id) { return true }
+            a.move_in.busy = true
+            if a.move_in.from != id { a.move_in.got = [] }
+            a.move_in.from = id.clone()
+            a.move_in.want = glasstide.json.get(m, "want")
+            let again = " ${a.move_in.want} "
+            a.move_in.got.retain { g => !again.contains(" ${g.0} ") }
+            tell(a)
+            // Chrome may have these files open, so the host makes copies first.
+            glasstide.bridge.send(["chrome", "copy", "${a.move_in.dir}/$id", box_of(a)])
+        }
+        _ => { return false }
+    }
+    true
+}
+
+priv fn box_of(a: glasstide.app.App) -> str { "${a.data}/moving" }
+priv fn known(a: glasstide.app.App, id: str) -> bool { a.move_in.people.find_index({ p => p.id == id }).is_some() }
+
+/// The profiles in Chrome's folder, the one used last first.
+priv fn people(dir: str) -> Vec<Person> needs { std.sys.Fs } {
+    let all = glasstide.json.flat(glasstide.json.get(glasstide.json.flat(std.sys.Fs.read_text("$dir/Local State") ?? ""), "profile"))
+    let names = glasstide.json.flat(glasstide.json.get(all, "info_cache"))
+    let last = glasstide.json.get(all, "last_used")
+    let out: Vec<Person> = []
+    for d in std.sys.Fs.list(dir) ?? [] {
+        if d.name != "Default" && !d.name.starts_with("Profile ") { continue }
+        if !(std.sys.Fs.exists("$dir/${d.name}/Preferences") ?? false) { continue }
+        let x = glasstide.json.flat(glasstide.json.get(names, d.name))
+        let name = glasstide.json.get(x, "name")
+        let mail = glasstide.json.get(x, "user_name")
+        out.push(Person { id: d.name.clone(), name: if name.is_empty() { d.name.clone() } else if mail.is_empty() { name } else { "$name ($mail)" } })
+    }
+    out.sort_by { x, y => x.id.cmp(y.id) }
+    if out.find_index({ p => p.id == last }) is .Some(i) { let p = try { out.remove(i)? } catch { NotFound => { return out } }; out.insert(0, move p) catch { NotFound => {} } }
+    out
+}
+
+// ---- putting things in their place ----
+
+/// `failed` names the files the host could not copy.
+priv fn unpack(mut a: glasstide.app.App, failed: str) needs { glasstide.app.Live } {
+    let want = " ${a.move_in.want} "
+    let from = "${a.move_in.dir}/${a.move_in.from}"
+    let here = box_of(a)
+    let lost = " $failed "
+    if want.contains(" bookmarks ") { let s = bookmarks(mut a, from, here); a.move_in.got.push(("bookmarks", s)) }
+    if want.contains(" history ") {
+        let s = if !a.settings.on("private.history") { "Left out, because Lume is set not to keep history" } else if lost.contains(" History ") { "Chrome would not let go of its history. Close Chrome and try again" } else { history(mut a, here) }
+        a.move_in.got.push(("history", s))
+    }
+    if want.contains(" tabs ") { let s = tabs(mut a, here); a.move_in.got.push(("tabs", s)) }
+    if want.contains(" settings ") { let s = settings(mut a, from); a.move_in.got.push(("settings", s)) }
+    if want.contains(" address ") { let s = address(mut a, here); a.move_in.got.push(("address", s)) }
+}
+
+priv fn some(n: u64, one: str, many: str) -> str { if n == 0 { "Nothing new" } else if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// Bookmarks with the folder each was in.
+pub fn read_marks(text: str) -> Vec<glasstide.app.Mark> {
+    let out: Vec<glasstide.app.Mark> = []
+    let roots = glasstide.json.flat(glasstide.json.get(glasstide.json.flat(text), "roots"))
+    for (root, name) in [("bookmark_bar", ""), ("other", "Other bookmarks"), ("synced", "Mobile bookmarks")] {
+        folder(glasstide.json.get(glasstide.json.flat(glasstide.json.get(roots, root)), "children"), name, 0, mut out)
+    }
+    out
+}
+
+priv fn folder(rows: str, name: str, deep: u64, mut out: Vec<glasstide.app.Mark>) {
+    if deep > 40 { return }
+    for r in glasstide.json.items(rows) {
+        let m = glasstide.json.flat(r)
+        let title = glasstide.json.get(m, "name")
+        if glasstide.json.get(m, "type") == "folder" { folder(glasstide.json.get(m, "children"), if name.is_empty() { title } else { "$name / $title" }, deep + 1, mut out); continue }
+        let url = glasstide.json.get(m, "url")
+        if !url.starts_with("http") { continue }
+        out.push(glasstide.app.Mark { title: if title.is_empty() { glasstide.addr.bare(url) } else { title }, url, folder: name.clone() })
+    }
+}
+
+priv fn bookmarks(mut a: glasstide.app.App, from: str, here: str) -> str needs { glasstide.app.Live } {
+    // People signed in to Chrome have those of their Google account in a file of its own.
+    let found = read_marks(std.sys.Fs.read_text("$from/AccountBookmarks") ?? "")
+    found.append_move(read_marks(std.sys.Fs.read_text("$from/Bookmarks") ?? ""))
+    if found.len() == 0 {
+        // Newer versions of Chrome also write a locked copy. If only that is left, its own export is the way.
+        return if !(std.sys.Fs.exists("$from/Bookmarks") ?? false) && (std.sys.Fs.exists("$from/EncryptedBookmarks2") ?? false) { "Chrome keeps them locked here. Export them in Chrome's bookmark manager, then choose the file under Bookmarks" } else { "Chrome has none" }
+    }
+    let pics: Map<str, str> = Map.new()
+    for r in glasstide.sqlite.rows("$here/Favicons", "favicons", ["id", "url"]) { if r[1].starts_with("https://") { pics.insert(r[0].clone(), r[1].clone()) } }
+    let icons: Map<str, str> = Map.new()
+    for r in glasstide.sqlite.rows("$here/Favicons", "icon_mapping", ["page_url", "icon_id"]) { if pics.get_cloned(r[1]) is .Some(u) { icons.insert(r[0].clone(), u) } }
+    let have: Set<str> = Set.new()
+    for m in a.marks { let _ = have.insert(m.url.clone()) }
+    let n: u64 = 0
+    for m in found {
+        if !have.insert(m.url.clone()) { continue }
+        let one = m.clone()
+        one.icon = icons.get_cloned(m.url) ?? ""
+        a.marks.push(move one)
+        n += 1
+    }
+    a.save_marks()
+    some(n, "bookmark", "bookmarks, in the folders they were in")
+}
+
+/// Chrome counts microseconds from the year 1601.
+priv fn seconds(t: str) -> i64 { std.num.max((std.num.parse_i64(t) ?? 0) / 1_000_000 - 11_644_473_600, 0) }
+
+priv fn history(mut a: glasstide.app.App, here: str) -> str needs { glasstide.app.Live } {
+    let seen: Vec<glasstide.app.Visit> = []
+    let now = glasstide.app.wall_s()
+    for r in glasstide.sqlite.rows("$here/History", "urls", ["url", "title", "visit_count", "last_visit_time", "hidden"]) {
+        let at = seconds(r[3])
+        if !r[0].starts_with("http") || r[4] == "1" || at == 0 || r[0].len() > 2000 { continue }
+        seen.push(glasstide.app.Visit { url: r[0].clone(), title: r[1].clone(), at: std.num.min(at, now), times: std.num.max(std.num.parse_u64(r[2]) ?? 1, 1) })
+    }
+    seen.sort_by { x, y => y.at.cmp(x.at) }
+    let n: u64 = 0
+    let room = 20000 - std.num.min(a.visits.len(), 20000)
+    for v in seen {
+        if a.visit_at.get_cloned(v.url) is .Some(i) {
+            // The larger count, not the sum, so that bringing it over twice changes nothing.
+            a.visits[i].times = std.num.max(a.visits[i].times, v.times)
+            a.visits[i].at = std.num.max(a.visits[i].at, v.at)
+            if a.visits[i].title.is_empty() { a.visits[i].title = v.title.clone() }
+            continue
+        }
+        if n >= std.num.min(MOST_VISITS, room) { continue }
+        a.visit_at.insert(v.url.clone(), a.visits.len())
+        a.visits.push(v.clone())
+        n += 1
+    }
+    a.save_visits = true
+    some(n, "page", "pages")
+}
+
+priv fn tabs(mut a: glasstide.app.App, here: str) -> str needs { glasstide.app.Live } {
+    let found: Vec<Open> = []
+    // The newest file is empty of pages when Chrome was only just started.
+    for f in ["Session_1", "Session_2"] {
+        if found.len() == 0 { found = read_session(std.sys.Fs.read("$here/$f") ?? []) }
+    }
+    let have: Set<str> = Set.new()
+    for t in a.tabs { let _ = have.insert(t.url.clone()) }
+    let n: u64 = 0
+    for t in found {
+        if n >= MOST_TABS || !have.insert(t.url.clone()) { continue }
+        let title = if !t.title.is_empty() { t.title.clone() } else if a.visit_at.get_cloned(t.url) is .Some(i) { a.visits[i].title.clone() } else { "" }
+        let id = a.next_id
+        a.next_id += 1
+        // Asleep: it costs nothing until it is opened.
+        a.tabs.push(glasstide.app.Tab { id, url: t.url.clone(), title: if title.is_empty() { glasstide.addr.bare(t.url) } else { title }, pinned: t.pinned, asleep: true, seen: glasstide.app.now_ms() })
+        n += 1
+    }
+    a.tabs.sort_by { x, y => (if x.pinned { 0u64 } else { 1u64 }).cmp(if y.pinned { 0u64 } else { 1u64 }) }
+    a.save_session = true
+    some(n, "tab, asleep until you open it", "tabs, asleep until you open them")
+}
+
+pub struct Open { pub url: str = "", pub title: str = "", pub pinned: bool = false, window: u64 = 0, spot: u64 = 0, at: i64 = 0, last: i64 = -1, gone: bool = false, pages: Map<i64, (str, str)> }
+
+/// Chrome's session file is a diary: one entry for each thing that changed. This plays it back.
+pub fn read_session(d: Vec<u8>) -> Vec<Open> {
+    let r = std.bytes.Reader.new(d)
+    let version = if (r.u32_le() ?? 0) == 0x53534e53 { r.u32_le() ?? 0 } else { 0u32 }
+    if version != 1 && version != 3 { return [] }
+    let tabs: Map<u64, Open> = Map.new()
+    let shut: Set<u64> = Set.new()
+    while true {
+        let .Some(n) = r.u16_le() else { break }
+        let .Some(e) = r.take(n.to_u64()) else { break }
+        let c = std.bytes.Reader.new(e)
+        let kind = c.u8() ?? 255
+        // This kind says how long it is once more.
+        if kind == 6 { let _ = c.u32_le() }
+        let one = (c.u32_le() ?? 0).to_u64()
+        let two = c.u32_le() ?? 0
+        if kind == 17 { let _ = shut.insert(one); continue }
+        let tab = if kind == 0 { two.to_u64() } else { one }
+        if kind != 0 && kind != 2 && kind != 6 && kind != 7 && kind != 12 && kind != 16 { continue }
+        if !tabs.contains(tab) { tabs.insert(tab, Open { pages: Map.new() }) }
+        let url = ""
+        let title = ""
+        if kind == 6 {
+            url = std.text.from_utf8_lossy(padded(mut c, 1))
+            title = wide(padded(mut c, 2))
+        }
+        let _ = tabs.modify(tab) { mut t =>
+            match kind {
+                0 => t.window = one
+                2 => t.spot = two.to_u64()
+                6 => t.pages.insert(two.to_i64(), (url.clone(), title.clone()))
+                7 => t.at = two.to_i64()
+                12 => t.pinned = two & 255 == 1
+                _ => t.gone = true
+            }
+        }
+    }
+    let out: Vec<Open> = []
+    for id in tabs.keys() {
+        let .Some(t) = tabs.get_cloned(id) else { continue }
+        if t.gone || shut.contains(t.window) { continue }
+        let .Some(p) = t.pages.get_cloned(t.at) else { continue }
+        if !p.0.starts_with("http") { continue }
+        t.url = p.0.clone()
+        t.title = p.1.clone()
+        out.push(move t)
+    }
+    out.sort_by { x, y => if x.window != y.window { x.window.cmp(y.window) } else { x.spot.cmp(y.spot) } }
+    out
+}
+
+/// Text with its length in front, filled up to four bytes.
+priv fn padded(mut c: std.bytes.Reader, each: u64) -> Vec<u8> {
+    let n = (c.u32_le() ?? 0).to_u64() * each
+    let out: Vec<u8> = []
+    let .Some(b) = c.take(n) else { return out }
+    out.push_bytes(b)
+    let _ = c.skip((4 - n % 4) % 4)
+    out
+}
+
+/// UTF-16 to text.
+priv fn wide(b: Vec<u8>) -> str {
+    let s = ""
+    let high: u32 = 0
+    for i in 0..b.len() / 2 {
+        let u = b[i * 2].to_u32() | (b[i * 2 + 1].to_u32() << 8)
+        if u >= 0xd800 && u < 0xdc00 { high = u; continue }
+        if u >= 0xdc00 && u < 0xe000 { if high > 0 { s.push_scalar(0x10000 + ((high - 0xd800) << 10) + (u - 0xdc00)) }; high = 0; continue }
+        high = 0
+        s.push_scalar(u)
+    }
+    s
+}
+
+/// The search engine, home page, start page and bookmarks row, where Chrome's differ from what it came with.
+pub fn read_settings(plain: str, guarded: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let (p, g) = (glasstide.json.flat(plain), glasstide.json.flat(guarded))
+    let find = glasstide.json.get(glasstide.json.flat(glasstide.json.get(glasstide.json.flat(either(g, p, "default_search_provider_data")), "template_url_data")), "url")
+    if find.starts_with("{google:") || find.starts_with("https://www.google.") { out.push(("search.engine", "google")) }
+    else if find.contains("bing.com/") { out.push(("search.engine", "bing")) }
+    else if find.contains("duckduckgo.com/") { out.push(("search.engine", "duckduckgo")) }
+    else if find.starts_with("https://") && find.contains("{searchTerms}") {
+        let u = find.replace("{searchTerms}", "%s")
+        // Other braces are Chrome's own blanks and mean nothing here.
+        while u.contains("{") { let x = u.find("{") ?? 0; let y = u.find_from("}", x) ?? (u.len() - 1); u = "${u[0..x]}${u[y + 1..u.len()]}" }
+        out.push(("search.custom", u))
+        out.push(("search.engine", "custom"))
+    }
+    let home = either(g, p, "homepage")
+    if home.starts_with("http") && either(g, p, "homepage_is_newtabpage") != "true" { out.push(("start.home", home)) }
+    if glasstide.json.yes(glasstide.json.flat(glasstide.json.get(p, "browser")), "show_home_button") { out.push(("look.home", "true")) }
+    let s = glasstide.json.flat(either(g, p, "session"))
+    match glasstide.json.get(s, "restore_on_startup") {
+        "1" => out.push(("start.open", "restore"))
+        "5" => out.push(("start.open", "new"))
+        "4" => {
+            let first = std.json.decode<Vec<str>>(glasstide.json.get(s, "startup_urls")) ?? []
+            if first.len() > 0 && first[0].starts_with("http") { out.push(("start.home", first[0].clone())); out.push(("start.open", "home")) }
+        }
+        _ => {}
+    }
+    if glasstide.json.yes(glasstide.json.flat(glasstide.json.get(p, "bookmark_bar")), "show_on_all_tabs") { out.push(("look.bookmarks", "true")) }
+    out
+}
+
+/// Chrome keeps some of these in a second file on Windows.
+priv fn either(g: Map<str, str>, p: Map<str, str>, k: str) -> str { if g.contains(k) { glasstide.json.get(g, k) } else { glasstide.json.get(p, k) } }
+
+priv fn settings(mut a: glasstide.app.App, from: str) -> str needs { glasstide.app.Live } {
+    let n: u64 = 0
+    for s in read_settings(std.sys.Fs.read_text("$from/Preferences") ?? "", std.sys.Fs.read_text("$from/Secure Preferences") ?? "") {
+        if a.settings.get(s.0) != s.1 && a.settings.set(s.0, s.1) { glasstide.core.settings_changed(mut a, s.0); n += 1 }
+    }
+    some(n, "setting", "settings")
+}
+
+/// Chrome's numbers for the parts of an address, as the words web forms use for them.
+const PARTS: [(str, str); 12] = [("3", "given-name"), ("4", "additional-name"), ("5", "family-name"), ("7", "name"), ("9", "email"), ("14", "tel"), ("60", "organization"), ("77", "street-address"), ("33", "address-level2"), ("34", "address-level1"), ("35", "postal-code"), ("36", "country")]
+
+/// The address used most, handed to "Your details", which asks before it keeps anything.
+priv fn address(mut a: glasstide.app.App, here: str) -> str needs { glasstide.app.Live } {
+    if a.settings.get("you.learn") == "off" { return "Left out, because Lume is set not to learn your details" }
+    let best = ""
+    let most: i64 = -1
+    for r in glasstide.sqlite.rows("$here/Web Data", "addresses", ["guid", "use_count"]) {
+        let n = std.num.parse_i64(r[1]) ?? 0
+        if n > most { most = n; best = r[0].clone() }
+    }
+    if best.is_empty() { return "Chrome has none" }
+    let found: Vec<(str, str)> = []
+    for r in glasstide.sqlite.rows("$here/Web Data", "address_type_tokens", ["guid", "type", "value"]) {
+        if r[0] != best || r[2].is_empty() { continue }
+        for p in PARTS { if p.0 == r[1] { found.push((p.1.clone(), r[2].clone())) } }
+    }
+    if glasstide.you.bring(mut a, found, "Chrome") { "Found. Lume asks before it keeps it" } else { "Nothing new" }
+}
+
+// ---- tests ----
+
+test "bookmarks keep their folders" {
+    let m = read_marks("{\"roots\":{\"other\":{\"children\":[{\"type\":\"url\",\"name\":\"O\",\"url\":\"https://o.example/\"}]},\"bookmark_bar\":{\"children\":[{\"type\":\"url\",\"name\":\"\",\"url\":\"https://a.example/\"},{\"type\":\"folder\",\"name\":\"Work\",\"children\":[{\"type\":\"folder\",\"name\":\"Deep\",\"children\":[{\"type\":\"url\",\"name\":\"Zoë\",\"url\":\"https://z.example/\"}]},{\"type\":\"url\",\"name\":\"Script\",\"url\":\"javascript:alert(1)\"}]}]}},\"version\":1}")
+    assert m.len() == 3
+    assert m[0].title == "a.example" && m[0].folder == "" && m[1].title == "Zoë" && m[1].folder == "Work / Deep" && m[2].folder == "Other bookmarks"
+    assert read_marks("not json").len() == 0
+    // Files from before there were folders still open.
+    let old = std.json.decode<Vec<glasstide.app.Mark>>("[{\"url\":\"https://a.example/\",\"title\":\"A\",\"icon\":\"\"}]") ?? []
+    assert old.len() == 1 && old[0].folder == ""
+}
+
+priv fn entry(mut d: Vec<u8>, kind: u8, body: Vec<u8>) { d.push_u16_le((body.len() + 1).to_u16()); d.push(kind); d.push_bytes(body) }
+priv fn pair(a: u32, b: u32) -> Vec<u8> { let v: Vec<u8> = []; v.push_u32_le(a); v.push_u32_le(b); v }
+priv fn page(tab: u32, at: u32, url: str) -> Vec<u8> {
+    let v: Vec<u8> = []
+    v.push_u32_le(0); v.push_u32_le(tab); v.push_u32_le(at); v.push_u32_le(url.len().to_u32()); v.push_str(url)
+    while v.len() % 4 != 0 { v.push(0) }
+    v.push_u32_le(3)
+    for u in [0x48u16, 0xd83d, 0xde00] { v.push_u16_le(u) }
+    v
+}
+
+test "a session is played back to the tabs that were open" {
+    let d: Vec<u8> = []
+    d.push_u32_le(0x53534e53); d.push_u32_le(3)
+    for t in [(10u32, 1u32), (11, 0), (12, 2)] { entry(mut d, 0, pair(1, t.0)); entry(mut d, 2, pair(t.0, t.1)) }
+    entry(mut d, 6, page(10, 0, "https://a.example/old")); entry(mut d, 6, page(10, 1, "https://a.example/new")); entry(mut d, 7, pair(10, 1))
+    entry(mut d, 6, page(11, 0, "https://b.example/")); entry(mut d, 7, pair(11, 0)); entry(mut d, 12, pair(11, 1))
+    entry(mut d, 6, page(12, 0, "https://c.example/")); entry(mut d, 7, pair(12, 0)); entry(mut d, 16, pair(12, 0))
+    entry(mut d, 0, pair(2, 13)); entry(mut d, 6, page(13, 0, "https://d.example/")); entry(mut d, 7, pair(13, 0)); entry(mut d, 17, pair(2, 0))
+    entry(mut d, 0, pair(1, 14)); entry(mut d, 6, page(14, 0, "chrome://settings/")); entry(mut d, 7, pair(14, 0))
+    d.push(9)  // cut off while Chrome was writing
+    let t = read_session(d)
+    assert t.len() == 2 && t[0].url == "https://b.example/" && t[0].pinned && t[1].url == "https://a.example/new" && !t[1].pinned
+    assert t[0].title == "H\u{1F600}"
+    assert read_session([]).len() == 0 && read_session(b"SNSS").len() == 0
+}
+
+test "settings that differ from Chrome's own" {
+    let s = read_settings("{\"homepage\":\"https://h.example/\",\"homepage_is_newtabpage\":false,\"session\":{\"restore_on_startup\":5},\"bookmark_bar\":{\"show_on_all_tabs\":true}}", "{\"default_search_provider_data\":{\"template_url_data\":{\"url\":\"https://s.example/?q={searchTerms}&x={google:y}\"}},\"session\":{\"restore_on_startup\":4,\"startup_urls\":[\"https://go.example/\"]}}")
+    assert s.len() == 6 && s[0] == ("search.custom", "https://s.example/?q=%s&x=") && s[1] == ("search.engine", "custom") && s[2].1 == "https://h.example/"
+    assert s[3] == ("start.home", "https://go.example/") && s[4] == ("start.open", "home") && s[5] == ("look.bookmarks", "true")
+    assert read_settings("", "").len() == 0
+}
+
+test "what a new tab offers" {
+    let m = Move { standard: "no" }
+    assert offer(m, true) == "default" && offer(m, false) == ""
+    m.people = [Person { id: "Default", name: "Me" }]
+    assert offer(m, true) == "bring"
+    m.done = true
+    assert offer(m, true) == "default"
+    m.standard = "yes"
+    assert offer(m, true) == ""
+}

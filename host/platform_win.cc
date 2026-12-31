@@ -6,6 +6,7 @@
 #include <sapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -183,6 +184,50 @@ void StopTor() {
 }
 void OpenSystemPage(const std::string& name) {
   if (name == "wifi") ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);
+}
+std::string ChromeDir() {
+  wchar_t set[32768];  // for tests
+  const DWORD n = GetEnvironmentVariableW(L"LUME_CHROME_DIR", set, 32768);
+  const std::string dir = n && n < 32768 ? Slash(U(std::wstring(set, n))) : Known(FOLDERID_LocalAppData) + "/Google/Chrome/User Data";
+  return GetFileAttributesW(W(dir + "/Local State").c_str()) == INVALID_FILE_ATTRIBUTES ? "" : dir;
+}
+bool CopyOpenFile(const std::string& from, const std::string& to) {
+  HANDLE in = CreateFileW(W(from).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (in == INVALID_HANDLE_VALUE) return false;
+  HANDLE out = CreateFileW(W(to).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  bool ok = out != INVALID_HANDLE_VALUE;
+  std::vector<char> b(1 << 20);
+  for (DWORD n = 0, put = 0; ok; ) {
+    ok = ReadFile(in, b.data(), (DWORD)b.size(), &n, nullptr);
+    if (!ok || !n) break;
+    ok = WriteFile(out, b.data(), n, &put, nullptr) && put == n;
+  }
+  CloseHandle(in);
+  if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
+  return ok;
+}
+std::string IsStandardBrowser() {
+  wchar_t v[256];
+  DWORD n = sizeof v;
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\RegisteredApplications", L"Lume", RRF_RT_REG_SZ, nullptr, v, &n) != ERROR_SUCCESS) return "missing";
+  const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+  std::string out;
+  IApplicationAssociationRegistration* r = nullptr;
+  if (SUCCEEDED(CoCreateInstance(CLSID_ApplicationAssociationRegistration, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&r)))) {
+    out = "yes";
+    for (const wchar_t* kind : {L"http", L"https"}) {
+      PWSTR who = nullptr;
+      if (FAILED(r->QueryCurrentDefault(kind, AT_URLPROTOCOL, AL_EFFECTIVE, &who)) || !who || wcscmp(who, L"LumeHTML")) out = "no";
+      CoTaskMemFree(who);
+    }
+    r->Release();
+  }
+  if (com) CoUninitialize();
+  return out;
+}
+void ChooseStandardBrowser() {
+  // Windows 11 opens Lume's own page, Windows 10 the list of default apps.
+  ShellExecuteW(nullptr, L"open", L"ms-settings:defaultapps?registeredAppUser=Lume", nullptr, nullptr, SW_SHOWNORMAL);
 }
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
   DATA_BLOB i{static_cast<DWORD>(n), const_cast<BYTE*>(in)}, o{};

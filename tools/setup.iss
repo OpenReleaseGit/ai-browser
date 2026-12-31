@@ -22,6 +22,7 @@ WizardStyle=modern
 CloseApplications=yes
 UsePreviousAppDir=no
 UsePreviousGroup=no
+ChangesAssociations=yes
 [InstallDelete]
 ; Earlier builds were called Glasstide, and Kinglet before that, and lived in their own folders.
 Type: files; Name: "{autoprograms}\Glasstide.lnk"
@@ -34,6 +35,28 @@ Source: "{#Root}\build\windows\*"; DestDir: "{app}"; Flags: recursesubdirs ignor
 [Icons]
 Name: "{autoprograms}\Lume"; Filename: "{app}\lume.exe"; IconFilename: "{app}\lume.ico"
 Name: "{autodesktop}\Lume"; Filename: "{app}\lume.exe"; IconFilename: "{app}\lume.ico"; Check: OnDesktop
+[Registry]
+; Lets Windows offer Lume as the default browser. Only the person can choose it, in Windows' own settings.
+; Everything after --single-argument is one address, whatever it holds, so a link cannot pass options.
+Root: HKCU; Subkey: "Software\Classes\LumeHTML"; ValueType: string; ValueData: "Lume web page"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LumeHTML\Application"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Lume"
+Root: HKCU; Subkey: "Software\Classes\LumeHTML\Application"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\lume.ico"
+Root: HKCU; Subkey: "Software\Classes\LumeHTML\DefaultIcon"; ValueType: string; ValueData: "{app}\lume.ico"
+Root: HKCU; Subkey: "Software\Classes\LumeHTML\shell\open\command"; ValueType: string; ValueData: """{app}\lume.exe"" --single-argument %1"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume"; ValueType: string; ValueData: "Lume"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\DefaultIcon"; ValueType: string; ValueData: "{app}\lume.ico"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\shell\open\command"; ValueType: string; ValueData: """{app}\lume.exe"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Lume"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A lightweight browser that watches out for you."
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\lume.ico"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities\StartMenu"; ValueType: string; ValueName: "StartMenuInternet"; ValueData: "Lume"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "LumeHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "LumeHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "LumeHTML"
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Lume\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "LumeHTML"
+Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "LumeHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "LumeHTML"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Lume"; ValueData: "Software\Clients\StartMenuInternet\Lume\Capabilities"; Flags: uninsdeletevalue
 [Run]
 Filename: "{app}\lume.exe"; Description: "Open Lume"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\lume.exe"; Flags: nowait; Check: Reopen

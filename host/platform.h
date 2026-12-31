@@ -27,6 +27,14 @@ void RunInstaller(const std::string& path, bool reopen);
 void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended);
 void StopTor();
 void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address
+// Chrome's folder with all its profiles, or "" without one.
+std::string ChromeDir();
+// Copies a file that another program may have open. False if it cannot be read.
+bool CopyOpenFile(const std::string& from, const std::string& to);
+// Whether links from other programs open here: "yes", "no", "missing" when the system does not know Lume, or
+// "" where it cannot be told. Only the person can change it, on the system's own page.
+std::string IsStandardBrowser();
+void ChooseStandardBrowser();
 void CopyText(const std::string& text);
 void OpenInFiles(const std::string& path);
 int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap);

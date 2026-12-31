@@ -17,6 +17,8 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Masked tabs (Ctrl+Shift+K) for sites that watch too closely. Each one has its own cookies, goes out through Tor, your own proxy or your VPN, and answers with a common computer, screen, graphics card, time zone, language and a place you pick. Sites on your list, Reddit to begin with, always open masked, or you can mask everything. If the hidden route is down, nothing loads
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
+- Moves in from Chrome in one click, while Chrome is open: bookmarks with their folders, history, open tabs, search engine and start page, and your address. See [Moving from Chrome](#moving-from-chrome)
+- Can be the default browser, chosen in Windows' own settings
 - An animated assistant that runs on your own ChatGPT Plus or Pro plan: press Continue with ChatGPT and sign in on OpenAI's page. An OpenAI API key works too. Give it a task and it carries it out: it opens pages, clicks, types, drags, and runs tabs, downloads, bookmarks and settings. You see its steps as a checklist and can press Stop at any time
 - It asks before it buys, sends or deletes, and before anything it read in your mail, files or history could go to another site. The Assistant activity page lists everything it did
 - Hand off a task and it runs in its own tabs while you browse, up to four at once. Save tasks as routines, teach one by doing it once, and run it on command or on a schedule while the browser is open
@@ -53,6 +55,16 @@ Press Ctrl+Shift+F, or take the offer when a form comes up. PDFs with real field
 - The assistant cannot open the details, does not see what was filled in from them, and gets no picture of a page while they are on it. A website can still show them itself, such as on an order summary, and that text is part of the page. Sealed tabs teach it nothing
 
 It cannot protect you from a program that already controls your PC while the details are unlocked. On Linux, which is only for development, the file is not encrypted.
+
+## Moving from Chrome
+
+Open `lume://switch`, or take the offer on the new tab page. Lume reads Chrome's folder on your computer, changes nothing in it and sends nothing anywhere.
+
+- Up to 10,000 of the pages visited most recently come over. Bringing them over twice adds nothing twice
+- Tabs arrive asleep, so a hundred of them cost nothing until you open one
+- The address goes to Your details, which asks before it keeps it
+- Website sign-ins, passwords and cards are locked by Chrome to Chrome, and Lume does not try to break that. You sign in to each site once more
+- Extensions are listed with a link to get each one again. Some do not work in Lume yet
 
 ## Layout
 

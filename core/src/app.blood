@@ -54,7 +54,13 @@ pub struct Tab {
 }
 
 @derive(std.Json)
-pub struct Mark { pub url: str, pub title: str, pub icon: str = "" }
+pub struct Mark {
+    pub url: str
+    pub title: str
+    pub icon: str = ""
+    /// Empty for those in the bookmarks row. Folders inside folders are written `Work / Reports`.
+    pub folder: str = ""
+}
 
 @derive(std.Json)
 pub struct Visit { pub url: str, pub title: str, pub at: i64, pub times: u64 = 1 }
@@ -192,6 +198,7 @@ pub struct App {
     pub mask: glasstide.mask.Route = glasstide.mask.Route {}
     pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
+    pub move_in: glasstide.chrome.Move = glasstide.chrome.Move {}
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
 }

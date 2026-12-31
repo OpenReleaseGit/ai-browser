@@ -70,6 +70,16 @@ void Speak(const std::string& text, int rate, int volume) {
     if (talking == p) talking = 0;
   }).detach();
 }
+std::string ChromeDir() {
+  const std::string dir = Env("LUME_CHROME_DIR", Env("XDG_CONFIG_HOME", Env("HOME") + "/.config") + "/google-chrome");
+  return access((dir + "/Local State").c_str(), R_OK) ? "" : dir;
+}
+bool CopyOpenFile(const std::string& from, const std::string& to) {
+  std::error_code e;
+  return std::filesystem::copy_file(from, to, std::filesystem::copy_options::overwrite_existing, e);
+}
+std::string IsStandardBrowser() { return Env("LUME_TEST_DEFAULT"); }
+void ChooseStandardBrowser() {}
 void CopyText(const std::string& text) {
   if (FILE* f = popen("xclip -selection clipboard 2>/dev/null", "w")) { fwrite(text.data(), 1, text.size(), f); pclose(f); }
 }

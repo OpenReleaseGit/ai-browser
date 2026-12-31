@@ -1,7 +1,7 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, people = null, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['mask', 'Masked tabs', 'veil'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['mask', 'Masked tabs', 'veil'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle'], ['switch', 'Move from Chrome', 'open']];
 const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Mask: 'veil', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', 'Developer tools': 'code', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
@@ -108,6 +108,7 @@ const head = (title, ...right) => h('div.head', null, h('h2', null, title), ...r
 const DRAW = {
   shopping() { shopping(); },
   you: () => YOU(),
+  switch: () => moving(),
   settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
   history() {
     const box = h('input.q', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: () => { clearTimeout(timer); timer = setTimeout(() => send('history', { words: box.value }), 90); } });
@@ -117,8 +118,13 @@ const DRAW = {
   },
   bookmarks() {
     const file = h('input', { type: 'file', accept: '.html,.htm', hidden: true, onchange: async () => { if (file.files[0]) send('import', { html: await file.files[0].text() }); } }), note = h('span.soft');
-    main.append(head('Bookmarks', note, h('button.btn', { onclick: () => file.click(), title: 'Export bookmarks from Chrome as an HTML file, then choose it here' }, 'Import from Chrome')), file, holder);
-    on('bookmarks', (m) => holder.replaceChildren(m.rows.length ? h('div.card', null, ...m.rows.map((r) => { const e = h('div.it', null, favicon(r.icon, hostOf(r.url)), link(r.url, r.title, ' ', h('span.faint', null, hostOf(r.url))), iconBtn('trash', 'Remove', () => { send('unmark', { url: r.url }); e.remove(); })); return e; })) : none('No bookmarks yet. Press Ctrl+D on a page to keep it.')));
+    main.append(head('Bookmarks', note, h('button.btn', { onclick: () => file.click(), title: 'An HTML file with bookmarks, which every browser can export' }, 'Import a file'), h('button.btn', { onclick: () => send('go', { text: 'glasstide://switch/' }) }, 'Bring from Chrome')), file, holder);
+    const row = (r) => { const e = h('div.it', null, favicon(r.icon, hostOf(r.url)), link(r.url, r.title, ' ', h('span.faint', null, hostOf(r.url))), iconBtn('trash', 'Remove', () => { send('unmark', { url: r.url }); e.remove(); })); return e; };
+    on('bookmarks', (m) => {
+      const folders = new Map([['', []]]);
+      for (const r of m.rows) { const f = r.folder || ''; if (!folders.has(f)) folders.set(f, []); folders.get(f).push(r); }
+      holder.replaceChildren(...(m.rows.length ? [...folders].filter(([, rows]) => rows.length).flatMap(([name, rows]) => [name && h('h3', null, name), h('div.card', null, ...rows.map(row))].filter(Boolean)) : [none('No bookmarks yet. Press Ctrl+D on a page to keep it.')]));
+    });
     on('imported', (m) => { note.textContent = `${m.count} added`; send('bookmarks'); });
     send('bookmarks');
   },

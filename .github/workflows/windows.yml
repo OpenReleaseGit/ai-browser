@@ -78,12 +78,9 @@ jobs:
       - name: Open it on a few pages
         timeout-minutes: 20
         run: tools\try-windows.ps1
-      - name: Keep the pictures
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pictures
-          path: build/shots
+      - name: Move in from a running Chrome
+        timeout-minutes: 5
+        run: tools\try-chrome.ps1 -Exe build\windows\lume.exe
       - name: Make the installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
@@ -98,6 +95,15 @@ jobs:
       - name: Let it update itself
         timeout-minutes: 10
         run: tools\try-update.ps1 -Setup build\LumeSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
+      - name: Open links from other programs
+        timeout-minutes: 5
+        run: tools\try-chrome.ps1 -Exe "$env:LOCALAPPDATA\Programs\Lume\lume.exe" -Installed
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures
+          path: build/shots
       - name: Publish
         if: github.ref == 'refs/heads/main'  # started by hand on another branch, this only tests
         env:

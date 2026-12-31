@@ -2,9 +2,10 @@
 namespace glasstide.plugins
 
 /// Reads the engine's extension folder: `Extensions/<id>/<version>/manifest.json`.
-pub fn list(a: glasstide.app.App) -> str needs { std.sys.Fs } {
+pub fn list(a: glasstide.app.App) -> str needs { std.sys.Fs } { list_in("${a.data}/engine/Default/Extensions") }
+
+pub fn list_in(root: str) -> str needs { std.sys.Fs } {
     let out: Vec<str> = []
-    let root = "${a.data}/engine/Default/Extensions"
     for d in std.sys.Fs.list(root) ?? [] {
         if d.name.len() != 32 { continue }
         let newest = ""

@@ -15,6 +15,8 @@ public static class Win {
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr w);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr w, uint m, IntPtr a, string b, uint how, uint ms, out IntPtr r);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr d, int id);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr w);
   static string Name(IntPtr w) { var s = new StringBuilder(256); GetWindowText(w, s, 256); return s.ToString(); }
   static string Kind(IntPtr w) { var s = new StringBuilder(256); GetClassName(w, s, 256); return s.ToString(); }
   public static string[] Top() { var l = new List<string>(); EnumWindows((w, x) => { if (IsWindowVisible(w) && Name(w) != "") l.Add(Kind(w) + " '" + Name(w) + "'"); return true; }, IntPtr.Zero); return l.ToArray(); }
@@ -24,8 +26,9 @@ public static class Win {
     var box = IntPtr.Zero; var seen = "";
     EnumChildWindows(d, (w, x) => { if (Kind(w) == "Edit") { seen += GetDlgCtrlID(w) + " "; if (GetDlgCtrlID(w) == 1152) box = w; } return true; }, IntPtr.Zero);
     IntPtr r; if (box != IntPtr.Zero) SendMessageTimeout(box, 0x000C, IntPtr.Zero, path, 2, 3000, out r);
-    PostMessage(d, 0x0111, (IntPtr)1, IntPtr.Zero);
-    return "boxes: " + seen;
+    var ok = GetDlgItem(d, 1); SetForegroundWindow(d); System.Threading.Thread.Sleep(500);
+    PostMessage(ok, 0x00F5, IntPtr.Zero, IntPtr.Zero);  // BM_CLICK
+    return "boxes: " + seen + "button: " + (ok == IntPtr.Zero ? "none" : Kind(ok) + " '" + Name(ok) + "'");
   }
 }
 "@
@@ -63,7 +66,9 @@ try {
   for ($i = 0; $i -lt 20 -and $d -eq [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 500; $d = [Win]::Dialog("Choose where to save files") }
   Snap "settings-folder"
   if ($d -eq [IntPtr]::Zero) { Write-Host "no folder dialog. Windows: $([Win]::Top() -join '; ')"; $bad++ }
-  else { Start-Sleep 2; Write-Host "folder dialog open, $([Win]::Choose($d, $pick))"; Start-Sleep 3; if ([Win]::Dialog("Choose where to save files") -ne [IntPtr]::Zero) { Write-Host "  it is still open"; $bad++ } }
+  else { Start-Sleep 2; Write-Host "folder dialog open, $([Win]::Choose($d, $pick))"; Start-Sleep 3
+    if ([Win]::Dialog("Choose where to save files") -ne [IntPtr]::Zero) { Write-Host "  one more press"; [Win]::Choose($d, $pick) | Out-Null; Start-Sleep 3 }
+    if ([Win]::Dialog("Choose where to save files") -ne [IntPtr]::Zero) { Write-Host "  it is still open"; $bad++ } }
   $kept = Get-Content "$prof\settings.json" -Raw | ConvertFrom-Json
   Write-Host "home button=$($kept.'look.home') folder=$($kept.'files.folder')"
   if ($kept.'look.home' -ne "true" -or $kept.'files.folder' -notlike "*lume-picked") { $bad++; Write-Host "windows: $([Win]::Top() -join '; ')" }

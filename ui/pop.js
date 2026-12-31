@@ -41,8 +41,8 @@ const DRAW = {
     const z = s.zoom || 0, pct = Math.round(Math.pow(1.2, z * 0.5) * 100);
     show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('veil', 'New masked tab', act('mask_new'), 'Ctrl+Shift+K'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
-      row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this form', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
-      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('key', 'Your details', act('you_page')), sep(),
+      row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this page', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
+      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('lock', 'Passwords', act('key_page')), row('key', 'Your details', act('you_page')), sep(),
       row('people', 'Accounts', act('key', { key: 'CS+M' }), 'Ctrl+Shift+M'), row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
@@ -134,6 +134,25 @@ const DRAW = {
     } else lines('key', m.text, '');
     timer = setTimeout(close, stay);
   },
+  // Passwords: the card names the site and the person, never a password. The one exception is a new one it made up.
+  keys(m) {
+    const say = (t, more) => () => send(t, more), site = m.host.replace(/^www\./, '');
+    const lines = (icn, title, words, ...more) => show('', h('div.al', null, h('div.badge', null, icon(icn)), h('div.grow', null, h('h3', null, title), words && h('p', null, ...[words].flat()), ...more), iconBtn('x', 'Dismiss', m.card === 'save' || m.card === 'make' ? say('key_no') : close)));
+    const acts = (...b) => h('div.acts', null, ...b), main = (w, t) => h('button.btn.main', { onclick: say(t) }, w), btn = (w, t) => h('button.btn', { onclick: say(t) }, w);
+    const who = () => h('div.logins', null, ...m.people.map((p) => h('button.r', { onclick: say('key_use', { id: p.id }) }, icon('people'), h('span.grow.cut', null, p.user || 'No name', p.host !== m.host && h('span.faint', null, '  ' + p.host)))));
+    let stay = 20000;
+    if (m.card === 'offer') {
+      if (m.locked) lines('key', `Sign in to ${site}?`, m.hello ? 'I have your password. Windows will ask that it is you.' : 'I have your password for this site.', acts(main('Unlock and fill in', 'key_go'), btn('Not now', 'pop_close')));
+      else lines('key', `Sign in to ${site} as`, '', who());
+    } else if (m.card === 'pick') lines('key', 'Which one?', '', who());
+    else if (m.card === 'make') { lines('key', 'Use a strong password?', 'I made this one up. It is saved the moment you use it.', h('div.fresh', null, m.fresh), acts(main('Use it', 'key_make'), btn('No thanks', 'key_no'))); stay = 40000; }
+    else if (m.card === 'save') {
+      lines('key', m.update ? `Update the password for ${site}?` : `Save this password for ${site}?`, [m.user && h('b', null, m.user), m.user && '. ', m.first ? `I keep it encrypted on this PC${m.hello ? ', opened with Windows Hello' : ''}, and type it for you next time.` : m.update ? 'It replaces the one I have.' : 'I will type it for you next time.'].filter(Boolean),
+        acts(main(m.update ? 'Update' : 'Save', 'key_save'), btn('Not now', 'key_no')), !m.update && h('button.quiet', { onclick: say('key_never') }, 'Never on this site'));
+      stay = 45000;
+    } else { lines('key', m.text, ''); stay = 7000; }
+    timer = setTimeout(m.card === 'save' || m.card === 'make' ? say('key_no') : close, stay);
+  },
   downloads(m) {
     const live = m.files.slice(0, 6);
     show('', ...(live.length ? live.map((f) => {
@@ -219,7 +238,7 @@ const pictures = new Map();
 on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
-  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'peek') catching = false;
+  clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'keys' && m.kind !== 'peek') catching = false;
   if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
   at = m.id || 0; kind = m.kind;
   document.body.className = 'glass ' + (kind === 'command' ? 'command' : kind === 'grid' ? 'grid' : 'menu');

@@ -134,16 +134,34 @@ void Speak(const std::string& text, int rate, int volume) {
   }
 }
 void Hush() { if (auto* v = Voice()) v->Speak(L"", SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr); }
-void CopyText(const std::string& text) {
+static DWORD secret_at = 0;
+static void Copy(const std::string& text, bool secret) {
   if (!OpenClipboard(nullptr)) return;
   EmptyClipboard();
-  std::wstring w = W(text);
-  if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
-    memcpy(GlobalLock(h), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+  auto put = [](UINT kind, const void* p, size_t n) {
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (!h) return;
+    memcpy(GlobalLock(h), p, n);
     GlobalUnlock(h);
-    SetClipboardData(CF_UNICODETEXT, h);
+    if (!SetClipboardData(kind, h)) GlobalFree(h);
+  };
+  std::wstring w = W(text);
+  put(CF_UNICODETEXT, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+  if (secret) {
+    // What Windows looks at before it keeps a copy or sends it to other devices.
+    const DWORD no = 0;
+    for (auto name : {L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard"}) put(RegisterClipboardFormatW(name), &no, sizeof no);
   }
   CloseClipboard();
+  secret_at = secret ? GetClipboardSequenceNumber() : 0;
+}
+void CopyText(const std::string& text) { Copy(text, false); }
+void CopySecret(const std::string& text) { Copy(text, true); }
+void WipeSecret() {
+  if (!secret_at || GetClipboardSequenceNumber() != secret_at || !OpenClipboard(nullptr)) return;
+  EmptyClipboard();
+  CloseClipboard();
+  secret_at = 0;
 }
 void OpenInFiles(const std::string& path) {
   std::wstring w = W(path);
@@ -181,6 +199,31 @@ void StopTor() {
   WaitForSingleObject(tor, 3000);  // it holds its folder until it is gone
   CloseHandle(tor);
   tor = nullptr;
+}
+// Windows' own dialog, on a thread of its own so that the browser keeps running. Chromium's says "Upload" on its button.
+bool PickFolder(void* owner, const std::string& title, const std::string& start, std::function<void(const std::string&)> done) {
+  std::thread([owner = static_cast<HWND>(owner), title = W(title), start = W(start), done = std::move(done)]() mutable {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return;
+    for (auto& c : start) if (c == L'/') c = L'\\';  // the shell reads no other kind
+    IFileOpenDialog* d = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+      DWORD o = 0;
+      d->GetOptions(&o);
+      d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+      d->SetTitle(title.c_str());
+      IShellItem* at = nullptr;
+      if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(&at)))) { d->SetFolder(at); at->Release(); }
+      IShellItem* got = nullptr;
+      if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&got))) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(got->GetDisplayName(SIGDN_FILESYSPATH, &path))) { done(U(path)); CoTaskMemFree(path); }
+        got->Release();
+      }
+      d->Release();
+    }
+    CoUninitialize();
+  }).detach();
+  return true;
 }
 void OpenSystemPage(const std::string& name) {
   if (name == "wifi") ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);

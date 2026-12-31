@@ -30,6 +30,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(glasstide.addr.from_input(at(m, 1), glasstide.memory.engine(a)), true, false, 0) }; return }
     if glasstide.shop.own(mut a, m) { return }
     if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
+    if kind == "folder" { if a.settings.set("files.folder", at(m, 1)) { settings_changed(mut a, "files.folder") }; return }
     if kind == "vault" { glasstide.you.vault(mut a, m); return }
     if kind == "chrome" || kind == "default" { glasstide.chrome.event(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
@@ -102,6 +103,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
                 return
             }
             if glasstide.shop.answered(mut a, call, at(m, 3) == "1", at(m, 4)) { return }
+            if glasstide.keys.page_answered(mut a, id, call, at(m, 3) == "1", at(m, 4)) { return }
             if glasstide.you.page_answered(mut a, id, call, at(m, 3) == "1", at(m, 4)) { return }
             glasstide.jobs.page_answered(mut a, glasstide.app.id_of(at(m, 2)), at(m, 3) == "1", at(m, 4)) }
         "cdp_event" => if at(m, 2) == "Runtime.bindingCalled" { noticed(mut a, i, at(m, 3)) }
@@ -130,6 +132,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
     a.dock()
+    glasstide.keys.load(mut a)
     glasstide.you.start(a)
     glasstide.chrome.start(mut a)
     glasstide.update.start(mut a, at(m, 6))
@@ -339,6 +342,8 @@ priv fn noticed(mut a: glasstide.app.App, i: u64, params: str) needs { glasstide
             a.alert("danger", "clipboard", "This page tried to plant a command", "Do not paste anything it tells you to. ${std.text.join(r.reasons, " ")}", host)
         }
         "form" => glasstide.you.noticed(mut a, i)
+        "signin" => glasstide.keys.seen(mut a, i, glasstide.json.get(m, "kind"), glasstide.json.int(m, "max"))
+        "login" => glasstide.keys.sent(mut a, i, m)
         "learn" => glasstide.you.typed(mut a, i, glasstide.json.get(m, "fields"))
         "pdf" => glasstide.you.paper_seen(mut a, i)
         "terms" => terms(mut a, id, host, glasstide.json.get(m, "link"), glasstide.json.get(m, "name"))
@@ -443,7 +448,7 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
         "C+F" => find(mut a)
         "C+D" => toggle_mark(mut a)
-        "CS+F" => glasstide.you.fill(mut a, id)
+        "CS+F" => glasstide.keys.fill(mut a, id)
         "C+H" => { let _ = a.open("glasstide://history/", true, false, 0) }
         "C+J" => { let _ = a.open("glasstide://downloads/", true, false, 0) }
         "C+Comma" => { let _ = a.open("glasstide://settings/", true, false, 0) }
@@ -632,6 +637,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
             // Turning it on moves the page behind the mask right away.
             if on && a.at(a.active) is .Some(i) { if a.tabs[i].who == 0 { let u = a.tabs[i].url.clone(); let _ = glasstide.mask.open(mut a, u, true, 0) } }
         }
+        "folder" => glasstide.bridge.send(["folder", glasstide.app.n(tab), a.settings.get("files.folder")])
         "system" => glasstide.bridge.send(["system", glasstide.json.get(m, "page")])
         "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
         "capsule" => { a.cap_x = glasstide.json.int(m, "x"); a.cap_w = glasstide.json.int(m, "w") }
@@ -702,7 +708,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         }
         "pop_close" => a.close_pop()
         "pop_close_if" => if a.pop == glasstide.json.get(m, "kind") { a.close_pop() }
-        "pop_blur" => if !a.pop.is_empty() && a.pop != "find" && a.pop != "alert" && a.pop != "permission" && a.pop != "peek" && a.pop != "terms" && a.pop != "you" {
+        "pop_blur" => if !a.pop.is_empty() && a.pop != "find" && a.pop != "alert" && a.pop != "permission" && a.pop != "peek" && a.pop != "terms" && a.pop != "you" && a.pop != "keys" {
             a.pop_last = a.pop.clone()
             a.pop_last_at = glasstide.app.now_ms()
             a.close_pop()
@@ -823,7 +829,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "ai_new" => glasstide.helper.forget(mut a)
         "ai_answer" => glasstide.jobs.answered(mut a, glasstide.app.id_of(glasstide.json.get(m, "job")), glasstide.json.yes(m, "yes"), glasstide.json.yes(m, "always"))
         "ai_listen" => listen(mut a, glasstide.json.get(m, "audio"), glasstide.json.get(m, "type"))
-        _ => if !glasstide.shop.message(mut a, m) && !glasstide.chrome.message(mut a, who, m) { glasstide.you.from_page(mut a, who, tab, m) }
+        _ => if !glasstide.shop.message(mut a, m) && !glasstide.chrome.message(mut a, who, m) && !glasstide.keys.from_page(mut a, who, tab, m) { glasstide.you.from_page(mut a, who, tab, m) }
     }
 }
 
@@ -832,7 +838,7 @@ priv fn greet(mut a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
     if who == "dev" { a.tools = true }
     glasstide.app.to_page(who, state(a))
         if who == "pop" && !a.pop.is_empty() && a.pop != "permission" {
-        if a.pop == "alert" || a.pop == "terms" || a.pop == "you" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
+        if a.pop == "alert" || a.pop == "terms" || a.pop == "you" || a.pop == "keys" { glasstide.app.to_page("pop", a.pop_says) } else { let k = a.pop.clone(); pop_content(mut a, k, a.active) }
     }
 }
 
@@ -993,6 +999,7 @@ priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) nee
         send_suggestions(a, std.json.decode<Vec<str>>(parts[1]) ?? [])
         return
     }
+    if why.starts_with("leaks:") { glasstide.keys.leaks_heard(mut a, why[6..why.len()].clone(), error == 0 && status == 200, text); return }
     if why.starts_with("list:") { if status == 200 { glasstide.lists.arrived(mut a, why[5..why.len()].clone(), text) }; return }
     if why == "listen" {
         let o = glasstide.json.Obj.of("ai_heard")
@@ -1023,6 +1030,7 @@ pub fn settle(mut a: glasstide.app.App) needs { glasstide.app.Live } {
     glasstide.mask.tick(mut a)
     glasstide.shop.tick(mut a)
     glasstide.you.tick(mut a)
+    glasstide.keys.tick(mut a)
     if a.bar_h != a.strip_height() { a.layout(); a.changed = true }
     if a.changed { a.changed = false; push(a) }
     if a.shot_due > 0 && glasstide.app.now_ms() >= a.shot_due { a.shot_due = 0; take_shot(mut a, a.active) }

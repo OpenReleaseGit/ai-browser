@@ -52,6 +52,8 @@ pub struct Gate {
     /// Requests to look at again, now that it is clear what to say.
     pub back: Vec<Vec<str>> = []
     priv late: Vec<Late> = []
+    /// Windows that were stopped. They close a moment later, and get nothing until then.
+    priv dead: Map<str, bool>
     /// Address of the embedded part of the page that was pressed last.
     priv frames: Map<str, str>
     priv presses: Map<str, Press>
@@ -67,7 +69,7 @@ pub struct Gate {
 }
 
 pub fn Gate.new() -> Gate {
-    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new(), frames: Map.new() }
+    Gate { allowed: Map.new(), presses: Map.new(), young: Map.new(), opened: Map.new(), caught: Map.new(), own: Map.new(), free: Map.new(), refused: Map.new(), frames: Map.new(), dead: Map.new() }
 }
 
 /// How long a press explains what the page does next.
@@ -245,10 +247,17 @@ priv fn Gate.settle(mut g: Gate, id: str, opener: str, url: str, page: str, why:
     if why.is_empty() {
         if id != "0" { g.young.insert(id.clone(), Young { opener: opener.clone(), page: page.clone(), blank, bait: if g.fresh(opener, now, LATE) is .Some(p) { p.bait } else { false } }) }
     } else if why != "stray" && why != "frame" { g.catch_site(glasstide.addr.host_of(page)) }
+    if !why.is_empty() { g.bury(id) }
     // Also when it was stopped: what the page does with this tab next is part of the same trick.
     g.opened.insert(opener.clone(), Opened { at: now, url: url.clone() })
     Fate { id: id.clone(), opener: opener.clone(), url: url.clone(), why: why.clone() }
 }
+
+/// 0 stands for windows that were never made.
+priv fn Gate.bury(mut g: Gate, id: str) { if id != "0" { g.dead.insert(id.clone(), true) } }
+
+/// Whether this window was stopped, so that nothing it asks for may leave.
+pub fn Gate.is_dead(g: Gate, tab: str) -> bool { g.dead.contains(tab) }
 
 /// Takes one window out of waiting.
 priv fn Gate.release(mut g: Gate, i: u64, why: str, url: str, now: u64) -> Option<Fate> {
@@ -354,7 +363,7 @@ pub fn Gate.leave(mut g: Gate, r: glasstide.filter.Rules, tab: str, url: str, pa
         if !redirect { g.young.insert(tab.clone(), Young { opener: opener.clone(), page: from.clone(), blank: false, bait: y.bait }) }
         if why.is_empty() || why == "?" { return out }
         g.catch_site(glasstide.addr.host_of(from))
-        g.refused.insert(tab.clone(), Refusal { url: url.clone(), why: "popup" })
+        g.bury(tab)
         out.push(Fate { id: tab.clone(), opener, url: url.clone(), why })
         return out
     }
@@ -573,4 +582,20 @@ test "what a frame does to the page is not trusted" {
     assert g.refusal("1") == "" && !g.park("1", req)
     assert g.weigh(r, "1", "https://prizes.example/", SITE, "https://banner.example/x", 9000) == "frame"
     assert g.weigh(r, "1", "https://news.example/", SITE, "https://platform.twitter.com/x", 9000) == ""
+}
+
+test "a stopped window gets nothing while it closes" {
+    let g = Gate.new()
+    let r = glasstide.filter.Rules.new()
+    let _ = g.pressed(r, "1", press("none", "", false), 1000)
+    let .Some(f) = g.popup(r, "9", "1", "https://prizes.example/win", SITE, SITE, 1080) else { assert false; return }
+    assert f.why == "dead" && g.is_dead("9") && !g.is_dead("1")
+    // Not even once the core has said goodbye to it.
+    g.forget("9")
+    assert g.is_dead("9")
+    // Let in at first, and then on its way to an ad.
+    let _ = g.pressed(r, "2", press("link", "https://files.example/go", false), 1000)
+    let .Some(k) = g.popup(r, "10", "2", "https://files.example/go", SITE, SITE, 1080) else { assert false; return }
+    assert k.why == "" && !g.is_dead("10")
+    assert g.leave(r, "10", "https://x.popcash.net/go", "", true, false, false, 1100).len() == 1 && g.is_dead("10")
 }

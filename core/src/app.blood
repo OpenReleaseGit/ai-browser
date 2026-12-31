@@ -199,6 +199,7 @@ pub struct App {
     pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
     pub move_in: glasstide.chrome.Move = glasstide.chrome.Move {}
+    pub keys: glasstide.keys.Keys
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
 }
@@ -206,7 +207,7 @@ pub struct App {
 pub fn App.new() -> App {
     App {
         settings: glasstide.settings.Store.load("{}"), visit_at: Map.new(), prints: Map.new(),
-        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(), login: glasstide.signin.Login {}, you: glasstide.you.You.new(),
+        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(), login: glasstide.signin.Login {}, you: glasstide.you.You.new(), keys: glasstide.keys.Keys.new(),
     }
 }
 
@@ -494,7 +495,7 @@ pub fn App.load(mut a: App) needs { std.sys.Fs, std.sys.Random, glasstide.bridge
     }
     let name = fresh_key()
     a.event_name = std.enc.hex_str(name)
-    a.sentinel = "${(std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name).replace("__WELCOME__", "${glasstide.gate.WELCOME}${glasstide.watch.SIGN_IN}${glasstide.watch.PAYMENT}")}\n${std.sys.Fs.read_text("${a.ui}/page/form.js") ?? ""}"
+    a.sentinel = "${(std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name).replace("__WELCOME__", "${glasstide.gate.WELCOME}${glasstide.watch.SIGN_IN}${glasstide.watch.PAYMENT}")}\n${std.sys.Fs.read_text("${a.ui}/page/form.js") ?? ""}\n${std.sys.Fs.read_text("${a.ui}/page/login.js") ?? ""}"
 }
 
 pub fn App.index_visits(mut a: App) {

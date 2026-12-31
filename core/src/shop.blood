@@ -732,7 +732,7 @@ Then tell me in two or three plain sentences where it is cheapest including deli
 pub fn find(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
     let .Some(i) = item_at(a, id) else { return }
     let it = a.shop.all.items[i].clone()
-    if a.settings.get("ai.freedom") == "read" { say_here(mut a, "The assistant may only read", "Comparing stores needs it to open pages. Change this under Settings, Assistant."); return }
+    if a.settings.get("ai.freedom") == "read" { say_here(mut a, "The assistant may only read", "Comparing stores needs it to open pages. Change this in Settings, under Assistant."); return }
     if !a.can_ask() { a.panel = true; a.layout(); a.changed = true; glasstide.helper.ai_state(a); return }
     let place = a.settings.get("shop.place").trim()
     let skip = a.settings.get("shop.skip").trim()

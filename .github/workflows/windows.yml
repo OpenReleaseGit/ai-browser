@@ -72,12 +72,18 @@ jobs:
       - name: Move in from a running Chrome
         timeout-minutes: 5
         run: tools\try-chrome.ps1 -Exe build\windows\lume.exe
+      - name: Go through the settings
+        timeout-minutes: 4
+        run: tools\try-settings.ps1
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1
       - name: Try pop-ups, fake buttons and files from other sites
         timeout-minutes: 8
         run: node tools\try-popups.mjs build\windows\lume.exe
+      - name: Save, fill in, make up and import passwords
+        timeout-minutes: 6
+        run: New-Item -ItemType Directory -Force build\shots | Out-Null; node tools\try-passwords.mjs build\windows\lume.exe build\shots
       - name: Open it on a few pages
         timeout-minutes: 20
         run: tools\try-windows.ps1

@@ -30,7 +30,7 @@ $say = "document.querySelector('main').innerText"
 function Read-Saved($file) { "$(Get-Content $file -Raw -Encoding utf8 -ErrorAction SilentlyContinue)" }
 
 if (!$Installed) {
-  $from = Join-Path ([IO.Path]::GetTempPath()) "chrome from"; $prof = Join-Path ([IO.Path]::GetTempPath()) "lume-chrome"
+  $from = Join-Path ([IO.Path]::GetTempPath()) "chrome from"
   New-Item -ItemType Directory -Force "$from\Default" | Out-Null
   $mark = { param($name, $url) @{ type = "url"; name = $name; url = $url; id = "9"; date_added = "13370000000000000" } }
   $folder = { param($name, $id, $kids) @{ type = "folder"; name = $name; id = "$id"; children = @($kids); date_added = "13370000000000000" } }
@@ -41,22 +41,34 @@ if (!$Installed) {
   $c = Start-Process $chrome "--user-data-dir=`"$from`"", "--no-first-run", "--no-default-browser-check", "https://example.com/", "https://example.org/" -PassThru
   Start-Sleep 14
   Expect "Chrome is open" (!$c.HasExited)
+  $c.Refresh(); Write-Host "  title: '$($c.MainWindowTitle)'"
+  Get-ChildItem "$from\Default\History*", "$from\Default\Sessions\*", "$from\Default\*ookmarks*" | ForEach-Object {
+    # The same way in that Lume uses: sharing everything.
+    $how = try { $f = [IO.File]::Open($_.FullName, "Open", "Read", "ReadWrite, Delete"); $b = [byte[]]::new($f.Length); $f.Read($b, 0, $b.Length); $f.Dispose(); if ([Text.Encoding]::Latin1.GetString($b).Contains("example.com")) { "names example.com" } } catch { "$_" }
+    Write-Host "  $($_.Name) $($_.Length) $how"
+  }
   $env:LUME_CHROME_DIR = $from
-  $p = Start-Process $Exe "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://switch/" -PassThru
-  Expect "the page offers Chrome" (Until 25 { (Page "glasstide://switch*" $say) -like "*Bring them over*" })
-  Snap "chrome-before"
-  Page "glasstide://switch*" "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Bring them over').click()" | Out-Null
-  Expect "it finished" (Until 20 { (Page "glasstide://switch*" $say) -like "*Done. Chrome*" })
-  Start-Sleep 6; Snap "chrome-after"
-  Write-Host (Page "glasstide://switch*" $say)
-  $marks = Read-Saved "$prof\bookmarks.json"; $seen = Read-Saved "$prof\history.json"; $tabs = Read-Saved "$prof\session.json"
-  Expect "bookmarks and their folders" ($marks -like "*plain.example*" -and $marks -like "*Zoë*work.example*`"folder`":`"Work`"*")
-  Expect "history" ($seen -like "*example.com*" -and $seen -like "*example.org*" -and $seen -like "*Example Domain*")
-  Expect "open tabs" ($tabs -like "*example.com*" -and $tabs -like "*example.org*")
-  Expect "the copies are gone" (!(Test-Path "$prof\moving"))
+  function Bring($name) {
+    $prof = Join-Path ([IO.Path]::GetTempPath()) "lume-$name"
+    $p = Start-Process $Exe "--profile=$($prof.Replace('\','/'))", "--remote-debugging-port=9333", "glasstide://switch/" -PassThru
+    Expect "$name`: the page offers Chrome" (Until 25 { (Page "glasstide://switch*" $say) -like "*Bring them over*" })
+    Snap "$name-before"
+    Page "glasstide://switch*" "[...document.querySelectorAll('button')].find((b) => b.textContent === 'Bring them over').click()" | Out-Null
+    Expect "it finished" (Until 20 { (Page "glasstide://switch*" $say) -like "*Done. Chrome*" })
+    Start-Sleep 6; Snap "$name-after"
+    Write-Host (Page "glasstide://switch*" $say)
+    $marks = @(Read-Saved "$prof\bookmarks.json" | ConvertFrom-Json); $seen = Read-Saved "$prof\history.json"; $tabs = Read-Saved "$prof\session.json"
+    Expect "bookmarks and their folders" ($marks.Count -eq 2 -and $marks[0].folder -eq "" -and $marks[1].title -eq "Zoë" -and $marks[1].folder -eq "Work")
+    Expect "history" ($seen -like "*example.com*" -and $seen -like "*example.org*" -and $seen -like "*Example Domain*")
+    Expect "open tabs" ($tabs -like "*example.com*" -and $tabs -like "*example.org*")
+    Expect "the copies are gone" (!(Test-Path "$prof\moving"))
+    $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Expect "it closes by itself" $false }
+    Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
+  Bring "chrome-open"
   Expect "Chrome is still open" (!$c.HasExited)
-  $p.CloseMainWindow() | Out-Null; if (!$p.WaitForExit(8000)) { Expect "it closes by itself" $false }
-  Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  $c.CloseMainWindow() | Out-Null; $c.WaitForExit(8000) | Out-Null
+  Bring "chrome-closed"
   Stop-Process $c.Id -Force -ErrorAction SilentlyContinue
 } else {
   Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2

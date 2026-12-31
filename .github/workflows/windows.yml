@@ -69,6 +69,9 @@ jobs:
           Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments "-arch=x64 -host_arch=x64" | Out-Null
           blood --version
           tools\build-windows.ps1 -Cef build\sdk -Tor build\tor -Version "0.1.$env:GITHUB_RUN_NUMBER"
+      - name: Move in from a running Chrome
+        timeout-minutes: 5
+        run: tools\try-chrome.ps1 -Exe build\windows\lume.exe
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1
@@ -78,9 +81,6 @@ jobs:
       - name: Open it on a few pages
         timeout-minutes: 20
         run: tools\try-windows.ps1
-      - name: Move in from a running Chrome
-        timeout-minutes: 5
-        run: tools\try-chrome.ps1 -Exe build\windows\lume.exe
       - name: Make the installer
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"

@@ -261,9 +261,10 @@ string CopyChrome(const string& from, const string& to) {
     // The file and its log belong together. If Chrome wrote to the file meanwhile, take both again.
     for (int i = 0; i < 4; i++) {
       const auto before = fs::last_write_time(path, e);
-      const bool ok = CopyOpenFile(from + "/" + name, to + "/" + name);
+      bool ok = CopyOpenFile(from + "/" + name, to + "/" + name);
       fs::remove(FsPath(to + "/" + name + "-wal"), e);
-      if (fs::exists(FsPath(from + "/" + name + "-wal"), e)) CopyOpenFile(from + "/" + name + "-wal", to + "/" + name + "-wal");
+      // Without its log the file can look complete and still miss the latest, or everything.
+      if (fs::exists(FsPath(from + "/" + name + "-wal"), e)) ok &= CopyOpenFile(from + "/" + name + "-wal", to + "/" + name + "-wal");
       if (!ok && i == 3) lost += (lost.empty() ? "" : " ") + name;
       if (ok && fs::last_write_time(path, e) == before) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(150));

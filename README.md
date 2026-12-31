@@ -23,6 +23,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Shopping: a list with the best price and stock for each thing. On a product page, press the bag in the strip and point at the stock level, and the browser tells you when it is back, nearly gone or cheaper. It reads watched pages one at a time in the background, every 30 minutes by default and only while it is open
 - Find cheapest: the assistant compares stores, then the browser opens each page itself to check the price and stock. Look-alike stores are left out
 - Remembers what you type into forms and fills in the next one, on websites and in PDFs. It works with any question a form asks, not only name and address. See [Your details](#your-details)
+- A password manager: saves a password after you sign in, signs you in with a click, and makes up strong ones for new sites. It points out weak, reused and leaked ones, and imports your list from Chrome, Edge, Firefox or Bitwarden. See [Passwords](#passwords)
 - Chromium's full developer tools, beside the page, under it or in their own window: F12, Ctrl+Shift+J for the console, Ctrl+Shift+C to pick an element
 - About 60 settings, and a page that says what each installed extension is able to do
 
@@ -40,6 +41,20 @@ The threat monitor is on by default, and so is its voice:
 
 What a mask cannot do: if you sign in, the site knows it is you. Window size, installed fonts and the way you write can still give hints. Tor Browser hides more. Video calls do not work in masked tabs, because they would show your address. Websites never see a hardware (MAC) address, only your own network does, and Windows can change it: Settings, Mask links to the switch. The assistant cannot see masked tabs, and does not open sites that must be masked.
 
+## Passwords
+
+They are in the same encrypted file as [your details](#your-details), so one unlock opens both and one recovery code brings both back.
+
+- A password is saved only when you say so, and only after the sign-in seems to have worked. Nothing is saved from sealed or masked tabs
+- It is typed only on the site it belongs to, only after you click, and never on a look-alike site or a page that is not encrypted. The page is checked again right before typing
+- The cards that offer to sign you in never contain a password. The page of passwords gets one only when you press Show, and hides it again after 30 seconds
+- A copied password stays out of the Windows clipboard history and is taken off the clipboard after a minute
+- While locked, Lume still knows for which sites it has a password, from scrambled prints. It does not know the password
+- The leak check runs when you press it. It sends the first five letters of each password's SHA-1 print to [Have I Been Pwned](https://haveibeenpwned.com/Passwords) and compares the answer on your computer
+- The assistant cannot read them or open their page
+
+To import, export a CSV file from the old browser and choose it on the page of passwords. Delete that file afterwards: anyone can read it.
+
 ## Your details
 
 Press Ctrl+Shift+F, or take the offer when a form comes up. PDFs with real fields, and flat ones with only lines and labels, open in a page where you can type, have it filled in, and save a copy.
@@ -49,7 +64,7 @@ Press Ctrl+Shift+F, or take the offer when a form comes up. PDFs with real field
 - A recovery code, shown once, opens it after a PIN reset or on a new PC
 - It locks itself after five minutes, or the time you pick. While locked it can still learn, but nothing can be read out
 - Nothing is filled in until you say so. Boxes a page hides are skipped, and look-alike sites get nothing
-- Passwords, card security codes and one-time codes are never kept. Card numbers, tax numbers and other private answers are kept and filled in only when you say yes to them
+- Card security codes and one-time codes are never kept. Card numbers, tax numbers and other private answers are kept and filled in only when you say yes to them
 - The assistant cannot open the details, does not see what was filled in from them, and gets no picture of a page while they are on it. A website can still show them itself, such as on an order summary, and that text is part of the page. Sealed tabs teach it nothing
 
 It cannot protect you from a program that already controls your PC while the details are unlocked. On Linux, which is only for development, the file is not encrypted.
@@ -70,7 +85,8 @@ See [docs/building.md](docs/building.md) to build it.
 - Signing in to Gmail, Docs, Meet and other Google sites, and working in them
 - Continue with ChatGPT with a real account, and the assistant against the real OpenAI service. Both have only talked to a stand-in. Using a plan in other apps is an OpenAI preview, so it may change
 - Unlocking your details with a real face, finger or PIN, and with a real security chip. The build machine has neither, so only the encryption, the recovery code and the Windows account layer are checked there
-- Filling in forms inside a frame from another site, such as most card payment boxes. These are left alone
+- Saving and filling in passwords on real sites. It was tried on stand-in pages for sign-in, two-step sign-in, sign-up and password change. The leak check has not talked to the real service yet
+- Filling in forms and passwords inside a frame from another site, such as most card payment boxes. These are left alone
 - Pop-up and fake button blocking on real download sites. It was tried on stand-in pages with the usual tricks. Fake buttons drawn inside a frame from another site are not marked, but the windows and detours they start are stopped
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
 - Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens

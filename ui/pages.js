@@ -1,8 +1,8 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
 let all = [], ai = {}, up = {}, people = null, timer = 0;
-const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['mask', 'Masked tabs', 'veil'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Mask: 'veil', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', 'Developer tools': 'code', Updates: 'reload', Privacy: 'mask' };
+const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['mask', 'Masked tabs', 'veil'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['passwords', 'Passwords', 'lock'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
+const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Mask: 'veil', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Passwords: 'lock', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', 'Developer tools': 'code', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
@@ -70,6 +70,7 @@ const EXTRAS = {
   Updates: () => { send('update'); return [updates()]; },
   Mask: () => [extra('Try it', 'Opens a tab as someone else. Ctrl+Shift+K does the same.', h('button.btn.main', { onclick: () => send('mask_new') }, 'New masked tab')),
     extra('Hardware (MAC) address', 'Websites never see it, only the Wi-Fi you are on. Windows can use a new random one for every network: turn on Random hardware addresses.', h('button.btn', { onclick: () => send('system', { page: 'wifi' }) }, 'Open Wi-Fi settings'))],
+  Passwords: () => [extra('Saved passwords', 'See, change, import and check them.', h('button.btn', { onclick: () => send('key_page') }, 'Open'))],
   'Your details': () => [extra('See and change them', 'Everything I would fill in, and how it is locked.', h('button.btn', { onclick: () => send('you_page') }, 'Open'))],
   Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
   Assistant: () => {
@@ -108,6 +109,7 @@ const head = (title, ...right) => h('div.head', null, h('h2', null, title), ...r
 const DRAW = {
   shopping() { shopping(); },
   you: () => YOU(),
+  passwords: () => PASSWORDS(),
   settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
   history() {
     const box = h('input.q', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: () => { clearTimeout(timer); timer = setTimeout(() => send('history', { words: box.value }), 90); } });

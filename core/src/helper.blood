@@ -745,7 +745,7 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
         }
         "change_setting" => {
             let key = told(s.args, "key")
-            if key.starts_with("ai.") || key.starts_with("you.") { reply(mut a, "The assistant cannot change its own settings or those for the person's details. Tell the person where to find them."); return }
+            if key.starts_with("ai.") || key.starts_with("you.") || key.starts_with("keys.") { reply(mut a, "The assistant cannot change its own settings or those for the person's details. Tell the person where to find them."); return }
             if a.settings.set(key, told(s.args, "value")) { a.save_settings(); glasstide.core.settings_changed(mut a, key); reply(mut a, "Changed.") }
             else { reply(mut a, "That setting or value does not exist. Use list_settings.") }
         }

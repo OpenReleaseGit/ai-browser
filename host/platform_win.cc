@@ -133,16 +133,34 @@ void Speak(const std::string& text, int rate, int volume) {
   }
 }
 void Hush() { if (auto* v = Voice()) v->Speak(L"", SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr); }
-void CopyText(const std::string& text) {
+static DWORD secret_at = 0;
+static void Copy(const std::string& text, bool secret) {
   if (!OpenClipboard(nullptr)) return;
   EmptyClipboard();
-  std::wstring w = W(text);
-  if (HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
-    memcpy(GlobalLock(h), w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+  auto put = [](UINT kind, const void* p, size_t n) {
+    HGLOBAL h = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (!h) return;
+    memcpy(GlobalLock(h), p, n);
     GlobalUnlock(h);
-    SetClipboardData(CF_UNICODETEXT, h);
+    if (!SetClipboardData(kind, h)) GlobalFree(h);
+  };
+  std::wstring w = W(text);
+  put(CF_UNICODETEXT, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+  if (secret) {
+    // What Windows looks at before it keeps a copy or sends it to other devices.
+    const DWORD no = 0;
+    for (auto name : {L"ExcludeClipboardContentFromMonitorProcessing", L"CanIncludeInClipboardHistory", L"CanUploadToCloudClipboard"}) put(RegisterClipboardFormatW(name), &no, sizeof no);
   }
   CloseClipboard();
+  secret_at = secret ? GetClipboardSequenceNumber() : 0;
+}
+void CopyText(const std::string& text) { Copy(text, false); }
+void CopySecret(const std::string& text) { Copy(text, true); }
+void WipeSecret() {
+  if (!secret_at || GetClipboardSequenceNumber() != secret_at || !OpenClipboard(nullptr)) return;
+  EmptyClipboard();
+  CloseClipboard();
+  secret_at = 0;
 }
 void OpenInFiles(const std::string& path) {
   std::wstring w = W(path);

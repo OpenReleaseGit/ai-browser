@@ -73,6 +73,18 @@ void Speak(const std::string& text, int rate, int volume) {
 void CopyText(const std::string& text) {
   if (FILE* f = popen("xclip -selection clipboard 2>/dev/null", "w")) { fwrite(text.data(), 1, text.size(), f); pclose(f); }
 }
+static std::string secret;
+void CopySecret(const std::string& text) { CopyText(secret = text); }
+void WipeSecret() {
+  std::string now;
+  if (FILE* f = popen("xclip -selection clipboard -o 2>/dev/null", "r")) {
+    char b[600];
+    now.assign(b, fread(b, 1, sizeof b, f));
+    pclose(f);
+  }
+  if (!secret.empty() && now == secret) CopyText("");
+  secret.clear();
+}
 void OpenInFiles(const std::string& path) {
   auto dir = std::filesystem::path(path).parent_path().string();
   std::thread([dir] { if (pid_t p = Start({"xdg-open", dir})) waitpid(p, nullptr, 0); }).detach();

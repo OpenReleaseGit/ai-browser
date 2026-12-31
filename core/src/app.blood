@@ -74,6 +74,8 @@ pub struct File {
     pub at: i64 = 0
     pub score: u64 = 0
     pub why: Vec<str> = []
+    /// An empty tab opened only for this file. The engine stops reporting if it closes before the file is here.
+    pub tab: u64 = 0
     /// Came from a sealed or masked tab: its address is not written down, and a retry would go out in the open.
     pub hush: bool = false
 }
@@ -430,7 +432,7 @@ pub fn App.save_guard(a: App) needs { std.sys.Fs } {
 
 pub fn App.save_files(a: App) needs { std.sys.Fs } {
     let kept = a.files.clone()
-    for f in mut kept { if f.hush { f.url = "" } }
+    for f in mut kept { f.tab = 0; if f.hush { f.url = "" } }
     a.write("downloads.json", std.json.encode(kept))
 }
 pub fn App.save_marks(a: App) needs { std.sys.Fs } { a.write("bookmarks.json", std.json.encode(a.marks)) }

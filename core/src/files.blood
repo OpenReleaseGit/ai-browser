@@ -16,11 +16,19 @@ priv fn begin(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     // Until it is checked, a file carries an ending nothing opens.
     a.files.retain { f => f.id != engine || f.state == "done" || f.state == "held" }
     for f in mut a.files { if f.id == engine { f.id = f.id + 1_000_000 + f.at.to_u64() } }
-    let hush = if a.at(glasstide.app.id_of(m[2])) is .Some(i) { a.tabs[i].sealed } else { false }
-    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
+    let tab = glasstide.app.id_of(m[2])
+    let hush = if a.at(tab) is .Some(i) { a.tabs[i].sealed } else { false }
+    let lone = m.len() > 7 && m[7] == "1" && a.at(tab).is_some()
+    a.files.push(glasstide.app.File { id: engine, name: leaf(path), url: m[3].clone(), hush, tab: if lone { tab } else { 0u64 }, path: path.clone(), size: std.num.parse_i64(m[6]) ?? -1, at: glasstide.app.wall_s() })
     let ask = a.settings.on("files.ask")
-    glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path } else { "$path.checking" }, if ask { "1" } else { "0" }])
+    glasstide.bridge.send(["dl_accept", m[1].clone(), if ask { path.clone() } else { "$path.checking" }, if ask { "1" } else { "0" }])
     a.changed = true
+    if lone && a.at(tab) is .Some(i) {
+        // Back to the page the person clicked on. The empty tab goes when the file is here.
+        a.tabs[i].title = "Downloading ${leaf(path)}"
+        let from = a.tabs[i].opener
+        if a.active == tab && a.at(from).is_some() { a.show(from) }
+    }
     let o = glasstide.json.Obj.of("download_started")
     o.text("name", name)
     glasstide.app.to_page("bar", o.end())
@@ -79,10 +87,30 @@ priv fn update(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live
     match m[2] {
         "done" => done(mut a, i, actual)
         "active" => { if was != "paused" { a.files[i].state = "active" } }
-        _ => { a.files[i].state = m[2].clone(); let _ = try std.sys.Fs.remove("${a.files[i].path}.checking") }
+        _ => { a.files[i].state = m[2].clone(); a.files[i].speed = 0; if m[2] == "failed" && m.len() > 7 { a.files[i].why = [reason(std.num.parse_i64(m[7]) ?? 0)] }; let _ = try std.sys.Fs.remove("${a.files[i].path}.checking") }
     }
     if a.files[i].state != was { a.changed = true; a.save_files() }
+    let empty = a.files[i].tab
+    if empty > 0 && a.files[i].state != "active" && a.files[i].state != "paused" { a.files[i].tab = 0; if a.at(empty) is .Some(_) { a.close(empty) } }
     tell_all(a)
+}
+
+/// Why the engine gave up, in plain words. The numbers are Chromium's own.
+priv fn reason(code: i64) -> str {
+    match code {
+        2 => "I am not allowed to write in that folder."
+        3 => "The disk is full."
+        5 => "The name or folder path is too long."
+        6 => "The file is too large for that disk."
+        7 | 11 | 12 => "Windows security blocked this file."
+        20 | 21 | 22 | 24 => "The connection was lost."
+        23 | 37 => "The website is not answering."
+        30 | 33 | 38 => "The website did not send the whole file."
+        34 | 36 => "The website refused. You may need to sign in there first."
+        35 => "The website's certificate is not valid."
+        1 | 10 | 13 | 14 | 15 => "I could not write the file."
+        _ => "It stopped unexpectedly."
+    }
 }
 
 priv fn done(mut a: glasstide.app.App, i: u64, actual: str) needs { glasstide.app.Live } {

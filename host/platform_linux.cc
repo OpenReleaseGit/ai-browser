@@ -32,6 +32,7 @@ std::string DataDir() {
   }();
   return dir;
 }
+std::string NativePath(std::string path) { return path; }
 std::string DownloadsDir() { return Env("HOME") + "/Downloads"; }
 std::filesystem::path FsPath(const std::string& s) { return s; }
 void* CoreSymbol(const char* name) {

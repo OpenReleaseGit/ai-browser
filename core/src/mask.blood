@@ -236,7 +236,7 @@ pub fn wanted(a: glasstide.app.App, url: str) -> bool {
 }
 
 /// What the assistant hears instead of such a page. Masked tabs are private from it, so opening one would only lose its place.
-pub fn refusal(url: str) -> str { "${glasstide.addr.host_of(url)} only opens in a masked tab, and masked tabs are private from you. Tell the person. They can open it themselves, or change this under Settings, Mask." }
+pub fn refusal(url: str) -> str { "${glasstide.addr.host_of(url)} only opens in a masked tab, and masked tabs are private from you. Tell the person. They can open it themselves, or change this under Settings, Masked tabs." }
 
 /// A site on the person's list was about to open in an ordinary tab. Nothing was sent to it yet.
 pub fn divert(mut a: glasstide.app.App, i: u64, url: str) needs { glasstide.app.Live } {

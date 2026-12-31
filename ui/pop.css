@@ -38,6 +38,7 @@ body:not(.command) #cmd { position: fixed; left: -3000px; top: 0; width: 600px; 
 .who { display: flex; gap: 12px; align-items: center; } .who p { margin: 0; }
 .field { width: 100%; height: 38px; margin: 14px 0; padding: 0 14px; border-radius: 19px; border: 1px solid var(--line); background: #ffffff0a; } .field:focus { border-color: var(--accent); outline: none; }
 .p .dots { --card: #0d0f15; gap: 12px; }
+.logins { margin-top: 10px; max-height: 220px; overflow-y: auto; display: grid; gap: 6px; } .logins .r { min-height: 40px; background: #ffffff0d; } .logins .r:hover { background: var(--press); } .fresh { font: 600 15px/1.5 ui-monospace, Consolas, monospace; margin-top: 10px; padding: 9px 13px; border-radius: 13px; border: 1px solid var(--line); background: #ffffff0a; overflow-wrap: anywhere; } .al p b { color: var(--ink); font-weight: 600; }
 
 /* Google's apps. An app that is already open has light under its name, as the open tab does in the strip. */
 #in.apps { padding: 10px; } .apps .top { display: flex; align-items: baseline; padding: 6px 8px 8px; font-size: 12px; } .apps h3 { font: 600 14px/1.35 var(--display); }

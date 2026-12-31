@@ -1631,6 +1631,15 @@ const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect};
 
 // ---- app -------------------------------------------------------------------------------------
 
+// The address or file Lume was asked to open. A line handed over by a second start on Windows ends in a
+// zero, which --single-argument takes along with the address.
+string AskedFor(CefRefPtr<CefCommandLine> c) {
+  CefCommandLine::ArgumentList a;
+  c->GetArguments(a);
+  const string s = a.empty() ? "" : a[0].ToString();
+  return s.substr(0, s.find('\0'));
+}
+
 class LumeApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
@@ -1674,9 +1683,7 @@ class LumeApp : public CefApp, public CefBrowserProcessHandler {
       if (g.window) g.window->Close();
       return true;
     }
-    CefCommandLine::ArgumentList a;
-    c->GetArguments(a);
-    Emit({"relaunch", a.empty() ? "" : a[0].ToString()});
+    Emit({"relaunch", AskedFor(c)});
     if (g.window) {
       if (g.window->IsMinimized()) g.window->Restore();
       g.window->BringToTop();
@@ -1728,10 +1735,8 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   s.background_color = 0;  // each surface sets its own; the floating one stays clear
   s.log_severity = LOGSEVERITY_ERROR;
   // First in the queue, so that the core knows its folders before the window reports in.
-  CefCommandLine::ArgumentList a;
-  cl->GetArguments(a);
   Emit({"account", g.root, g.account});
-  Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform,
+  Emit({"hello", data, DownloadsDir(), g.ui_dir, AskedFor(cl), kPlatform,
         cl->GetSwitchValue("update-feed").ToString()});
   Emit({"engine", MAKE_STRING(CHROME_VERSION_MAJOR), MAKE_STRING(CHROME_VERSION_MAJOR) "." MAKE_STRING(CHROME_VERSION_MINOR) "." MAKE_STRING(CHROME_VERSION_BUILD) "." MAKE_STRING(CHROME_VERSION_PATCH)});
   MarkRunning();

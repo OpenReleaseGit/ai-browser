@@ -4,7 +4,7 @@ $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 New-Item -ItemType Directory -Force $Shots | Out-Null
 $Dir = (Resolve-Path $Dir).Path; $Shots = (Resolve-Path $Shots).Path
-$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; monitor = "glasstide://shield/"; pdf = "glasstide://pdf/" }
+$pages = [ordered]@{ newtab = ""; web = "https://example.com/"; google = "https://www.google.com/"; gmail = "https://mail.google.com/"; terms = "https://policies.google.com/terms"; lookalike = "https://paypa1.com/"; settings = "glasstide://settings/"; shopping = "glasstide://shopping/"; monitor = "glasstide://shield/"; pdf = "glasstide://pdf/" }
 $bad = 0
 function Snap($name) {
   $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds

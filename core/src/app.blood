@@ -43,6 +43,8 @@ pub struct Tab {
     /// The execution context of Lume's own script in the page.
     pub world: str = ""
     pub opener: u64 = 0
+    /// The page sells something.
+    pub product: bool = false
     /// Given a size of its own, because the assistant works in it while it is out of sight.
     pub sized: bool = false
 }
@@ -173,6 +175,7 @@ pub struct App {
     /// The clock on the wall, as the panel wrote it. The assistant needs it for words like "yesterday".
     pub local_time: str = ""
     pub login: glasstide.signin.Login
+    pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
     pub you: glasstide.you.You
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false

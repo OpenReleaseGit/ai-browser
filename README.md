@@ -61,7 +61,7 @@ It cannot protect you from a program that already controls your PC while the det
 Open `lume://switch`, or take the offer on the new tab page. Lume reads Chrome's folder on your computer, changes nothing in it and sends nothing anywhere.
 
 - Up to 10,000 of the pages visited most recently come over. Bringing them over twice adds nothing twice
-- Tabs arrive asleep, so a hundred of them cost nothing until you open one
+- Tabs arrive asleep, so a hundred of them cost nothing until you open one. On Windows, Chrome locks its open tabs while it runs, so close it first to bring those
 - The address goes to Your details, which asks before it keeps it
 - Website sign-ins, passwords and cards are locked by Chrome to Chrome, and Lume does not try to break that. You sign in to each site once more
 - Extensions are listed with a link to get each one again. Some do not work in Lume yet

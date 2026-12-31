@@ -277,7 +277,11 @@ string CopyChrome(const string& from, const string& to) {
     if (name.rfind("Session_", 0) == 0) days.push_back(name);
   }
   std::sort(days.rbegin(), days.rend());
-  for (size_t i = 0; i < days.size() && i < 2; i++) CopyOpenFile(from + "/Sessions/" + days[i], to + "/Session_" + S(i + 1));
+  for (size_t i = 0; i < days.size() && i < 2; i++) {
+    if (CopyOpenFile(from + "/Sessions/" + days[i], to + "/Session_" + S(i + 1))) continue;
+    // On Windows an open Chrome lets nobody read this one. The one before it holds old tabs, not the open ones.
+    if (i == 0) { lost += (lost.empty() ? "" : " ") + string("Session"); break; }
+  }
   return lost;
 }
 void SweepRemoved() {

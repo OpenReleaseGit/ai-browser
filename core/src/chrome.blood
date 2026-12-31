@@ -164,9 +164,12 @@ priv fn unpack(mut a: glasstide.app.App, failed: str) needs { glasstide.app.Live
         let s = if !a.settings.on("private.history") { "Left out, because Lume is set not to keep history" } else if lost.contains(" History ") { "Chrome would not let go of its history. Close Chrome and try again" } else { history(mut a, here) }
         a.move_in.got.push(("history", s))
     }
-    if want.contains(" tabs ") { let s = tabs(mut a, here); a.move_in.got.push(("tabs", s)) }
+    if want.contains(" tabs ") { 
+        let s = if lost.contains(" Session ") { "Chrome locks these while it is open. Close every Chrome window and try again" } else { tabs(mut a, here) }
+        a.move_in.got.push(("tabs", s))
+    }
     if want.contains(" settings ") { let s = settings(mut a, from); a.move_in.got.push(("settings", s)) }
-    if want.contains(" address ") { let s = address(mut a, here); a.move_in.got.push(("address", s)) }
+    if want.contains(" address ") { let s = if lost.contains(" Web Data ") { "Chrome would not let go of it. Close Chrome and try again" } else { address(mut a, here) }; a.move_in.got.push(("address", s)) }
 }
 
 priv fn some(n: u64, one: str, many: str) -> str { if n == 0 { "Nothing new" } else if n == 1 { "1 $one" } else { "$n $many" } }

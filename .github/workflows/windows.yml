@@ -7,7 +7,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: windows
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 env:
   BLOOD: 0.0.26
@@ -78,6 +78,7 @@ jobs:
         timeout-minutes: 10
         run: tools\try-update.ps1 -Setup build\LumeSetup.exe -Version "0.1.$env:GITHUB_RUN_NUMBER"
       - name: Publish
+        if: github.ref == 'refs/heads/main'  # started by hand on another branch, this only tests
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

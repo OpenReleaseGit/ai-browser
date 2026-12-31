@@ -8,6 +8,9 @@ function Wait-For([string]$What, [int]$Seconds, [scriptblock]$Test) {
   for ($i = 0; $i -lt $Seconds * 2; $i++) { if (& $Test) { Write-Host "ok: $What"; return }; Start-Sleep -Milliseconds 500 }
   Get-Content "$data\update.json", "build\web.log" -ErrorAction SilentlyContinue | Write-Host
   Get-ChildItem $data, "$data\update" -ErrorAction SilentlyContinue | Format-Table FullName, Length | Out-String | Write-Host
+  Get-Process lume*, glasstide* -ErrorAction SilentlyContinue | Format-Table Id, Name, StartTime, MainWindowHandle | Out-String | Write-Host
+  Get-ChildItem $old, $app, $oldData, $link -ErrorAction SilentlyContinue | Format-Table FullName, Length | Out-String | Write-Host
+  Get-ChildItem $env:TEMP -Filter "Setup Log*" | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 60 | Write-Host
   throw "did not happen: $What"
 }
 # The last release with the old name, as people have it today.
@@ -28,15 +31,25 @@ try {
   Wait-For "test release is up" 30 { try { (Invoke-WebRequest http://localhost:8099/latest.json).StatusCode -eq 200 } catch { $false } }
   $p = Start-Process "$old\glasstide.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "Glasstide downloaded Lume" 60 { Test-Path "$oldData\update\ready.json" }
-  $p.Refresh(); $p.CloseMainWindow() | Out-Null
-  Wait-For "Glasstide replaced by Lume" 120 { (Test-Path "$app\lume.exe") -and !(Test-Path $old) -and (Test-Path "$link\Lume.lnk") -and !(Test-Path "$link\Glasstide.lnk") }
+  Start-Sleep 2; $p.Refresh(); Write-Host "asked it to close: $($p.CloseMainWindow())"
+  Wait-For "Glasstide closed" 30 { $p.HasExited }
+  Wait-For "Glasstide replaced by Lume" 120 { (Test-Path "$app\lume.exe") -and !(Get-ChildItem $old -ErrorAction SilentlyContinue) -and (Test-Path "$link\Lume.lnk") -and !(Test-Path "$link\Glasstide.lnk") }
   Wait-For "first installer finished" 60 { !(Get-Process GlasstideSetup* -ErrorAction SilentlyContinue) }
   Set-Content "$app\ui\version.txt" "0.0.1" -NoNewline
   $p = Start-Process "$app\lume.exe" "--update-feed=http://localhost:8099/latest.json" -PassThru
   Wait-For "settings carried over from Glasstide" 20 { (Get-Content "$data\settings.json" -Raw -ErrorAction SilentlyContinue) -match "ember" }
+  Wait-For "old program folder gone" 20 { !(Test-Path $old) }
   Wait-For "update downloaded and its SHA-256 checked" 60 { Test-Path "$data\update\ready.json" }
+  # A second account is open: the update must wait for it, and it must take the update over.
+  $second = "$data\accounts\a0000beef"; New-Item -ItemType Directory -Force $second | Out-Null
+  $q = Start-Process "$app\lume.exe" "--account=a0000beef", "--update-feed=http://localhost:8099/latest.json" -PassThru
+  Wait-For "second account open" 20 { $q.Refresh(); $q.MainWindowHandle -ne 0 }
   $p.Refresh(); $p.CloseMainWindow() | Out-Null
   Wait-For "browser closed" 20 { $p.HasExited }
+  Wait-For "second account took the update over" 60 { "$(Get-Content "$second\update.json" -Raw -ErrorAction SilentlyContinue)" -match '"state":"ready"' }
+  if ((Get-Content "$app\ui\version.txt" -Raw) -ne "0.0.1" -or (Get-Process LumeSetup* -ErrorAction SilentlyContinue)) { throw "the installer ran while an account was open" }
+  $q.Refresh(); $q.CloseMainWindow() | Out-Null
+  Wait-For "second account closed" 20 { $q.HasExited }
   Wait-For "update installed on quit" 120 { (Get-Content "$app\ui\version.txt" -Raw -ErrorAction SilentlyContinue) -eq $Version }
   Wait-For "installer finished" 60 { !(Get-Process LumeSetup*, GlasstideSetup* -ErrorAction SilentlyContinue) }
   # "Restart and update" runs the installer from inside the old data folder, which then has to move.

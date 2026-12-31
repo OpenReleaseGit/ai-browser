@@ -90,6 +90,10 @@ jobs:
           Get-ChildItem HKLM:\SOFTWARE\Microsoft\AMSI\Providers -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "provider $($_.PSChildName) $((Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$($_.PSChildName)\InprocServer32" -ErrorAction SilentlyContinue).'(default)')" }
           $env:LUME_ANTIVIRUS = if ($on) { "1" } else { "0" }
           node tools\try-antivirus.mjs build\windows\lume.exe build\shots
+          $ended = $LASTEXITCODE
+          # Back to how the machine came, so that the steps after this keep their pace.
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableScriptScanning $true -DisableIOAVProtection $true -ErrorAction SilentlyContinue
+          exit $ended
       - name: Try pop-ups, fake buttons and files from other sites
         timeout-minutes: 8
         run: node tools\try-popups.mjs build\windows\lume.exe

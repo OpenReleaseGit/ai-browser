@@ -39,6 +39,7 @@ const PAGES = {
   '/bouncetab': `<a id=l target=_blank href="/to-prize">Download</a>`,
   '/warm': `<link rel=preconnect href="${AD}"><link rel=dns-prefetch href="${AD}"><script type=speculationrules>{"prerender":[{"urls":["${AD}"]}]}</script><p id=l>x</p>`,
   '/framecover': cover('iframe', 'src="http://banner.example/ad-window" class=faint').replace('position:fixed', 'opacity:0;border:0;width:100%;height:100%;position:fixed'),
+  '/slowframe': cover('iframe', 'src="http://banner.example/slow-window" class=faint').replace('position:fixed', 'opacity:0;border:0;width:100%;height:100%;position:fixed'),
   '/framewindow': `<iframe id=l src="http://banner.example/ad-window" width=300 height=200></iframe>`,
   '/frametop': `<iframe id=l src="http://banner.example/ad-top" width=300 height=200></iframe>`,
   '/ad-window': everywhere(`open('${AD}')`),
@@ -64,6 +65,7 @@ const site = http.createServer((q, s) => {
   if (at === '/get') { s.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="got.zip"' }); return s.end('PK here'); }
   s.writeHead(200, { 'content-type': 'text/html' });
   if (host === 'accounts.google.com') return s.end('<title>g</title><script>opener && opener.postMessage("in", "*")</script>');
+  if (at === '/slow-window') return setTimeout(() => s.end('<!doctype html>' + PAGES['/ad-window']), 2500);
   // Every other page tells us that it ran.
   s.end(`<!doctype html><title>t</title><body style="margin:0;font:16px sans-serif">${PAGES[at] || 'site<script>fetch("/ran")</script>'}`);
 }).listen(PORT, '127.0.0.1');
@@ -103,7 +105,8 @@ async function visit(at, host, ok) {
     await wait(500);
     const mine = await tabs(), had = have();
     const spot = JSON.parse(await page.run(`(() => { const r = document.querySelector('#l').getBoundingClientRect(); return JSON.stringify({ x: r.left + Math.min(r.width / 2, 40), y: r.top + r.height / 2 }) })()`));
-    const click = async () => { for (const [type, ms] of [['mouseMoved', 40], ['mousePressed', 60], ['mouseReleased', 0]]) { await page.call('Input.dispatchMouseEvent', { type, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, ...spot }); await wait(ms); } };
+    // Hovering gives the page's guard a second look, so the slow frame has to do without.
+    const click = async () => { for (const [type, ms] of [...(at === '/slowframe' ? [] : [['mouseMoved', 40]]), ['mousePressed', 60], ['mouseReleased', 0]]) { await page.call('Input.dispatchMouseEvent', { type, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: 1, ...spot }); await wait(ms); } };
     const look = async () => {
       const now = await tabs();
       return { now: now.map((x) => x.url), extra: now.filter((x) => !mine.some((m) => m.id === x.id)).map((x) => x.url), ad: touched > 0, store: hits.some((x) => x.startsWith('store')), file: have() > had, title: await page.run('document.title'), card: await pop.run(`document.querySelector('#in').innerText.replace(/\\s+/g, ' ')`) };
@@ -131,7 +134,7 @@ const got = (a) => a.file && !a.ad && !a.extra.length;
 let turn = 0;
 const mine = () => turn++ % PARTS === PART - 1;
 const WANT = {
-  '/warm': (a) => !a.ad, '/dead': stopped, '/cover': real, '/coverlink': real, '/framecover': real, '/menu': (a) => a.title === 'closed', '/swap': stopped, '/under': blocked,
+  '/warm': (a) => !a.ad, '/dead': stopped, '/cover': real, '/coverlink': real, '/framecover': real, '/slowframe': real, '/menu': (a) => a.title === 'closed', '/swap': stopped, '/under': blocked,
   '/adhost': stopped, '/hop': (a) => stopped(a) && !hits.some((x) => x.startsWith('relay')), '/blankad': stopped, '/auto': stopped, '/fake': blocked,
   '/unnamed': blocked, '/bait': blocked, '/baitwindow': blocked, '/bounce': blocked, '/bouncetab': (a) => !a.ad && !a.extra.length && /stopped|ad/.test(a.card), '/framewindow': blocked, '/frametop': blocked,
   '/signin': signed, '/signinblank': signed, '/partner': anyway((a) => a.now.some((u) => u.startsWith('http://friend.example/'))), '/named': opened('http://maker.example/'), '/newtab': opened('http://maker.example/'), '/checkout': (a) => a.now.includes('http://bank.example/3ds'),

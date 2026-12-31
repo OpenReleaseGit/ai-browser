@@ -184,6 +184,8 @@
   // A frame from another site keeps the clicks it gets to itself, so one that cannot be seen goes before the first.
   const sheer = (f) => { const r = f.getBoundingClientRect(); if (!calm() && r.width > 9 && r.height > 9 && cover(f, r.left + r.width / 2, r.top + r.height / 2)) lift(f); };
   document.addEventListener('load', (e) => { if (e.target.localName === 'iframe') sheer(e.target); }, true);
+  // And before it has loaded, which can take long enough for a click to come first.
+  document.addEventListener('DOMContentLoaded', () => { for (const f of [...document.querySelectorAll('iframe')].slice(0, 60)) sheer(f); });
   K.listed = (hosts) => { hosts.split(' ').forEach((h) => bad.add(h)); hunt(); };
   K.easy = () => { easy = true; for (const [a, tag] of fakes) { tag.remove(); a.style.removeProperty('opacity'); a.style.removeProperty('filter'); } fakes.clear(); };
   {

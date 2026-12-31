@@ -10,6 +10,8 @@ extern const char kPlatform[];
 std::string ExeDir();
 std::string DataDir();
 std::string DownloadsDir();
+// The path as the system itself writes it. The engine gives up on a download under any other spelling.
+std::string NativePath(std::string path);
 std::filesystem::path FsPath(const std::string& utf8);
 void* CoreSymbol(const char* name);
 bool NoSandboxWanted(bool asked);

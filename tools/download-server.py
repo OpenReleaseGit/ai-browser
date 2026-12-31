@@ -14,7 +14,7 @@ PAGE = """<!doctype html><title>Files</title>
 <button id=late onclick="setTimeout(()=>location.href='/late.zip',1500)">later</button>
 <button id=win onclick="window.open('/win.zip')">window.open</button>
 <button id=frame onclick="const f=document.createElement('iframe');f.src='/frame.zip';f.hidden=true;document.body.append(f)">frame</button>
-<a id=slow href=/slow.zip>slow</a>"""
+<a id=slow target=_blank href=/slow.zip>slow, in a new tab</a>"""
 
 class Site(http.server.BaseHTTPRequestHandler):
     def give(self, body, kind, name=None, slow=False):

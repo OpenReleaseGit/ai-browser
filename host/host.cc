@@ -660,11 +660,12 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
   }
 
   // downloads
-  bool OnBeforeDownload(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> d, const CefString& name,
+  bool OnBeforeDownload(CefRefPtr<CefBrowser> b, CefRefPtr<CefDownloadItem> d, const CefString& name,
                         CefRefPtr<CefBeforeDownloadCallback> cb) override {
     int id = static_cast<int>(d->GetId());
     g.dl_begin[id] = cb;
-    Emit({"dl_begin", S(id), S(id_), d->GetURL().ToString(), name.ToString(), d->GetMimeType().ToString(), S(d->GetTotalBytes())});
+    Emit({"dl_begin", S(id), S(id_), d->GetURL().ToString(), name.ToString(), d->GetMimeType().ToString(), S(d->GetTotalBytes()),
+          b && b->GetMainFrame() && b->GetMainFrame()->GetURL().empty() ? "1" : "0"});  // a tab opened only for this file
     return true;
   }
   void OnDownloadUpdated(CefRefPtr<CefBrowser>, CefRefPtr<CefDownloadItem> d,
@@ -674,7 +675,8 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
     g.dl_live[id] = cb;
     const char* st = d->IsComplete() ? "done" : d->IsCanceled() ? "canceled" : d->IsInterrupted() ? "failed" : "active";
     if (*st != 'a') g.dl_live.erase(id);
-    Emit({"dl", S(id), st, S(d->GetReceivedBytes()), S(d->GetTotalBytes()), S(d->GetCurrentSpeed()), d->GetFullPath().ToString()});
+    Emit({"dl", S(id), st, S(d->GetReceivedBytes()), S(d->GetTotalBytes()), S(d->GetCurrentSpeed()), d->GetFullPath().ToString(),
+          S(d->GetInterruptReason())});
   }
 
   // permissions
@@ -1436,7 +1438,7 @@ void Run(Msg m) {
     else if (arg(1) == "close") g.window->Close();
   } else if (c == "dl_accept") {
     auto it = g.dl_begin.find(static_cast<int>(N(arg(1))));
-    if (it != g.dl_begin.end()) { it->second->Continue(arg(2), arg(3) == "1"); g.dl_begin.erase(it); }
+    if (it != g.dl_begin.end()) { it->second->Continue(NativePath(arg(2)), arg(3) == "1"); g.dl_begin.erase(it); }
   } else if (c == "dl_cancel") {
     int id = static_cast<int>(N(arg(1)));
     g.dl_cancel.insert(id);

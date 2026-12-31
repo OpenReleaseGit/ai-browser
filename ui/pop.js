@@ -126,7 +126,7 @@ const DRAW = {
     const live = m.files.slice(0, 6);
     show('', ...(live.length ? live.map((f) => {
       const run = f.state === 'active' || f.state === 'paused';
-      const words = f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: 'Failed', canceled: 'Canceled' }[f.state];
+      const words = f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: ['Failed.', ...f.why].join(' '), canceled: 'Canceled' }[f.state];
       return h('div.f', { title: f.name, ondblclick: () => send('download', { op: 'open', id: f.id }) }, icon(f.state === 'held' ? 'alert' : 'doc'), h('div.grow', null, h('div.cut', null, f.name), h('div.soft.cut', { style: f.state === 'held' ? 'color:var(--bad)' : '' }, words), run && f.size > 0 && h('div.bar', null, h('i', { style: `width:${100 * f.got / f.size}%` }))),
         run ? iconBtn('x', 'Cancel', () => send('download', { op: 'cancel', id: f.id })) : f.state === 'done' ? iconBtn('folder', 'Show in folder', () => send('download', { op: 'reveal', id: f.id })) : null);
     }) : [h('div.p', null, h('p', null, 'Nothing downloaded yet.'))]), sep(), row('down', 'All downloads', go('downloads')));

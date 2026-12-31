@@ -27,6 +27,12 @@ pub struct Tab {
     pub went: str = ""
     /// Where it is on its way to, from the moment the person asks until it gets there.
     pub going: str = ""
+    /// The page is a PDF.
+    pub pdf: bool = false
+    /// The person's saved details were typed into the page, so the assistant gets no picture of it.
+    pub yours: bool = false
+    /// The assistant typed into the page, so what it holds says nothing about the person.
+    pub by_ai: bool = false
     pub asleep: bool = false
     pub frozen: bool = false
     pub ready: bool = false
@@ -66,6 +72,8 @@ pub struct File {
     pub at: i64 = 0
     pub score: u64 = 0
     pub why: Vec<str> = []
+    /// Came from a sealed or masked tab: its address is not written down, and a retry would go out in the open.
+    pub hush: bool = false
 }
 
 pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
@@ -168,6 +176,7 @@ pub struct App {
     pub local_time: str = ""
     pub login: glasstide.signin.Login
     pub mask: glasstide.mask.Route = glasstide.mask.Route {}
+    pub you: glasstide.you.You
     /// Keys pressed while a new tab opens are caught by the command bar and handed to the page.
     pub catching: bool = false
 }
@@ -175,7 +184,7 @@ pub struct App {
 pub fn App.new() -> App {
     App {
         settings: glasstide.settings.Store.load("{}"), visit_at: Map.new(), prints: Map.new(),
-        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(), login: glasstide.signin.Login {},
+        blocked_kinds: Map.new(), shots: Map.new(), nets: Map.new(), net_data: Map.new(), ai: glasstide.agent.Agent.new(), login: glasstide.signin.Login {}, you: glasstide.you.You.new(),
     }
 }
 
@@ -410,7 +419,11 @@ pub fn App.save_guard(a: App) needs { std.sys.Fs } {
     a.write("guard.json", o.end())
 }
 
-pub fn App.save_files(a: App) needs { std.sys.Fs } { a.write("downloads.json", std.json.encode(a.files)) }
+pub fn App.save_files(a: App) needs { std.sys.Fs } {
+    let kept = a.files.clone()
+    for f in mut kept { if f.hush { f.url = "" } }
+    a.write("downloads.json", std.json.encode(kept))
+}
 pub fn App.save_marks(a: App) needs { std.sys.Fs } { a.write("bookmarks.json", std.json.encode(a.marks)) }
 
 pub fn App.save_tabs(a: App) needs { std.sys.Fs } {
@@ -453,7 +466,7 @@ pub fn App.load(mut a: App) needs { std.sys.Fs, std.sys.Random, glasstide.bridge
     }
     let name = fresh_key()
     a.event_name = std.enc.hex_str(name)
-    a.sentinel = (std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name)
+    a.sentinel = "${(std.sys.Fs.read_text("${a.ui}/page/sentinel.js") ?? "").replace("__EVENT__", a.event_name)}\n${std.sys.Fs.read_text("${a.ui}/page/form.js") ?? ""}"
 }
 
 pub fn App.index_visits(mut a: App) {

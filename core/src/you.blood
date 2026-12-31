@@ -1,0 +1,603 @@
+/// The person's own details: learned from the forms they fill in, kept encrypted by the host's vault,
+/// and typed into the next form when they say so. `fields.blood` knows what a field means; this file
+/// decides when to look, when to ask and when to forget.
+///
+/// Three rules hold everywhere: nothing is filled without a click or a key press, nothing is learned in a
+/// sealed tab, and the assistant never sees the details or the pages that show them.
+namespace glasstide.you
+
+pub struct You {
+    /// `none` before it is set up, `locked`, `open`, or `broken` when the file was changed by something else.
+    pub state: str = "none"
+    /// What guards it, or before it is set up, what could.
+    pub lock: str = ""
+    pub facts: Vec<glasstide.fields.Fact> = []
+    /// When it locks itself again.
+    pub until: u64 = 0
+    /// Waiting for the vault, which may be waiting for the person.
+    pub busy: bool = false
+    /// What to do once it is open: `fill`, `secrets` or `pdf`.
+    pub want: str = ""
+    pub note: str = ""
+    /// A new recovery code, until the page that shows it closes.
+    pub code: str = ""
+
+    // The form being filled in.
+    pub tab: u64 = 0
+    pub round: str = ""
+    pub fields: Vec<glasstide.fields.Field> = []
+    /// Answers on their way from a page: engine request to what it was for.
+    pub calls: Map<u64, str>
+    /// Fields that appear once others are filled, such as a state after a country.
+    pub again: u64 = 0
+    pub shown: Vec<str> = []
+
+    // What the last form taught, until it is kept.
+    pub fresh: Vec<(glasstide.fields.Fact, bool)> = []
+    pub hidden: Vec<(glasstide.fields.Fact, bool)> = []
+    pub keep_at: u64 = 0
+    /// Learned while locked in this session, so that the same form does not say so twice.
+    pub told: Vec<str> = []
+    pub declined: bool = false
+
+    // PDFs on their way to the page that fills them: tab to contents, name after.
+    pub papers: Map<u64, (str, str)>
+}
+
+pub fn You.new() -> You { You { calls: Map.new(), papers: Map.new() } }
+
+const FILE: str = "you.lume"
+const HOME: str = "glasstide://you/"
+
+priv fn path(a: glasstide.app.App) -> str { "${a.data}/$FILE" }
+
+/// Pages that show the details. No pictures are taken of them and the assistant cannot read them.
+pub fn is_private(url: str) -> bool { url.starts_with("glasstide://you") || url.starts_with("glasstide://pdf") }
+
+pub fn start(a: glasstide.app.App) needs { glasstide.bridge.Host } { glasstide.bridge.send(["vault_peek", path(a)]) }
+
+priv fn encode(facts: Vec<glasstide.fields.Fact>) -> str { std.json.encode(facts) }
+
+/// Tells the page of details everything it draws. Values go to that page alone, and only while open.
+pub fn tell(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("you")
+    o.text("state", a.you.state)
+    o.text("lock", a.you.lock)
+    o.text("note", a.you.note)
+    o.text("code", a.you.code)
+    o.flag("busy", a.you.busy)
+    let rows: Vec<str> = []
+    if a.you.state == "open" {
+        for f in a.you.facts {
+            let r = glasstide.json.Obj.new()
+            r.text("key", f.key)
+            r.text("label", glasstide.fields.title(f.key, f.label))
+            r.text("site", f.site)
+            r.flag("secret", glasstide.fields.secret(f.key))
+            r.raw("values", std.json.encode(f.values))
+            rows.push(r.end())
+        }
+    }
+    o.raw("facts", glasstide.json.list(rows))
+    let json = o.end()
+    for t in a.tabs { if t.url.starts_with(HOME) { glasstide.app.to_page("tab:${t.id}", json) } }
+}
+
+// ---- the vault ----
+
+priv fn save(a: glasstide.app.App) needs { glasstide.app.Live } { if a.you.state == "open" { glasstide.bridge.send(["vault_save", path(a), encode(a.you.facts)]) } }
+
+priv fn touch(mut a: glasstide.app.App) needs { glasstide.app.Live } { a.you.until = glasstide.app.now_ms() + a.settings.num("you.stay").to_u64() * 60000 }
+
+pub fn lock(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.you.state != "open" { return }
+    keep(mut a)
+    a.you.facts = []
+    a.you.code = ""
+    a.you.state = "locked"
+    glasstide.bridge.send(["vault_lock"])
+    tell(a)
+}
+
+priv fn unlock(mut a: glasstide.app.App, code: str) needs { glasstide.app.Live } {
+    if a.you.busy { return }
+    a.you.busy = true
+    a.you.note = ""
+    glasstide.bridge.send(["vault_open", path(a), code.clone()])
+    tell(a)
+}
+
+priv fn make(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.you.busy || a.you.state != "none" { return }
+    a.you.busy = true
+    a.you.note = ""
+    let facts: Vec<glasstide.fields.Fact> = []
+    for x in a.you.fresh { glasstide.fields.merge(mut facts, x.0, x.1) }
+    a.you.fresh = []
+    a.you.keep_at = 0
+    glasstide.bridge.send(["vault_make", path(a), encode(facts)])
+    tell(a)
+}
+
+/// The vault answered: operation, status, what guards it, contents, recovery code, then what was
+/// learned while it was locked.
+pub fn vault(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live } {
+    if m.len() < 6 { return }
+    let ok = m[2] == "ok"
+    if m[1] == "save" || m[1] == "drop" {
+        if !ok { a.alert("warning", "you", "I could not save your details", "The file may be in use or the disk may be full.", "") }
+        return
+    }
+    if m[1] == "peek" {
+        a.you.lock = m[3].clone()
+        a.you.state = match m[2] { "ok" => "locked", "none" => "none", _ => "broken" }
+        tell(a)
+        return
+    }
+    a.you.busy = false
+    if m[1] == "erase" {
+        if ok { a.you.state = "none"; a.you.facts = []; a.you.code = ""; a.you.told = []; a.you.note = "Everything was erased."; start(a) }
+        else { a.you.note = "The file could not be erased." }
+        tell(a)
+        return
+    }
+    if m[1] == "code" {
+        if ok { a.you.code = m[5].clone(); a.you.note = "" } else { a.you.note = "The recovery code was not changed." }
+        tell(a)
+        return
+    }
+    if !ok {
+        a.you.note = match m[2] {
+            "no" => if m[1] == "open" { "That did not unlock it." } else { "Windows Hello was not confirmed, so nothing was set up." }
+            "lost" => "This computer can no longer open it. That happens after a PIN reset or on a new PC. Use your recovery code."
+            "broken" => "The file was changed or damaged by something other than this browser, so I did not open it."
+            _ => "Windows could not do that. Try again."
+        }
+        if m[2] == "broken" { a.you.state = "broken"; a.alert("danger", "you", "Your saved details were changed", a.you.note, "") }
+        let waiting = !a.you.want.is_empty()
+        a.you.want = ""
+        if waiting || m[2] == "lost" {
+            if m[2] == "lost" { page(mut a) } else { say(mut a, "you_said", a.you.note.clone()) }
+        }
+        tell(a)
+        return
+    }
+    a.you.facts = std.json.decode<Vec<glasstide.fields.Fact>>(m[4]) ?? []
+    a.you.state = "open"
+    a.you.lock = m[3].clone()
+    a.you.note = ""
+    a.you.told = []
+    touch(mut a)
+    let more = false
+    for i in 6..m.len() {
+        for x in std.json.decode<Vec<glasstide.fields.Fact>>(m[i]) ?? [] {
+            // A fact learned while locked says in its `at` whether it corrects what was there.
+            let f = x.clone()
+            if x.at < 0 { f.at = -x.at }
+            if x.values.len() > 0 && (!glasstide.fields.knows(a.you.facts, x) || x.at < 0) { glasstide.fields.merge(mut a.you.facts, f, x.at < 0) }
+            more = true
+        }
+    }
+    if more { save(a) }
+    if m[1] == "make" { a.you.code = m[5].clone(); a.close_pop(); page(mut a) }
+    let want = a.you.want.clone()
+    a.you.want = ""
+    if want == "fill" { ask_form(mut a, "fill") }
+    if want == "secrets" { ask_form(mut a, "secrets") }
+    if want == "pdf" { paper_fill(mut a) }
+    tell(a)
+}
+
+/// Opens the page of details, or goes to it when it is open already.
+pub fn page(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    for t in a.tabs.clone() { if t.url.starts_with(HOME) && !t.asleep { a.show(t.id); return } }
+    let _ = a.open(HOME, true, false, 0)
+}
+
+// ---- filling ----
+
+priv fn plain(url: str) -> bool { url.starts_with("http://") && !glasstide.addr.is_local(glasstide.addr.host_of(url)) }
+
+/// A site that looks like a fake one gets nothing, however often it is asked.
+priv fn shady(a: glasstide.app.App, i: u64) -> bool {
+    a.tabs[i].risk.score >= glasstide.threat.CAUTION && !a.accepted.contains(glasstide.addr.host_of(a.tabs[i].url))
+}
+
+priv fn pop(mut a: glasstide.app.App, move o: glasstide.json.Obj) needs { glasstide.app.Live } {
+    glasstide.core.open_pop(mut a, "you", a.window_w - 436, -1, 424, false)
+    a.pop_says = o.end()
+    glasstide.app.to_page("pop", a.pop_says)
+}
+priv fn card(kind: str) -> glasstide.json.Obj {
+    let o = glasstide.json.Obj.of("pop")
+    o.text("kind", "you")
+    o.text("card", kind)
+    o
+}
+priv fn say(mut a: glasstide.app.App, card_kind: str, text: str) needs { glasstide.app.Live } {
+    let o = card(card_kind)
+    o.text("text", text)
+    pop(mut a, move o)
+}
+
+priv fn ask_form(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    let id = a.ask_page(a.you.tab, "K.form()")
+    if id == 0 { say(mut a, "you_said", "There is no form to fill in on this page."); return }
+    a.you.calls.insert(id, why.clone())
+}
+
+/// The person asked, with the menu, the shortcut or the assistant's yes.
+pub fn fill(mut a: glasstide.app.App, tab: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(tab) else { return }
+    let url = a.tabs[i].url.clone()
+    if url.starts_with("glasstide://pdf") { a.you.tab = tab; paper_fill(mut a); return }
+    if url.starts_with("glasstide://") { page(mut a); return }
+    if a.you.state != "open" && a.you.state != "locked" { page(mut a); return }
+    if shady(a, i) {
+        a.alert("danger", "you", "I did not fill this form", "This address looks like a fake of another site. Your details stay here.", glasstide.addr.host_of(url))
+        return
+    }
+    a.you.tab = tab
+    if is_pdf(url) { paper(mut a, tab); return }
+    go(mut a, "fill")
+}
+
+priv fn go(mut a: glasstide.app.App, what: str) needs { glasstide.app.Live } {
+    keep(mut a)
+    if a.you.state == "open" { touch(mut a); ask_form(mut a, what) } else { a.you.want = what.clone(); unlock(mut a, "") }
+}
+
+/// The page has a form. Offers to fill it, once per page and only when there is something to give.
+pub fn noticed(mut a: glasstide.app.App, i: u64) needs { glasstide.app.Live } {
+    let t = a.tabs[i].clone()
+    // Real details would undo a mask, so there it only fills when asked.
+    if t.who > 0 || !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || (a.you.state != "open" && a.you.state != "locked") { return }
+    if shady(a, i) || plain(t.url) || a.you.shown.contains(t.url.split("#")[0]) { return }
+    let id = a.ask_page(t.id, "K.form()")
+    if id > 0 { a.you.calls.insert(id, "look") }
+}
+
+/// The names of the fields that would be filled in, each once, in the order of the page.
+priv fn names(a: glasstide.app.App, secrets: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in a.you.fields {
+        if f.key == "!" || f.key == "-" || !f.value.is_empty() || glasstide.fields.secret_field(f) != secrets { continue }
+        // While it is locked there is no telling what it holds, so only the usual ones are named.
+        if a.you.state == "open" { if glasstide.fields.answers(a.you.facts, f).len() == 0 { continue } } else if f.key.starts_with("x:") { continue }
+        let n = glasstide.fields.title(f.key, f.label)
+        if f.key.starts_with("ssn") { n = glasstide.fields.title("ssn", "") }
+        if !out.contains(n) { out.push(n) }
+    }
+    out
+}
+
+priv fn send_answers(mut a: glasstide.app.App, secrets: bool, usual: bool) -> u64 needs { glasstide.app.Live } {
+    let rows: Vec<str> = []
+    for f in a.you.fields {
+        if !f.value.is_empty() || glasstide.fields.secret_field(f) != secrets || (usual && f.key.starts_with("x:")) { continue }
+        let v = glasstide.fields.answers(a.you.facts, f)
+        if v.len() == 0 { continue }
+        let o = glasstide.json.Obj.new()
+        o.num("n", f.n)
+        o.raw("v", std.json.encode(v))
+        rows.push(o.end())
+    }
+    if rows.len() == 0 { return 0 }
+    let id = a.ask_page(a.you.tab, "K.fill(${glasstide.app.n(glasstide.app.id_of(a.you.round))}, ${glasstide.json.list(rows)})")
+    if id > 0 { a.you.calls.insert(id, if usual { "more" } else { "filled" }) }
+    rows.len()
+}
+
+/// A page answered one of our questions. Returns whether it was ours.
+pub fn page_answered(mut a: glasstide.app.App, tab: u64, id: u64, ok: bool, text: str) -> bool needs { glasstide.app.Live } {
+    let .Some(why) = a.you.calls.get_cloned(id) else { return false }
+    let _ = a.you.calls.remove(id)
+    let v = glasstide.json.flat(glasstide.json.get(glasstide.json.flat(glasstide.json.get(glasstide.json.flat(text), "result")), "value"))
+    let .Some(i) = a.at(tab) else { return true }
+    if why == "paper" { paper_here(mut a, i, ok, v); return true }
+    if !ok { return true }
+    if why == "filled" || why == "more" {
+        let n = glasstide.json.items(glasstide.json.get(v, "done")).len()
+        if n > 0 { a.tabs[i].yours = true }
+        if why == "more" { return true }
+        a.tabs[i].typed = true
+        let o = card("filled")
+        o.num("count", n.to_i64())
+        o.raw("left", std.json.encode(names(a, true)))
+        o.flag("plain", plain(a.tabs[i].url))
+        pop(mut a, move o)
+        a.you.again = glasstide.app.now_ms() + 900
+        return true
+    }
+    if tab != a.you.tab && why != "look" { return true }
+    a.you.tab = tab
+    a.you.round = glasstide.json.get(v, "round")
+    a.you.fields = glasstide.fields.read(glasstide.json.get(v, "fields"))
+    if why == "look" {
+        // Two boxes and a password are a sign-in, not a form.
+        let usual: u64 = 0
+        for f in a.you.fields { if f.value.is_empty() && f.key != "!" && f.key != "-" && !f.key.starts_with("x:") { usual += 1 } }
+        let n = names(a, false)
+        if usual < 2 || n.len() < 2 || !a.pop.is_empty() || tab != a.active { return true }
+        a.you.shown.push(a.tabs[i].url.split("#")[0].clone())
+        if a.you.shown.len() > 200 { a.you.shown.drop_front(100) }
+        let o = card("offer")
+        o.raw("names", std.json.encode(n))
+        o.flag("locked", a.you.state != "open")
+        o.flag("hello", a.you.lock.contains("hello"))
+        pop(mut a, move o)
+        return true
+    }
+    if a.you.state != "open" { return true }
+    if why == "more_fields" { let _ = send_answers(mut a, false, true); return true }
+    let secrets = why == "secrets"
+    if secrets && plain(a.tabs[i].url) { say(mut a, "you_said", "This page is not encrypted, so I will not type private numbers into it."); return true }
+    if send_answers(mut a, secrets, false) == 0 {
+        let left = names(a, true)
+        if !secrets && left.len() > 0 { let o = card("filled"); o.num("count", 0); o.raw("left", std.json.encode(left)); o.flag("plain", plain(a.tabs[i].url)); pop(mut a, move o) }
+        else { say(mut a, "you_said", "I have nothing for the empty fields here yet. Fill it in once and I will know it next time.") }
+    }
+    true
+}
+
+// ---- learning ----
+
+/// A form was sent. `fields` is what the person typed into it.
+pub fn typed(mut a: glasstide.app.App, i: u64, fields: str) needs { glasstide.app.Live } {
+    let t = a.tabs[i].clone()
+    if t.sealed || t.by_ai || t.url.starts_with("glasstide://") || shady(a, i) { return }
+    learn(mut a, glasstide.fields.read(fields), glasstide.addr.site_of(glasstide.addr.host_of(t.url)))
+}
+
+priv fn learn(mut a: glasstide.app.App, fields: Vec<glasstide.fields.Field>, site: str) needs { glasstide.app.Live } {
+    let how = a.settings.get("you.learn")
+    if how == "off" || a.you.state == "broken" || a.you.busy { return }
+    keep(mut a)
+    let fresh: Vec<(glasstide.fields.Fact, bool)> = []
+    let hidden: Vec<(glasstide.fields.Fact, bool)> = []
+    let news = false
+    for x in glasstide.fields.learned(a.you.facts, fields, site, glasstide.app.wall_s()) {
+        if a.you.state == "open" && glasstide.fields.knows(a.you.facts, x.0) && !x.1 { continue }
+        let mark = "${x.0.key}=${x.0.values[0]}"
+        if a.you.told.contains(mark) { continue }
+        a.you.told.push(mark)
+        news = true
+        if glasstide.fields.secret(x.0.key) { hidden.push(x.clone()) } else { fresh.push(x.clone()) }
+    }
+    if !news { return }
+    if a.you.state == "none" {
+        // One field on its own, such as a newsletter box, is no reason to bring this up.
+        if a.you.declined || fresh.len() < 2 { a.you.told = []; return }
+        a.you.fresh = fresh
+        a.you.hidden = []
+        let o = card("first")
+        o.raw("names", std.json.encode(labels(a.you.fresh)))
+        o.flag("hello", a.you.lock.contains("hello"))
+        pop(mut a, move o)
+        return
+    }
+    a.you.fresh = fresh
+    a.you.hidden = hidden
+    if how == "auto" && a.you.fresh.len() > 0 { a.you.keep_at = glasstide.app.now_ms() + 12000 }
+    learned_card(mut a)
+}
+
+priv fn learned_card(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = card("learned")
+    o.raw("names", std.json.encode(labels(a.you.fresh)))
+    o.raw("secrets", std.json.encode(labels(a.you.hidden)))
+    o.flag("ask", a.you.keep_at == 0)
+    pop(mut a, move o)
+}
+
+priv fn labels(list: Vec<(glasstide.fields.Fact, bool)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in list { let n = glasstide.fields.title(x.0.key, x.0.label); if !out.contains(n) { out.push(n) } }
+    out
+}
+
+/// Puts what was learned into the vault. A locked vault takes things in without opening.
+priv fn keep(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if a.you.keep_at == 0 { return }
+    a.you.keep_at = 0
+    if a.you.fresh.len() == 0 { return }
+    if a.you.state == "open" {
+        for x in a.you.fresh { glasstide.fields.merge(mut a.you.facts, x.0, x.1) }
+        save(a)
+        tell(a)
+    } else if a.you.state == "locked" {
+        let out: Vec<glasstide.fields.Fact> = []
+        for x in a.you.fresh { let f = x.0.clone(); if x.1 { f.at = -f.at }; out.push(move f) }
+        glasstide.bridge.send(["vault_drop", path(a), encode(out)])
+    }
+    a.you.fresh = []
+}
+
+// ---- PDF forms ----
+
+pub fn is_pdf(url: str) -> bool {
+    let u = std.text.ascii_lower_str(url.split("?")[0].split("#")[0])
+    u.ends_with(".pdf")
+}
+
+/// A PDF is showing. Offers only when its name says it is a form; the menu works on any PDF.
+pub fn paper_seen(mut a: glasstide.app.App, i: u64) needs { glasstide.app.Live } {
+    let t = a.tabs[i].clone()
+    a.tabs[i].pdf = true
+    if t.who > 0 || !a.settings.on("you.offer") || t.id != a.active || !a.pop.is_empty() || a.you.shown.contains(t.url) { return }
+    let n = glasstide.fields.words("${t.title} ${t.url.split("/")[t.url.split("/").len() - 1]}")
+    let form = false
+    for w in ["form", "application", "apply", "registration", "enrollment", "intake", "questionnaire", "consent", "w 9", "w 4", "w 2", "i 9", "1040", "claim", "request", "agreement", "lease", "fillable"] { if n.contains(" $w ") { form = true } }
+    if !form { return }
+    a.you.shown.push(t.url.clone())
+    pop(mut a, card("pdf"))
+}
+
+pub fn paper(mut a: glasstide.app.App, tab: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(tab) else { return }
+    let url = a.tabs[i].url.clone()
+    if url.starts_with("file://") {
+        let p = ""
+        std.enc.push_percent_decode_form_lossy(mut p, url[7..url.len()].clone().replace("+", "%2B"))
+        // Windows paths come as /C:/...
+        if p.len() > 2 && p.byte(2) == ':' { p = p[1..p.len()].clone() }
+        paper_file(mut a, p)
+        return
+    }
+    let id = a.ask_page(tab, "K.bytes()")
+    if id > 0 { a.you.calls.insert(id, "paper") } else { say(mut a, "you_said", "This PDF is still loading. Try again in a moment.") }
+}
+
+/// Opens a PDF from this computer in the page that fills it in.
+pub fn paper_file(mut a: glasstide.app.App, file: str) needs { glasstide.app.Live } {
+    let data: Vec<u8> = std.sys.Fs.read(file) ?? []
+    if data.len() == 0 || data.len() > 26_214_400 { say(mut a, "you_said", "I could not open that PDF."); return }
+    let p = file.replace("\\", "/").split("/")
+    paper_open(mut a, p[p.len() - 1], std.enc.base64_str(data, std.enc.Base64.Standard))
+}
+
+priv fn paper_here(mut a: glasstide.app.App, i: u64, ok: bool, v: Map<str, str>) needs { glasstide.app.Live } {
+    let data = glasstide.json.get(v, "data")
+    if !ok || data.is_empty() { say(mut a, "you_said", if glasstide.json.get(v, "error") == "big" { "This PDF is larger than 25 MB, which is more than I can fill in." } else { "I could not read this PDF. Download it, then open it from Downloads." }); return }
+    let u = a.tabs[i].url.split("?")[0].split("/")
+    let name = ""
+    std.enc.push_percent_decode_form_lossy(mut name, u[u.len() - 1])
+    paper_open(mut a, name, data)
+}
+
+priv fn paper_open(mut a: glasstide.app.App, name: str, data: str) needs { glasstide.app.Live } {
+    a.close_pop()
+    let id = a.open("glasstide://pdf/", true, false, a.active)
+    a.you.papers.insert(id, (glasstide.files.safe_name(name), data.clone()))
+}
+
+priv fn paper_send(mut a: glasstide.app.App, tab: u64) needs { glasstide.app.Live } {
+    // Without a file the page shows its opener.
+    let p = a.you.papers.get_cloned(tab) ?? ("", "")
+    let _ = a.you.papers.remove(tab)
+    let o = glasstide.json.Obj.of("pdf")
+    o.text("name", p.0)
+    o.text("data", p.1)
+    o.flag("ready", a.you.state == "open" || a.you.state == "locked")
+    glasstide.app.to_page("tab:$tab", o.end())
+}
+
+/// The page of a PDF wants answers for its fields.
+priv fn paper_fill(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    glasstide.app.to_page("tab:${a.you.tab}", "{\"t\":\"pdf_ask\"}")
+}
+
+priv fn paper_answers(mut a: glasstide.app.App, tab: u64, fields: str, secrets: bool) needs { glasstide.app.Live } {
+    a.you.tab = tab
+    if a.you.state == "none" || a.you.state == "broken" { page(mut a); return }
+    if a.you.state != "open" { a.you.want = "pdf"; unlock(mut a, ""); return }
+    touch(mut a)
+    a.you.fields = glasstide.fields.read(fields)
+    let rows: Vec<str> = []
+    for f in a.you.fields {
+        if !f.value.is_empty() || (glasstide.fields.secret_field(f) && !secrets) { continue }
+        let v = glasstide.fields.answers(a.you.facts, f)
+        if v.len() == 0 { continue }
+        let o = glasstide.json.Obj.new()
+        o.num("n", f.n)
+        o.raw("v", std.json.encode(v))
+        rows.push(o.end())
+    }
+    let o = glasstide.json.Obj.of("pdf_fill")
+    o.raw("fill", glasstide.json.list(rows))
+    o.raw("left", std.json.encode(if secrets { [] } else { names(a, true) }))
+    glasstide.app.to_page("tab:$tab", o.end())
+}
+
+priv fn paper_save(mut a: glasstide.app.App, who: str, name: str, data: str) needs { glasstide.app.Live } {
+    let bytes: Vec<u8> = try { std.enc.base64_decode_vec(std.bytes.of_str(data), std.enc.Base64.Standard)? } catch { std.Malformed => { [] } }
+    let where = if bytes.len() < 5 { "" } else { glasstide.files.add_own(mut a, name, bytes) }
+    let o = glasstide.json.Obj.of("pdf_saved")
+    o.text("path", where)
+    glasstide.app.to_page(who, o.end())
+}
+
+// ---- from our own pages ----
+
+/// Messages named `you_*` and `pdf_*`. Only our own pages can send them.
+pub fn from_page(mut a: glasstide.app.App, who: str, tab: u64, m: Map<str, str>) needs { glasstide.app.Live } {
+    let get = glasstide.json.get(m, "key")
+    let value = glasstide.json.get(m, "value").trim()
+    let mine = if a.at(tab) is .Some(i) { who.starts_with("tab:") && a.tabs[i].url.starts_with(HOME) } else { false }
+    match glasstide.json.get(m, "t") {
+        "you" => { tell(a); if a.you.state != "open" && !a.you.busy { start(a) } }
+        "you_page" => { a.close_pop(); page(mut a) }
+        "you_fill" => { a.close_pop(); fill(mut a, a.active) }
+        "you_go" => { a.close_pop(); go(mut a, "fill") }
+        "you_secrets" => { a.close_pop(); go(mut a, "secrets") }
+        "you_pdf" => { a.close_pop(); paper(mut a, a.active) }
+        "you_make" => make(mut a)
+        "you_no" => { a.you.fresh = []; a.you.told = []; a.you.declined = true; let _ = a.settings.set("you.learn", "off"); glasstide.core.settings_changed(mut a, "you.learn"); a.close_pop() }
+        "you_later" => { a.you.fresh = []; a.you.told = []; a.you.declined = true; a.close_pop() }
+        "you_keep" => { a.you.keep_at = 1; a.close_pop(); keep(mut a) }
+        "you_keep_secret" => { for x in a.you.hidden { a.you.fresh.push(x.clone()) }; a.you.hidden = []; a.you.keep_at = 1; a.close_pop(); keep(mut a) }
+        "you_undo" => { a.you.fresh = []; a.you.hidden = []; a.you.keep_at = 0; a.close_pop() }
+        "you_open" => if mine { unlock(mut a, glasstide.json.get(m, "code")) }
+        "you_lock" => { a.you.note = ""; lock(mut a) }
+        "you_code" => if mine && a.you.state == "open" && !a.you.busy { a.you.busy = true; glasstide.bridge.send(["vault_code", path(a)]); tell(a) }
+        "you_code_done" => { a.you.code = ""; tell(a) }
+        "you_erase" => if mine && !a.you.busy { a.you.busy = true; a.you.fresh = []; a.you.keep_at = 0; glasstide.bridge.send(["vault_erase", path(a)]) }
+        "you_set" => if mine && a.you.state == "open" {
+            touch(mut a)
+            let label = glasstide.json.get(m, "label").trim()
+            let key = get
+            if key.is_empty() {
+                key = glasstide.fields.classify(glasstide.fields.Field { label: label.clone(), kind: "text" })
+                if key == "!" { a.you.note = "Passwords, card security codes and one-time codes are never kept here."; tell(a); return }
+                if key == "-" { key = "x:${std.text.ascii_lower_str(label)}" }
+            }
+            let old = glasstide.json.get(m, "old")
+            let i = glasstide.fields.find(a.you.facts, key) ?? a.you.facts.len()
+            if i < a.you.facts.len() && a.you.facts[i].key == key && !old.is_empty() {
+                a.you.facts[i].values.retain { x => x != old }
+                if !value.is_empty() { a.you.facts[i].values.insert(0, "$value") catch { NotFound => {} } }
+                if a.you.facts[i].values.len() == 0 { a.you.facts.retain { f => f.key != key } }
+            } else if !value.is_empty() {
+                glasstide.fields.merge(mut a.you.facts, glasstide.fields.Fact { key: key.clone(), label: glasstide.fields.title(key, label), values: ["$value"], at: glasstide.app.wall_s() }, true)
+            }
+            a.you.note = ""
+            save(a)
+            tell(a)
+        }
+        "you_first" => if mine && a.you.state == "open" && glasstide.fields.find(a.you.facts, get) is .Some(i) {
+            let f = a.you.facts[i].clone()
+            f.values = ["$value"]
+            glasstide.fields.merge(mut a.you.facts, f, true)
+            save(a)
+            tell(a)
+        }
+        "pdf_ready" => paper_send(mut a, tab)
+        "pdf_fields" => paper_answers(mut a, tab, glasstide.json.get(m, "fields"), glasstide.json.yes(m, "secrets"))
+        "pdf_learn" => learn(mut a, glasstide.fields.read(glasstide.json.get(m, "fields")), "a PDF")
+        "pdf_save" => paper_save(mut a, who, glasstide.json.get(m, "name"), glasstide.json.get(m, "data"))
+        "pdf_file" => { let id = glasstide.json.int(m, "id").to_u64(); for f in a.files.clone() { if f.id == id && f.state == "done" { paper_file(mut a, f.path) } } }
+        _ => {}
+    }
+}
+
+// ---- time ----
+
+pub fn tick(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    let now = glasstide.app.now_ms()
+    if a.you.keep_at > 0 && now >= a.you.keep_at { keep(mut a) }
+    if a.you.again > 0 && now >= a.you.again { a.you.again = 0; if a.you.state == "open" && a.at(a.you.tab).is_some() { let id = a.ask_page(a.you.tab, "K.form()"); if id > 0 { a.you.calls.insert(id, "more_fields") } } }
+    if a.you.state == "open" && now >= a.you.until && !a.you.busy { lock(mut a) }
+}
+
+/// The browser is closing.
+pub fn leave(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    keep(mut a)
+    a.you.facts = []
+}
+
+pub fn wait_ms(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
+    let now = glasstide.app.now_ms()
+    let next: u64 = 20000
+    for t in [a.you.keep_at, a.you.again, if a.you.state == "open" { a.you.until } else { 0 }] { if t > 0 { next = std.num.min(next, if t > now { t - now + 1 } else { 1 }) } }
+    next.to_i64()
+}

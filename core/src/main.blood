@@ -26,7 +26,7 @@ pub fn core_thread() {
 }
 
 priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
-    let w = glasstide.jobs.wait_ms(a)
+    let w = std.num.min(glasstide.jobs.wait_ms(a), glasstide.you.wait_ms(a))
     if a.mask.state == "starting" { return std.num.min(w, 300) }
     if a.shot_due > 0 { return std.num.min(w, 750) }
     if a.save_session || a.save_visits || a.save_acts { std.num.min(w, 4100) } else { std.num.min(w, 20000) }

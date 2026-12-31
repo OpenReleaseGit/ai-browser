@@ -1387,6 +1387,15 @@ void Run(Msg m) {
   } else if (c == "mute") { if (b) b->GetHost()->SetAudioMuted(arg(2) == "1");
   } else if (c == "zoom") { if (b) b->GetHost()->SetZoomLevel(std::strtod(arg(2).c_str(), nullptr));
   } else if (c == "find") { if (b) { if (arg(2).empty()) b->GetHost()->StopFinding(true); else b->GetHost()->Find(arg(2), arg(3) != "0", false, arg(4) == "1"); }
+  } else if (c == "folder") {  // the tab that asks, where to start
+    class Picked : public CefRunFileDialogCallback {
+      void OnFileDialogDismissed(const std::vector<CefString>& paths) override { if (!paths.empty()) Emit({"folder", paths[0].ToString()}); }
+      IMPLEMENT_REFCOUNTING(Picked);
+    };
+    if (!b || !g.window) return;
+    void* owner = reinterpret_cast<void*>(g.window->GetWindowHandle());
+    if (PickFolder(owner, "Choose where to save files", arg(2), [](const string& path) { Emit({"folder", path}); })) return;
+    b->GetHost()->RunFileDialog(FILE_DIALOG_OPEN_FOLDER, "Choose where to save files", arg(2), {}, new Picked);
   } else if (c == "print") { if (b) b->GetHost()->Print();
   } else if (c == "devtools") {  // tab, "toggle", "open" or "close", panel to show
     int id = static_cast<int>(N(arg(1)));

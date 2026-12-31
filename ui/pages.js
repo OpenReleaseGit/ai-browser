@@ -1,96 +1,18 @@
 'use strict';
 const page = location.host, main = $('#main'), q = new URLSearchParams(location.search);
-let all = [], ai = {}, up = {}, people = null, timer = 0;
+let all = [], timer = 0;
 const PAGES = [['settings', 'Settings', 'gear'], ['shield', 'Threat monitor', 'shield'], ['network', 'Network watch', 'net'], ['mask', 'Masked tabs', 'veil'], ['routines', 'Routines', 'loop'], ['activity', 'Assistant activity', 'chat'], ['passwords', 'Passwords', 'lock'], ['you', 'Your details', 'key'], ['history', 'History', 'clock'], ['downloads', 'Downloads', 'down'], ['bookmarks', 'Bookmarks', 'star'], ['shopping', 'Shopping', 'bag'], ['extensions', 'Extensions', 'puzzle']];
-const GROUPS = { Accounts: 'people', Appearance: 'brush', 'On startup': 'power', Search: 'find', 'Speed and memory': 'bolt', Mask: 'veil', Shield: 'shield', 'Threat monitor': 'eye', Voice: 'sound', Passwords: 'lock', 'Your details': 'key', Assistant: 'chat', Shopping: 'bag', Downloads: 'down', 'Developer tools': 'code', Updates: 'reload', Privacy: 'mask' };
 const flip = (on, f, label) => { const e = h('button.sw', { role: 'switch', 'aria-checked': String(on), 'aria-label': label, onclick: () => { on = !on; e.setAttribute('aria-checked', on); f(on); } }); return e; };
 const link = (u, ...kids) => h('a.grow.cut', { href: u, title: u, onclick: (e) => { e.preventDefault(); send(e.ctrlKey ? 'open' : 'go', e.ctrlKey ? { url: u, background: true } : { text: u }); } }, ...kids);
 const none = (words) => h('div.card', null, h('div.empty', null, words));
 const seen = new Set();
 
-function nav(extra) {
-  const b = orb(30);
-  $('#nav').replaceChildren(h('h1', null, b, 'Lume'), ...(extra || []), ...(extra ? [h('hr')] : []),
-    ...PAGES.filter(([id]) => !extra || id !== 'settings').map(([id, name, pic]) => h('button' + (id === page ? '.on' : ''), { onclick: () => send('go', { text: `glasstide://${id}/` }) }, icon(pic), name)), h('div.foot', null, madeBy()));
+function nav() {
+  $('#nav').replaceChildren(h('h1', null, orb(30), 'Lume'), ...PAGES.map(([id, name, pic]) => h('button' + (id === page ? '.on' : ''), { onclick: () => send('go', { text: `glasstide://${id}/` }) }, icon(pic), name)), h('div.foot', null, madeBy()));
 }
 
-// ---- settings ----
-let group = decodeURIComponent(location.hash.slice(1)) || 'Appearance', wants = '';
-function control(d) {
-  const save = (value) => { d.value = value; send('set', { key: d.key, value }); };
-  if (d.kind === 'toggle') return flip(d.value === 'true', (on) => save(String(on)), d.label);
-  if (d.kind === 'choice') return h('select', { 'aria-label': d.label, onchange: (e) => save(e.target.value) }, ...d.options.split('|').map((o) => { const [v, ...n] = o.split('='); return h('option', { value: v, selected: v === d.value }, n.join('=')); }));
-  if (d.kind === 'number') {
-    const [min, max, step, unit] = d.options.split('|'), say = (v) => v + ' ' + (v === '1' ? unit.replace(/s$/, '') : unit), out = h('output', null, say(d.value));
-    return [h('input', { type: 'range', min, max, step, value: d.value, 'aria-label': d.label, oninput: (e) => { out.textContent = say(e.target.value); }, onchange: (e) => save(e.target.value) }), out];
-  }
-  if (d.kind === 'lines') return h('textarea', { 'aria-label': d.label, spellcheck: false, value: d.value, onchange: (e) => save(e.target.value) });
-  const i = h('input', { 'aria-label': d.label, spellcheck: false, value: d.value, onchange: (e) => save(e.target.value) });
-  if (d.key === 'ai.model') { i.setAttribute('list', 'models'); return [i, h('datalist', { id: 'models' }, ...(ai.models || []).map((m) => h('option', { value: m })))]; }
-  return i;
-}
-const setting = (d) => h('div.set' + (d.kind === 'lines' ? '.tall' : ''), null, h('div.grow', null, h('div', null, d.label), d.help && h('div.soft', null, d.help)), ...[control(d)].flat());
+/** A row with words on the left and something to press on the right. */
 const extra = (label, help, ...kids) => h('div.set', null, h('div.grow', null, h('div', null, label), h('div.soft', null, help)), ...kids);
-const UPDATE = {
-  idle: () => 'Not checked yet.', checking: () => 'Checking…', current: () => 'This is the newest version.',
-  available: () => `Version ${up.version} is out.`, loading: () => `Downloading version ${up.version}: ${up.percent}%`,
-  ready: () => `Version ${up.version} is downloaded and its SHA-256 matches. It installs when you quit.`, failed: () => up.note,
-};
-function updates() {
-  const when = up.checked ? ` Last checked ${new Date(up.checked * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.` : '';
-  const busy = up.state === 'checking' || up.state === 'loading';
-  const b = up.state === 'ready' ? h('button.btn.main', { onclick: () => send('update_apply') }, 'Restart and update')
-    : up.state === 'available' ? h('button.btn.main', { onclick: () => send('update_get') }, up.installed ? 'Update now' : 'Get it') : null;
-  return h('div.set', { id: 'update' }, h('div.grow', null, h('div', null, up.mine === 'dev' ? 'Lume, built by hand' : `Lume ${up.mine || ''}`), h('div.soft', { role: 'status' }, (UPDATE[up.state] || UPDATE.idle)() + when)), b, h('button.btn', { disabled: busy, onclick: () => send('update_check') }, 'Check now'));
-}
-on('update', (m) => { up = m; $('#update')?.replaceWith(updates()); });
-// ---- accounts ----
-function account(a) {
-  const mine = a.id === people.me, save = (more) => send('account_edit', { account: a.id, name: a.name, color: a.color, ...more });
-  const name = h('input', { value: a.name, maxLength: 40, spellcheck: false, 'aria-label': 'Account name', onchange: () => { if (name.value.trim()) save({ name: name.value }); else name.value = a.name; } });
-  let sure = 0;
-  const bin = h('button.btn.bad', { onclick: () => {
-    if (sure) { clearTimeout(sure); bin.disabled = true; send('account_remove', { account: a.id }); return; }
-    bin.textContent = 'Delete all of it?'; bin.title = 'Deletes its sign-ins, history, bookmarks and settings from this computer. Downloaded files stay.';
-    sure = setTimeout(() => { sure = 0; bin.textContent = 'Remove'; }, 5000);
-  } }, 'Remove');
-  return h('div.set.person', null, face(a, 34), h('div.grow', null, name), dots(a.color, (color) => save({ color })),
-    h('div.does', null, mine ? h('span.soft', null, 'This window') : h('button.btn', { onclick: () => send('account_open', { account: a.id }) }, 'Open'), !mine && a.id !== 'main' && bin));
-}
-function newcomer() {
-  const name = h('input', { placeholder: 'Name, such as Work', maxLength: 40, spellcheck: false, 'aria-label': 'New account name' });
-  const add = () => { if (!name.value.trim()) return name.focus(); send('account_add', { name: name.value, color: COLORS.find((c) => !people.rows.some((a) => a.color === c)) || 'violet' }); name.value = ''; name.blur(); };
-  name.onkeydown = (e) => { if (e.key === 'Enter') add(); };
-  return h('div.set', null, h('div.grow', null, h('div', null, 'Add an account'), h('div.soft', null, people.note || 'Each account has its own window, website and ChatGPT sign-ins, history, bookmarks and settings.')), name, h('button.btn.main', { onclick: add }, 'Add'));
-}
-const accounts = () => h('div', { id: 'accounts' }, ...(people ? [...people.rows.map(account), newcomer()] : []));
-on('accounts', (m) => { people = m; const old = $('#accounts'); if (old && !(old.contains(document.activeElement) && document.activeElement.tagName === 'INPUT' && !m.note)) old.replaceWith(accounts()); });
-const EXTRAS = {
-  Accounts: () => { send('accounts'); return [accounts()]; },
-  Updates: () => { send('update'); return [updates()]; },
-  Mask: () => [extra('Try it', 'Opens a tab as someone else. Ctrl+Shift+K does the same.', h('button.btn.main', { onclick: () => send('mask_new') }, 'New masked tab')),
-    extra('Hardware (MAC) address', 'Websites never see it, only the Wi-Fi you are on. Windows can use a new random one for every network: turn on Random hardware addresses.', h('button.btn', { onclick: () => send('system', { page: 'wifi' }) }, 'Open Wi-Fi settings'))],
-  Passwords: () => [extra('Saved passwords', 'See, change, import and check them.', h('button.btn', { onclick: () => send('key_page') }, 'Open'))],
-  'Your details': () => [extra('See and change them', 'Everything I would fill in, and how it is locked.', h('button.btn', { onclick: () => send('you_page') }, 'Open'))],
-  Voice: () => [extra('Hear it', 'Plays a short sample with these settings.', h('button.btn', { onclick: () => send('say_test') }, 'Play'))],
-  Assistant: () => {
-    const plan = ai.plan ? extra('Signed in with ChatGPT', `${ai.who ? ai.who + '. ' : ''}The assistant runs on your ChatGPT plan.`, h('button.btn', { onclick: () => send('open', { url: 'https://chatgpt.com/settings/usage' }) }, 'Manage usage'), h('button.btn.bad', { onclick: () => send('ai_logout') }, 'Sign out'))
-      : extra('ChatGPT account', ai.problem || 'Runs on your ChatGPT Plus or Pro plan. You sign in on OpenAI\'s own page.', h('button.btn.main', { onclick: () => send('ai_login') }, 'Continue with ChatGPT'));
-    if (ai.own_key) return [plan, extra('API key', ai.plan ? 'Not used while you are signed in, except to understand speech.' : 'Stored encrypted on this computer.', h('button.btn.bad', { onclick: () => send('ai_key', { key: '' }) }, 'Remove'))];
-    const k = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'API key' });
-    return [plan, extra('API key instead', 'For people without a plan. Billed by OpenAI per use.', k, h('button.btn', { onclick: () => send('ai_key', { key: k.value }) }, 'Connect'))];
-  },
-  Privacy: () => [extra('History', 'Forgets every page on this computer.', h('button.btn.bad', { onclick: done('history_clear') }, 'Clear history')), extra('Cookies and cache', 'Signs you out of websites.', h('button.btn.bad', { onclick: done('clear_data') }, 'Clear cookies'))],
-};
-const done = (t) => (e) => { send(t); e.currentTarget.textContent = 'Cleared'; e.currentTarget.disabled = true; };
-function settings() {
-  nav(Object.keys(GROUPS).map((g) => h('button' + (g === group && !wants ? '.on' : ''), { onclick: () => { group = g; wants = ''; history.replaceState(null, '', '#' + encodeURIComponent(g)); settings(); } }, icon(GROUPS[g]), g)));
-  const old = $('.q'), hits = all.filter((d) => wants ? (d.label + d.help + d.group).toLowerCase().includes(wants) : d.group === group);
-  const search = old || h('input.q', { placeholder: 'Search settings', 'aria-label': 'Search settings', oninput: (e) => { wants = e.target.value.trim().toLowerCase(); settings(); } });
-  const body = h('div.card', null, ...(group === 'Assistant' && !wants ? [...EXTRAS.Assistant(), ...hits.map(setting)] : [...hits.map(setting), ...(!wants && EXTRAS[group] ? EXTRAS[group]() : [])]));
-  if (old) { while (old.nextSibling) old.nextSibling.remove(); } else main.replaceChildren(search);
-  main.append(h('h2', { style: 'margin-top:24px' }, wants ? 'Results' : group), hits.length || (!wants && EXTRAS[group]) ? body : none('No setting matches.'));
-}
 
 // ---- lists ----
 function days(rows) {
@@ -110,7 +32,7 @@ const DRAW = {
   shopping() { shopping(); },
   you: () => YOU(),
   passwords: () => PASSWORDS(),
-  settings() { on('settings', (m) => { all = m.all; if (!main.contains(document.activeElement) || !main.children.length) settings(); }); send('settings'); },
+  settings: () => SETTINGS(),
   history() {
     const box = h('input.q', { placeholder: 'Search history', 'aria-label': 'Search history', oninput: () => { clearTimeout(timer); timer = setTimeout(() => send('history', { words: box.value }), 90); } });
     main.append(head('History', h('button.btn.bad', { onclick: () => { send('history_clear'); send('history', { words: '' }); } }, 'Clear all')), box, holder);
@@ -204,7 +126,7 @@ const DRAW = {
       const now = JSON.stringify(m);
       if (now === last || +m.tab !== tab) return;
       last = now;
-      if (!m.on) return holder.replaceChildren(none('The network watch is off. Turn on "Watch network activity" in the threat monitor.'));
+      if (!m.on) return holder.replaceChildren(none('The network watch is off. Turn on "Network activity" in the threat monitor.'));
       const t = tabs.find((x) => x.id === tab);
       if (!m.rows.length || !t || hostOf(t.url).replace(/:\d+$/, '') !== m.host) return holder.replaceChildren(none('Nothing seen yet. Reload the page to watch it from the start.'));
       const part = (title, rows) => rows.length ? [h('h3', null, title), h('div.card', null, ...rows.map((r) => h('div.it.net', null, h('span.lvl' + (r.level === 2 ? '.danger' : r.level === 1 ? '.warning' : r.blocked ? '.none' : '')), h('div.grow', null, h('div.cut', { title: r.host }, r.host === '…' ? 'Many more' : r.host), r.why && h('div.soft', null, r.why)),
@@ -235,9 +157,9 @@ const DRAW = {
       on('mask', (m) => {
         const bad = m.state === 'failed' || m.state === 'missing' || m.state === 'off';
         b.set(bad ? 'ask' : 'think');
-        const [title, words] = m.state === 'missing' ? ['This copy of Lume has no Tor', 'Choose your own proxy or a VPN under Settings, Mask.'] : m.route === 'proxy' && bad ? ['Your proxy address is not complete', 'Lume needs something like socks5://127.0.0.1:1080.'] : bad ? ['No hidden route yet', m.why || 'Tor is not running.'] : ['Finding a hidden route', m.why || 'Tor is passing you through three computers around the world. The first time takes longest.'];
+        const [title, words] = m.state === 'missing' ? ['This copy of Lume has no Tor', 'Choose your own proxy or a VPN in Settings, under Masked tabs.'] : m.route === 'proxy' && bad ? ['Your proxy address is not complete', 'Lume needs something like socks5://127.0.0.1:1080.'] : bad ? ['No hidden route yet', m.why || 'Tor is not running.'] : ['Finding a hidden route', m.why || 'Tor is passing you through three computers around the world. The first time takes longest.'];
         main.replaceChildren(h('div.stop', null, b, h('h2', null, title), h('p', null, h('b', null, hostOf(to) || to)), h('p', { role: 'status' }, words), !bad && h('div.bar', { style: 'max-width:320px;margin:18px auto' }, h('i', { style: `width:${m.percent || 2}%` })),
-          h('p.faint', null, 'Nothing has been sent to the site.'), h('div.acts', null, bad && h('button.btn.main', { onclick: () => { send('mask_retry'); send('go', { text: to }); } }, 'Try again'), h('button.btn', { onclick: () => send('open', { url: 'glasstide://settings/#Mask' }) }, 'Mask settings'))));
+          h('p.faint', null, 'Nothing has been sent to the site.'), h('div.acts', null, bad && h('button.btn.main', { onclick: () => { send('mask_retry'); send('go', { text: to }); } }, 'Try again'), h('button.btn', { onclick: () => send('open', { url: 'glasstide://settings/#Masked%20tabs' }) }, 'Masked tab settings'))));
       });
       send('mask_state');
       return;
@@ -271,7 +193,6 @@ const DRAW = {
       plain && h('details', null, h('summary', null, 'The site may not support secure connections'), h('p', null, 'You can open it without encryption. Others on the network could read or change it.'), h('button.btn', { onclick: () => send('plain', { url: u }) }, 'Open without encryption')), h('p.faint', null, code === 'crash' ? '' : 'Error ' + code)));
   },
 };
-on('ai', (m) => { const k = [ai.plan, ai.own_key, ai.problem].join(); ai = m; if (page === 'settings' && k !== [m.plan, m.own_key, m.problem].join() && all.length) settings(); });
 if (page !== 'settings') nav();
 send('ready');
 DRAW[page]();

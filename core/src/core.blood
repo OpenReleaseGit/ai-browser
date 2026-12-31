@@ -30,6 +30,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "relaunch" { if !at(m, 1).is_empty() { let _ = a.open(glasstide.addr.from_input(at(m, 1), glasstide.memory.engine(a)), true, false, 0) }; return }
     if glasstide.shop.own(mut a, m) { return }
     if kind == "dl_begin" || kind == "dl" { glasstide.files.event(mut a, m); return }
+    if kind == "folder" { if a.settings.set("files.folder", at(m, 1)) { settings_changed(mut a, "files.folder") }; return }
     if kind == "vault" { glasstide.you.vault(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
@@ -634,6 +635,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
             // Turning it on moves the page behind the mask right away.
             if on && a.at(a.active) is .Some(i) { if a.tabs[i].who == 0 { let u = a.tabs[i].url.clone(); let _ = glasstide.mask.open(mut a, u, true, 0) } }
         }
+        "folder" => glasstide.bridge.send(["folder", glasstide.app.n(tab), a.settings.get("files.folder")])
         "system" => glasstide.bridge.send(["system", glasstide.json.get(m, "page")])
         "tab_new" => { a.close_pop(); new_tab(mut a, glasstide.json.yes(m, "sealed")) }
         "capsule" => { a.cap_x = glasstide.json.int(m, "x"); a.cap_w = glasstide.json.int(m, "w") }

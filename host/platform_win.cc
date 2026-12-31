@@ -199,6 +199,31 @@ void StopTor() {
   CloseHandle(tor);
   tor = nullptr;
 }
+// Windows' own dialog, on a thread of its own so that the browser keeps running. Chromium's says "Upload" on its button.
+bool PickFolder(void* owner, const std::string& title, const std::string& start, std::function<void(const std::string&)> done) {
+  std::thread([owner = static_cast<HWND>(owner), title = W(title), start = W(start), done = std::move(done)]() mutable {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return;
+    for (auto& c : start) if (c == L'/') c = L'\\';  // the shell reads no other kind
+    IFileOpenDialog* d = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) {
+      DWORD o = 0;
+      d->GetOptions(&o);
+      d->SetOptions(o | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+      d->SetTitle(title.c_str());
+      IShellItem* at = nullptr;
+      if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(start.c_str(), nullptr, IID_PPV_ARGS(&at)))) { d->SetFolder(at); at->Release(); }
+      IShellItem* got = nullptr;
+      if (SUCCEEDED(d->Show(owner)) && SUCCEEDED(d->GetResult(&got))) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(got->GetDisplayName(SIGDN_FILESYSPATH, &path))) { done(U(path)); CoTaskMemFree(path); }
+        got->Release();
+      }
+      d->Release();
+    }
+    CoUninitialize();
+  }).detach();
+  return true;
+}
 void OpenSystemPage(const std::string& name) {
   if (name == "wifi") ShellExecuteW(nullptr, L"open", L"ms-settings:network-wifi", nullptr, nullptr, SW_SHOWNORMAL);
 }

@@ -106,6 +106,7 @@ void StopTor() {
   if (tor > 0) { kill(tor, SIGTERM); for (int i = 0; i < 150 && kill(tor, 0) == 0; i++) usleep(20000); }  // it holds its folder until it is gone
   tor = 0;
 }
+bool PickFolder(void*, const std::string&, const std::string&, std::function<void(const std::string&)>) { return false; }
 void OpenSystemPage(const std::string&) {}
 // No key store is guaranteed on Linux: the core keeps the file readable by its owner only.
 int64_t Protect(int32_t, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {

@@ -87,16 +87,18 @@ public static int Go(string line) { var si = new SI(); si.cb = Marshal.SizeOf(si
     # In C#, because PowerShell hands over an empty text where Windows wants nothing at all.
     $e = [Win.Raw]::Go($line.Replace("%1", $what)); if ($e) { throw "could not start: error $e" }
   }
-  $saved = "$env:LOCALAPPDATA\Lume\session.json"
+  # A link goes to the account used last, which need not be the first one.
+  function Read-Tabs { "$(Get-ChildItem "$env:LOCALAPPDATA\Lume\session.json", "$env:LOCALAPPDATA\Lume\accounts\*\session.json" -ErrorAction SilentlyContinue | ForEach-Object { "$($_.FullName) $(Read-Saved $_.FullName)" })" }
   Open-With 'https://example.com/first'
-  Expect "a link starts Lume" (Until 25 { (Read-Saved $saved) -like "*example.com/first*" })
+  Expect "a link starts Lume" (Until 25 { (Read-Tabs) -like "*example.com/first*" })
   # An address that tries to smuggle in options must stay an address.
   Open-With 'https://example.org/second" --remote-debugging-port=9444 --close-account --account=main "x'
-  Expect "a second link lands in the open window" (Until 15 { (Read-Saved $saved) -like "*example.org/second*" })
+  Expect "a second link lands in the open window" (Until 15 { (Read-Tabs) -like "*example.org/second*" })
   Expect "and cannot pass options" ($null -ne (Get-Process lume -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0))
   $file = Join-Path ([IO.Path]::GetTempPath()) "my page #1.html"; Set-Content $file "<title>From a file</title><h1>From a file</h1>"
   Open-With $file
-  Expect "a file opens" (Until 15 { (Read-Saved $saved) -like "*From a file*" })
+  Expect "a file opens" (Until 15 { (Read-Tabs) -like "*From a file*" })
+  if ($bad) { Write-Host (Read-Tabs); Get-Process lume -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $($_.Id) $($_.MainWindowTitle) $($_.CommandLine)" } }
   Snap "opened-from-outside"
   Get-Process lume -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2
   $p = Start-Process $Exe "--remote-debugging-port=9333", "glasstide://switch/" -PassThru

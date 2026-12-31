@@ -81,10 +81,11 @@ if (!$Installed) {
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct SI { public int cb; public string a, b, c; public int d, e, f, g, h, i, j, k; public short l, m; public IntPtr n, o, p, q; }
 [StructLayout(LayoutKind.Sequential)] public struct PI { public IntPtr p, t; public int pid, tid; }
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CreateProcessW(string app, System.Text.StringBuilder line, IntPtr a, IntPtr b, bool c, int d, IntPtr e, string f, ref SI si, out PI pi);
+public static int Go(string line) { var si = new SI(); si.cb = Marshal.SizeOf(si); PI pi; return CreateProcessW(null, new System.Text.StringBuilder(line), IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, null, ref si, out pi) ? 0 : Marshal.GetLastWin32Error(); }
 "@
   function Open-With($what) {
-    $si = New-Object Win.Raw+SI; $si.cb = [Runtime.InteropServices.Marshal]::SizeOf($si); $pi = New-Object Win.Raw+PI
-    if (![Win.Raw]::CreateProcessW($null, [Text.StringBuilder]::new($line.Replace("%1", $what)), 0, 0, $false, 0, 0, $null, [ref]$si, [ref]$pi)) { throw "could not start" }
+    # In C#, because PowerShell hands over an empty text where Windows wants nothing at all.
+    $e = [Win.Raw]::Go($line.Replace("%1", $what)); if ($e) { throw "could not start: error $e" }
   }
   $saved = "$env:LOCALAPPDATA\Lume\session.json"
   Open-With 'https://example.com/first'

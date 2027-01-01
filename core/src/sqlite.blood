@@ -1,0 +1,225 @@
+/// Reads tables out of an SQLite file, which is how Chrome keeps history, icons and addresses. Reading only,
+/// and only whole tables. A damaged file gives fewer rows, never a crash: every offset in it is checked.
+namespace glasstide.sqlite
+
+/// The file as it stands once its write-ahead log is taken into account.
+struct Book { size: u64 = 0, usable: u64 = 0, wal: Vec<u8> = [], fresh: Map<u64, u64> }
+
+/// The most pages one table may take, which is far more than any browser's history, and the largest row.
+const MOST_PAGES: u64 = 500000
+const MOST_BYTES: u64 = 4000000
+
+/// The named columns of every row of `table` as text. Numbers are written out; blanks and binary data are "".
+pub fn rows(path: str, table: str, want: Vec<str>) -> Vec<Vec<str>> needs { std.sys.Fs } {
+    let wal: Vec<u8> = std.sys.Fs.read("$path-wal") ?? []
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Read, 0o600)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let head = chunk(fd, 0, 100)
+        let b = Book { fresh: Map.new() }
+        // Everything may still be in the log, and then the file itself has no header yet.
+        let known = std.text.from_utf8_lossy(head).starts_with("SQLite format 3")
+        b.size = if known { be(head, 16, 2) } else { be(wal, 8, 4) }
+        if b.size == 1 { b.size = 65536 }
+        if b.size < 512 || b.size > 65536 { return [] }
+        b.fresh = newest(wal, b.size)
+        b.wal = move wal
+        b.usable = b.size - be(page(b, fd, 1), 20, 1)
+        if b.usable < 480 { return [] }
+        for s in walk(b, fd, 1, [0, 1, 3, 4], 0) {
+            if s[0] != "table" || s[1] != table { continue }
+            let (names, key) = columns(s[3])
+            let at: Vec<u64> = []
+            for w in want { at.push(names.find_index({ x => x == w }) ?? 9999) }
+            return walk(b, fd, std.num.parse_u64(s[2]) ?? 0, at, key)
+        }
+        []
+    } catch { std.sys.IoError { .. } => [] }
+}
+
+priv fn chunk(fd: std.os.Fd, at: u64, n: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let out = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, at, n, mut out) ?? 0
+    out.into_vec()
+}
+
+/// A big-endian number of `n` bytes, or 0 past the end.
+priv fn be(p: [u8], at: u64, n: u64) -> u64 {
+    if at > p.len() || n > p.len() - at { return 0 }
+    let v: u64 = 0
+    for i in 0..n { v = (v << 8) | p[at + i].to_u64() }
+    v
+}
+
+/// SQLite's packed number: its value and the offset after it.
+priv fn packed(p: [u8], at: u64) -> (u64, u64) {
+    let v: u64 = 0
+    for i in 0..9 {
+        if at + i >= p.len() { return (0, p.len()) }
+        let b = p[at + i].to_u64()
+        if i == 8 { return ((v << 8) | b, at + 9) }
+        v = (v << 7) | (b & 127)
+        if b < 128 { return (v, at + i + 1) }
+    }
+    (v, at + 9)
+}
+
+/// Where the log holds a newer copy of a page. Only what was committed counts.
+priv fn newest(wal: [u8], size: u64) -> Map<u64, u64> {
+    let out: Map<u64, u64> = Map.new()
+    let magic = be(wal, 0, 4)
+    if (magic != 0x377f0682 && magic != 0x377f0683) || be(wal, 8, 4) != size { return out }
+    let salt = be(wal, 16, 8)
+    let held: Vec<(u64, u64)> = []
+    let at: u64 = 32
+    while at + 24 + size <= wal.len() && be(wal, at + 8, 8) == salt {
+        held.push((be(wal, at, 4), at + 24))
+        if be(wal, at + 4, 4) != 0 {
+            for h in held { out.insert(h.0, h.1) }
+            held = []
+        }
+        at += 24 + size
+    }
+    out
+}
+
+priv fn page(b: Book, fd: std.os.Fd, no: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if no == 0 { return [] }
+    if b.fresh.get_cloned(no) is .Some(at) {
+        let out: Vec<u8> = []
+        out.push_bytes(b.wal.view_of()[at..at + b.size])
+        return out
+    }
+    chunk(fd, (no - 1) * b.size, b.size)
+}
+
+/// Every row under `root`, with the columns at `at`. `key` is the column that is the row's own number.
+priv fn walk(b: Book, fd: std.os.Fd, root: u64, at: Vec<u64>, key: u64) -> Vec<Vec<str>> needs { std.sys.Fs } {
+    let out: Vec<Vec<str>> = []
+    let todo: Vec<u64> = [root]
+    // A damaged file can point in circles.
+    let seen: Set<u64> = Set.new()
+    while todo.len() > 0 && seen.len() < MOST_PAGES {
+        let no = todo[todo.len() - 1]
+        todo.truncate(todo.len() - 1)
+        if !seen.insert(no) { continue }
+        let p = page(b, fd, no)
+        let h: u64 = if no == 1 { 100 } else { 0 }
+        let kind = be(p, h, 1)
+        let n = be(p, h + 3, 2)
+        if kind == 5 {
+            todo.push(be(p, h + 8, 4))
+            // Last first, so that rows come out in order.
+            for i in 0..n { todo.push(be(p, be(p, h + 12 + (n - 1 - i) * 2, 2), 4)) }
+        } else if kind == 13 {
+            for i in 0..n {
+                let (len, a) = packed(p, be(p, h + 8 + i * 2, 2))
+                let (id, start) = packed(p, a)
+                if len == 0 || len > MOST_BYTES { continue }
+                out.push(record(content(b, fd, p, start, len), at, key, id.to_i64()))
+            }
+        }
+        if todo.len() > MOST_PAGES { break }
+    }
+    out
+}
+
+/// A row's bytes. What does not fit on its page goes on in a chain of others.
+priv fn content(b: Book, fd: std.os.Fd, p: Vec<u8>, start: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } {
+    let most = b.usable - 35
+    let here = len
+    if len > most {
+        let least = (b.usable - 12) * 32 / 255 - 23
+        here = least + (len - least) % (b.usable - 4)
+        if here > most { here = least }
+    }
+    let out: Vec<u8> = []
+    if start > p.len() || here > p.len() - start { return out }
+    out.push_bytes(p.view_of()[start..start + here])
+    let next = if here < len { be(p, start + here, 4) } else { 0u64 }
+    while next != 0 && out.len() < len {
+        let q = page(b, fd, next)
+        if q.len() < b.usable { break }
+        let n = std.num.min(len - out.len(), b.usable - 4)
+        out.push_bytes(q.view_of()[4..4 + n])
+        next = be(q, 0, 4)
+    }
+    out
+}
+
+priv fn record(r: Vec<u8>, at: Vec<u64>, key: u64, id: i64) -> Vec<str> {
+    let (end, t) = packed(r, 0)
+    let cells: Vec<(u64, u64)> = []
+    let from = end
+    while t < end && t < r.len() {
+        let (kind, after) = packed(r, t)
+        t = after
+        cells.push((kind, from))
+        let n = width(kind)
+        if n > MOST_BYTES { break }
+        from += n
+    }
+    let out: Vec<str> = []
+    for c in at {
+        if c >= cells.len() { out.push(""); continue }
+        let (kind, a) = cells[c]
+        if kind == 0 && c == key { out.push("$id"); continue }
+        out.push(cell(r, kind, a))
+    }
+    out
+}
+
+priv fn width(kind: u64) -> u64 {
+    if kind >= 12 { return (kind - 12) / 2 }
+    match kind { 1 => 1, 2 => 2, 3 => 3, 4 => 4, 5 => 6, 6 | 7 => 8, _ => 0 }
+}
+
+priv fn cell(r: Vec<u8>, kind: u64, at: u64) -> str {
+    let n = width(kind)
+    if at > r.len() || n > r.len() - at { return "" }
+    if kind >= 13 && kind % 2 == 1 { return std.text.from_utf8_lossy(r.view_of()[at..at + n]) }
+    if kind == 8 { return "0" }
+    if kind == 9 { return "1" }
+    if kind == 0 || kind >= 7 { return "" }
+    let v = be(r, at, n).to_i64()
+    if n < 8 && (v >> (n * 8 - 1).to_i64()) == 1 { v -= 1i64 << (n * 8).to_i64() }
+    "$v"
+}
+
+/// The column names in a CREATE TABLE, and which one is the row's own number.
+priv fn columns(sql: str) -> (Vec<str>, u64) {
+    let names: Vec<str> = []
+    let key: u64 = 9999
+    let open = sql.find("(") ?? sql.len()
+    let deep: u64 = 0
+    let from = open + 1
+    for i in open..sql.len() {
+        let c = sql.byte(i)
+        if c == '(' { deep += 1 }
+        if c == ')' && deep > 0 { deep -= 1 }
+        if (c == ',' && deep == 1) || (c == ')' && deep == 0) {
+            if from <= i {
+                let part = std.text.from_utf8_lossy(std.bytes.of_str(sql)[from..i]).trim()
+                let name = part.split(" ")[0].replace("\"", "").replace("`", "").replace("[", "").replace("]", "")
+                let up = std.text.ascii_lower_str(part)
+                if !" primary unique check foreign constraint ".contains(" ${std.text.ascii_lower_str(name.split("(")[0])} ") {
+                    if up.contains(" integer primary key") { key = names.len() }
+                    names.push(name)
+                }
+            }
+            from = i + 1
+            if deep == 0 { break }
+        }
+    }
+    (names, key)
+}
+
+test "column names" {
+    let (n, k) = columns("CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, \"url\" VARCHAR(20, 3), n INTEGER DEFAULT 0, PRIMARY KEY (id, url))")
+    assert n == ["id", "url", "n"] && k == 0
+}
+
+test "packed numbers" {
+    assert packed([0x81, 0x00], 0) == (128, 2) && packed([0x7f], 0) == (127, 1) && packed([0x81], 0) == (0, 1)
+    assert cell([0xff, 0xfe], 2, 0) == "-2" && cell([0x01], 1, 0) == "1" && cell([1], 6, 0) == ""
+}

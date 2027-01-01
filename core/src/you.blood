@@ -388,6 +388,20 @@ pub fn typed(mut a: glasstide.app.App, i: u64, fields: str) needs { glasstide.ap
     learn(mut a, glasstide.fields.read(fields), glasstide.addr.site_of(glasstide.addr.host_of(t.url)))
 }
 
+/// Details from somewhere other than a form, such as another browser. The person is asked as usual.
+/// `fields` pairs a page's `autocomplete` word with a value. Says whether there was anything new.
+pub fn bring(mut a: glasstide.app.App, fields: Vec<(str, str)>, from: str) -> bool needs { glasstide.app.Live } {
+    let list: Vec<glasstide.fields.Field> = []
+    for x in fields {
+        let f = glasstide.fields.Field { hint: x.0.clone(), kind: "text", value: x.1.trim() }
+        f.key = glasstide.fields.classify(f)
+        list.push(move f)
+    }
+    let before = a.you.fresh.len()
+    learn(mut a, list, from)
+    a.you.fresh.len() > before
+}
+
 priv fn learn(mut a: glasstide.app.App, fields: Vec<glasstide.fields.Field>, site: str) needs { glasstide.app.Live } {
     let how = a.settings.get("you.learn")
     if how == "off" || a.you.state == "broken" || a.you.busy { return }

@@ -137,6 +137,7 @@ function deeds() {
   const key = ai.own_key ? ['Your API key', ai.plan ? 'Only used to understand speech while you are signed in with ChatGPT.' : 'Stored encrypted on this computer.', () => h('button.btn.bad', { onclick: () => send('ai_key', { key: '' }) }, 'Remove')]
     : ['Use an API key instead', 'For people without a ChatGPT plan. OpenAI charges you for what you use.', () => { const k = h('input', { type: 'password', placeholder: 'sk-…', autocomplete: 'off', 'aria-label': 'API key' }); return [k, h('button.btn', { onclick: () => k.value.trim() && send('ai_key', { key: k.value }) }, 'Connect')]; }];
   return [
+    ['General', 'Move to Lume', ['Default browser and moving from Chrome', 'Bring your bookmarks and more, and open links in Lume.', () => h('button.btn.main', { 'aria-label': 'Open Move to Lume', onclick: () => send('go', { text: 'glasstide://switch/' }) }, 'Open')], 'first'],
     ['General', 'Downloads', go('Downloads', 'See and open the files you downloaded.', 'downloads'), 'last'],
     ['General', 'Extensions', go('Extensions', 'Add or remove extensions, and see what each one can do.', 'extensions'), 'last'],
     ['Assistant', 'Your assistant', plan, 'first'],

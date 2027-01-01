@@ -33,6 +33,7 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "scanned" { glasstide.files.scanned(mut a, m); return }
     if kind == "folder" { if a.settings.set("files.folder", at(m, 1)) { settings_changed(mut a, "files.folder") }; return }
     if kind == "vault" { glasstide.you.vault(mut a, m); return }
+    if kind == "chrome" || kind == "default" { glasstide.chrome.event(mut a, m); return }
     if kind == "closing" { goodbye(mut a); return }
 
     if kind == "network" { glasstide.app.to_page(at(m, 1), at(m, 2)); return }
@@ -135,6 +136,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     a.dock()
     glasstide.keys.load(mut a)
     glasstide.you.start(a)
+    glasstide.chrome.start(mut a)
     glasstide.update.start(mut a, at(m, 6))
     let mode = a.settings.get("start.open")
     let rows = glasstide.json.items(a.read("session.json"))
@@ -913,7 +915,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "ai_new" => glasstide.helper.forget(mut a)
         "ai_answer" => glasstide.jobs.answered(mut a, glasstide.app.id_of(glasstide.json.get(m, "job")), glasstide.json.yes(m, "yes"), glasstide.json.yes(m, "always"))
         "ai_listen" => listen(mut a, glasstide.json.get(m, "audio"), glasstide.json.get(m, "type"))
-        _ => if !glasstide.shop.message(mut a, m) && !glasstide.keys.from_page(mut a, who, tab, m) { glasstide.you.from_page(mut a, who, tab, m) }
+        _ => if !glasstide.shop.message(mut a, m) && !glasstide.chrome.message(mut a, who, m) && !glasstide.keys.from_page(mut a, who, tab, m) { glasstide.you.from_page(mut a, who, tab, m) }
     }
 }
 
@@ -1044,7 +1046,7 @@ pub fn state(a: glasstide.app.App) -> str {
     let look = glasstide.json.Obj.new()
     for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.google", "look.apps", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
     o.raw("look", look.end())
-    o.raw("marks", std.json.encode(a.marks))
+    o.raw("marks", std.json.encode(glasstide.memory.front(a)))
     o.raw("account", glasstide.accounts.mine(a))
     o.flag("panel", a.panel)
     o.num("panel_w", a.panel_w)

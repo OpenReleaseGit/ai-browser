@@ -248,6 +248,42 @@ bool RemoveAccount(const string& id) {
   return true;
 }
 // What a removal could not finish last time.
+// Copies what the core reads from one of Chrome's profiles. Returns the names of files that would not copy.
+string CopyChrome(const string& from, const string& to) {
+  namespace fs = std::filesystem;
+  std::error_code e;
+  fs::remove_all(FsPath(to), e);
+  fs::create_directories(FsPath(to), e);
+  string lost;
+  for (const string name : {"History", "Favicons", "Web Data"}) {
+    const auto path = FsPath(from + "/" + name);
+    if (!fs::exists(path, e)) continue;
+    // The file and its log belong together. If Chrome wrote to the file meanwhile, take both again.
+    for (int i = 0; i < 4; i++) {
+      const auto before = fs::last_write_time(path, e);
+      bool ok = CopyOpenFile(from + "/" + name, to + "/" + name);
+      fs::remove(FsPath(to + "/" + name + "-wal"), e);
+      // Without its log the file can look complete and still miss the latest, or everything.
+      if (fs::exists(FsPath(from + "/" + name + "-wal"), e)) ok &= CopyOpenFile(from + "/" + name + "-wal", to + "/" + name + "-wal");
+      if (!ok && i == 3) lost += (lost.empty() ? "" : " ") + name;
+      if (ok && fs::last_write_time(path, e) == before) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+  }
+  // The names hold the time each session began, so the last ones by name are the newest.
+  std::vector<string> days;
+  for (fs::directory_iterator it(FsPath(from + "/Sessions"), e), end; !e && it != end; it.increment(e)) {
+    const string name = it->path().filename().string();
+    if (name.rfind("Session_", 0) == 0) days.push_back(name);
+  }
+  std::sort(days.rbegin(), days.rend());
+  for (size_t i = 0; i < days.size() && i < 2; i++) {
+    if (CopyOpenFile(from + "/Sessions/" + days[i], to + "/Session_" + S(i + 1))) continue;
+    // On Windows an open Chrome lets nobody read this one. The one before it holds old tabs, not the open ones.
+    if (i == 0) { lost += (lost.empty() ? "" : " ") + string("Session"); break; }
+  }
+  return lost;
+}
 void SweepRemoved() {
   for (auto& n : FoldersIn(g.root + "/accounts"))
     if (n.rfind(".gone-", 0) == 0 && AccountId(n.substr(6)))
@@ -1333,6 +1369,12 @@ void Run(Msg m) {
     RunTor(arg(1), arg(2), [] { Emit({"tor_end"}); });
   } else if (c == "tor_stop") { StopTor();
   } else if (c == "system") { OpenSystemPage(arg(1));
+  } else if (c == "default") {
+    if (arg(1) == "set") ChooseStandardBrowser();
+    else Emit({"default", "look", IsStandardBrowser()});
+  } else if (c == "chrome" && arg(1) == "look") { Emit({"chrome", "look", ChromeDir()});
+  } else if (c == "chrome" && arg(1) == "copy") {  // a profile of Chrome's, and where the copies go
+    std::thread([from = arg(2), to = arg(3)] { Emit({"chrome", "copied", CopyChrome(from, to)}); }).detach();
   } else if (c == "tab_new") {  // id, url, sealed, identity
     if (!g.content) return;
     int id = static_cast<int>(N(arg(1)));
@@ -1609,6 +1651,15 @@ const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect, NextFile, S
 
 // ---- app -------------------------------------------------------------------------------------
 
+// The address or file Lume was asked to open. A line handed over by a second start on Windows ends in a
+// zero, which --single-argument takes along with the address.
+string AskedFor(CefRefPtr<CefCommandLine> c) {
+  CefCommandLine::ArgumentList a;
+  c->GetArguments(a);
+  const string s = a.empty() ? "" : a[0].ToString();
+  return s.substr(0, s.find('\0'));
+}
+
 class LumeApp : public CefApp, public CefBrowserProcessHandler {
  public:
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
@@ -1652,9 +1703,7 @@ class LumeApp : public CefApp, public CefBrowserProcessHandler {
       if (g.window) g.window->Close();
       return true;
     }
-    CefCommandLine::ArgumentList a;
-    c->GetArguments(a);
-    Emit({"relaunch", a.empty() ? "" : a[0].ToString()});
+    Emit({"relaunch", AskedFor(c)});
     if (g.window) {
       if (g.window->IsMinimized()) g.window->Restore();
       g.window->BringToTop();
@@ -1706,10 +1755,8 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   s.background_color = 0;  // each surface sets its own; the floating one stays clear
   s.log_severity = LOGSEVERITY_ERROR;
   // First in the queue, so that the core knows its folders before the window reports in.
-  CefCommandLine::ArgumentList a;
-  cl->GetArguments(a);
   Emit({"account", g.root, g.account});
-  Emit({"hello", data, DownloadsDir(), g.ui_dir, a.empty() ? "" : a[0].ToString(), kPlatform,
+  Emit({"hello", data, DownloadsDir(), g.ui_dir, AskedFor(cl), kPlatform,
         cl->GetSwitchValue("update-feed").ToString()});
   Emit({"engine", MAKE_STRING(CHROME_VERSION_MAJOR), MAKE_STRING(CHROME_VERSION_MAJOR) "." MAKE_STRING(CHROME_VERSION_MINOR) "." MAKE_STRING(CHROME_VERSION_BUILD) "." MAKE_STRING(CHROME_VERSION_PATCH)});
   MarkRunning();

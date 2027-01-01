@@ -28,9 +28,17 @@ on('state', (m) => {
   $('#mine').replaceChildren(...m.marks.slice(0, 8).map((k) => h('button', { title: k.url, onclick: open(k.url), onauxclick: open(k.url) }, favicon(k.icon, hostOf(k.url)), h('span.cut', null, k.title))));
   $('#links').replaceChildren(h('button', { onclick: () => send('open', { url: 'glasstide://shield/' }) }, icon('shield'), m.total ? `${count(m.total)} threats and trackers stopped` : 'Threat monitor is on'));
 });
+// One quiet offer, until it is taken or turned down.
+const OFFER = { bring: ['Coming from Chrome? Bring your bookmarks, history and open tabs.', 'Bring them over'], default: ['Open links from other programs in Lume.', 'Make it the default'] };
+on('move', (m) => {
+  $('#offer')?.remove();
+  const o = OFFER[m.offer];
+  if (o) document.body.append(h('aside', { id: 'offer' }, h('span', null, o[0]), h('button.btn.main', { onclick: () => send('go', { text: 'glasstide://switch/' }) }, o[1]), iconBtn('x', 'Do not offer this again', () => send('move_not'))));
+});
 // A tab opened from the keyboard is typed into through the command bar, which sits exactly over this box.
 on('lent', () => { if (!document.hasFocus()) document.body.classList.add('lent'); });
 addEventListener('focus', () => { document.body.classList.remove('lent'); url.focus(); });
 addEventListener('keydown', (e) => { if (document.activeElement !== url && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) url.focus(); if (e.key === 'Escape') { url.value = ''; url.dispatchEvent(new Event('input')); } });
 url.focus();
 send('ready');
+send('move');

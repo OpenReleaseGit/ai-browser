@@ -82,6 +82,13 @@ pub fn from_input(text: str, engine: str) -> str {
     for s in ["http://", "https://", "glasstide://", "file://", "about:blank", "chrome://", "view-source:", "chrome-extension://"] {
         if std.text.ascii_lower_str(t).starts_with(s) { return t }
     }
+    // A file, as Windows hands it over when someone opens it with Lume.
+    let b: [u8] = t
+    if b.len() > 3 && b[1] == ':' && (b[2] == 92 || b[2] == '/') && letters(t[0..1].clone()) {
+        let path = ""
+        for x in t.replace("\\", "/").split("/") { path.push("/"); if path.len() == 1 { path.push(x) } else { std.url.encode_component(mut path, x) } }
+        return "file://$path"
+    }
     // A question mark in front means "search for this", even when it looks like an address.
     if t.starts_with("?") { return search_url(t[1..t.len()].trim(), engine) }
     let end = t.find("/") ?? t.len()
@@ -170,5 +177,6 @@ test "typed text becomes an address or a search" {
     assert from_input("nas:5000", g) == "http://nas:5000" && from_input("router/", g) == "http://router/" && from_input("printer.local", g) == "http://printer.local"
     assert from_input("and/or", g) == "${find}and%2For" && from_input("a:b", g) == "${find}a%3Ab" && from_input("me@mail.com", g) == "${find}me%40mail.com"
     assert from_input("?example.com", g) == "${find}example.com" && from_input("? cats", g) == "${find}cats"
+    assert from_input("C:\\My files\\a #1.html", g) == "file:///C:/My%20files/a%20%231.html" && from_input("C:", g) == "${find}C%3A"
     assert bare("https://www.youtube.com/") == "youtube.com" && bare("http://a.b/c/") == "a.b/c/"
 }

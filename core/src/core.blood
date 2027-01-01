@@ -884,7 +884,7 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
     }
     if kind == "extensions" { o.raw("list", glasstide.plugins.list(a)) }
     if kind == "accounts" { glasstide.accounts.refresh(mut a); a.changed = true; o.text("me", a.account); o.raw("rows", std.json.encode(a.accounts)) }
-    if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "site" { glasstide.app.to_page("pop", state(a)) }
+    if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "site" || kind == "apps" { glasstide.app.to_page("pop", state(a)) }
     if kind == "grid" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
     glasstide.app.to_page("pop", o.end())
 }
@@ -932,7 +932,7 @@ pub fn state(a: glasstide.app.App) -> str {
     }
     if a.shop.all.unseen > 0 { o.num("shop_news", a.shop.all.unseen.to_i64()) }
     let look = glasstide.json.Obj.new()
-    for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
+    for k in ["look.theme", "look.accent", "look.art", "look.bookmarks", "look.google", "look.apps", "look.home", "look.motion", "look.greeting", "search.engine", "voice.on", "ai.on"] { look.text(k, a.settings.get(k)) }
     o.raw("look", look.end())
     o.raw("marks", std.json.encode(a.marks))
     o.raw("account", glasstide.accounts.mine(a))

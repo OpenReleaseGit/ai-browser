@@ -4,7 +4,7 @@
 const DO = [
   ['New tab', 'plus', 'tab_new', {}, 'Ctrl+T'], ['New sealed tab', 'mask', 'tab_new', { sealed: true }, 'Ctrl+Shift+N'], ['New masked tab', 'veil', 'mask_new', {}, 'Ctrl+Shift+K'], ['Reopen closed tab', 'reload', 'tab_reopen', {}, 'Ctrl+Shift+T'], ['Show all tabs', 'grid', 'grid', {}, 'Ctrl+Shift+A'],
   ['Settings', 'gear', 'open', { url: 'glasstide://settings/' }, 'Ctrl+,'], ['Downloads', 'down', 'open', { url: 'glasstide://downloads/' }, 'Ctrl+J'], ['History', 'clock', 'open', { url: 'glasstide://history/' }, 'Ctrl+H'], ['Bookmarks', 'star', 'open', { url: 'glasstide://bookmarks/' }, 'Ctrl+Shift+O'],
-  ['Shopping list', 'bag', 'open', { url: 'glasstide://shopping/' }],
+  ['Google apps', 'apps', 'pop', { kind: 'apps', x: 99999, w: 372 }], ['Shopping list', 'bag', 'open', { url: 'glasstide://shopping/' }],
   ['Switch account', 'people', 'key', { key: 'CS+M' }, 'Ctrl+Shift+M'], ['Extensions', 'puzzle', 'open', { url: 'glasstide://extensions/' }], ['Threat monitor', 'shield', 'open', { url: 'glasstide://shield/' }], ['Bookmark this page', 'star', 'mark', {}, 'Ctrl+D'], ['Find in page', 'find', 'key', { key: 'C+F' }, 'Ctrl+F'],
   ['Print', 'print', 'key', { key: 'C+P' }, 'Ctrl+P'], ['Full screen', 'max', 'win', { op: 'full' }, 'F11'], ['Check for updates', 'reload', 'update_check', {}], ['Developer tools', 'code', 'key', { key: 'F12' }, 'F12'],
 ];

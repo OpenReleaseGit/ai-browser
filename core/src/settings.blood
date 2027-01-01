@@ -7,6 +7,7 @@ namespace glasstide.settings
 /// choice, and `min|max|step|unit` for a number. `group` is `Page/Heading`; a page nobody has heard
 /// of gets its own entry in the menu. `more` goes under Advanced. `when`, as `key=value`, is what
 /// another setting must be for this one to matter; the page leaves it out otherwise.
+/// `kept` is remembered but not listed: it is set where it is seen, like the order of the Google apps.
 /// Labels and help are read by customers: say what it does for them, not how it works.
 pub struct Def { pub key: str, pub group: str, pub label: str, pub help: str, pub kind: str, pub start: str, pub options: str = "", pub more: bool = false, pub when: str = "" }
 
@@ -49,6 +50,8 @@ pub fn all() -> Vec<Def> {
         toggle("look.motion", "Appearance/Colors", "Animations", "", true),
         choice("look.art", "Appearance/New tab page", "Background", "", "dawn", "dawn=Dawn|ice=Ice|ember=Ember|plain=None"),
         toggle("look.greeting", "Appearance/New tab page", "Show the date and time", "", true),
+        toggle("look.google", "Appearance/Top bar", "Show the Google apps button", "", true),
+        Def { key: "look.apps", group: "Appearance/Top bar", label: "Order of the Google apps", help: "", kind: "kept", start: "" },
         toggle("look.home", "Appearance/Top bar", "Show the home button", "", false),
         toggle("look.bookmarks", "Appearance/Top bar", "Show my bookmarks below the top bar", "", false),
 
@@ -169,6 +172,7 @@ pub fn Store.encode(s: Store) -> str {
 pub fn Store.describe(s: Store) -> str {
     let rows: Vec<str> = []
     for d in all() {
+        if d.kind == "kept" { continue }
         let o = glasstide.json.Obj.new()
         o.text("key", d.key)
         let at = d.group.split("/")
@@ -193,6 +197,7 @@ test "settings keep only values that make sense" {
     assert !s.set("shield.on", "maybe") && !s.set("no.such", "1")
     assert s.set("look.theme", "dark") && !s.set("look.theme", "neon")
     assert s.set("voice.rate", "-5") && !s.set("voice.rate", "99") && !s.set("voice.rate", "x")
+    assert s.set("look.apps", "drive,gmail") && s.get("look.apps") == "drive,gmail" && !s.describe().contains("look.apps")
     let t = Store.load(s.encode())
     assert t.get("look.theme") == "dark" && t.num("voice.rate") == -5
 }

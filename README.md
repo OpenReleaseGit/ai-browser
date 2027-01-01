@@ -18,6 +18,7 @@ Download it for Windows from [Releases](https://github.com/OpenReleaseGit/ai-bro
 - Offers to read terms of service, privacy policies and sign-up pages for you. It marks the worrying parts on the page and explains them in plain words. Nothing is sent to OpenAI until you say yes
 - Updates itself. It checks every hour, downloads in the background, and installs on quit only when the file matches its published SHA-256. There is a Check now button in Settings, About Lume
 - Several accounts, such as Personal and Work, each in its own window with its own website and ChatGPT sign-ins, history, bookmarks and settings. Switch with the round button in the strip or Ctrl+Shift+M
+- Google's apps one click away: the nine dots in the strip open a panel with Gmail, Drive, Docs and 21 more. Drag them into your own order, which the new tab page follows. An app that is already open takes you to its tab, and one press starts a new email, document, sheet, event or meeting
 - Tabs, sealed (private) tabs, history, bookmarks, downloads, session restore, find, zoom and shortcuts
 - Masked tabs (Ctrl+Shift+K) for sites that watch too closely. Each one has its own cookies, goes out through Tor, your own proxy or your VPN, and answers with a common computer, screen, graphics card, time zone, language and a place you pick. Sites on your list, Reddit to begin with, always open masked, or you can mask everything. If the hidden route is down, nothing loads
 - Background tabs that pause after a minute and sleep after 30, except for Gmail, Meet and similar sites
@@ -36,7 +37,10 @@ The threat monitor is on by default, and so is its voice:
 - Stops look-alike sites before they load
 - Stops pages that copy a harmful command for you to paste
 - Warns when a password is reused, or a Google password is typed somewhere else
-- Checks what a download really is and holds back disguised programs
+- Has its own antivirus for downloads. Each file is opened and read before it gets its real name: what an archive holds, whether a photo is really a program, whether a document hides macros, whether a script turns off your protection or deletes backups. Dangerous files are held back until you decide
+- Asks your computer's own antivirus for a second opinion on files up to 64 MB, and shows who signed a program. A program changed after it was signed is held back
+- Check now in the threat monitor looks through everything already in your Downloads folder
+- Closes fake virus warnings: pages that take over the screen or the sound, say your computer is infected and give a number to call
 - Watches what each page sends and fetches, with or without the developer tools open. Warns when a password or card number you typed goes to another site, or when a page searches your home network. Cuts off look-alike servers, and stops secrets on their way to nameless ones. The Network watch page lists every site a page talks to
 - Stops pop-ups and detours a click was not meant for: windows opened by clicking on nothing, invisible covers over the page, links that open something else than they say, tabs swapped for an ad, and chains that end at an ad network. A new window stays hidden until it has been judged, by its address alone, so a site that is stopped is never contacted. Lume also never connects ahead of a click. A window to another site opens only when you clicked a link to it, or for signing in, paying and well-known sites. Fake download buttons open nothing, and a click caught by an invisible cover goes to the button under it. A small card lets you open what was stopped or allow it on that site
 - Points out ads dressed up as a download button, and stops a click on one
@@ -92,6 +96,7 @@ See [docs/building.md](docs/building.md) to build it.
 - Saving and filling in passwords on real sites. It was tried on stand-in pages for sign-in, two-step sign-in, sign-up and password change. The leak check has not talked to the real service yet
 - Filling in forms and passwords inside a frame from another site, such as most card payment boxes. These are left alone
 - Pop-up and fake button blocking on real download sites. It was tried on stand-in pages with the usual tricks. Fake buttons drawn inside a frame from another site are not marked, but the windows and detours they start are stopped
+- The antivirus against real malware. It was tried on harmless stand-ins and the standard test virus. It cannot see inside RAR and 7z archives or files behind a password, and it does not watch programs while they run, so keep Windows' own protection on
 - Extensions. Tabs use CEF's Alloy style, which supports only part of what Chrome extensions need, so expect some not to work
 - Shopping on real stores. It was tried on stand-in pages. Some stores refuse automatic visits, and the list says so when that happens
 - Long sessions, many tabs, several screens

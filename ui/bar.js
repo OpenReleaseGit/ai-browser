@@ -26,10 +26,12 @@ const bag = iconBtn('bag', 'Shopping', (e) => s.shop ? pop('shop', 350)(e) : sen
 bag.append(bagN);
 const ext = iconBtn('puzzle', 'Extensions', pop('extensions', 310));
 ext.classList.add('spare'); shield.append(shieldN); dl.append(dlN);
+const apps = iconBtn('apps', 'Google apps', pop('apps', 372), { hidden: true });
+apps.classList.add('roomy');
 const who = h('button.icon', { id: 'who', onclick: pop('accounts', 320) });
 const b = orb(26), bot = h('button', { id: 'bot', title: 'Assistant (Ctrl+E)', 'aria-label': 'Assistant', onclick: () => send('panel') }, b, h('span', null, 'Ask'));
 const halt = h('button', { id: 'halt', title: 'Stop the assistant', 'aria-label': 'Stop the assistant', hidden: true, onclick: () => send('ai_stop') }, icon('stop'), 'Stop');
-$('#right').append(bag, shield, dl, ext, who, halt, bot);
+$('#right').append(bag, shield, dl, ext, apps, who, halt, bot);
 const max = h('button', { 'aria-label': 'Maximize', onclick: () => send('win', { op: 'max' }) }, icon('max'));
 $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('win', { op: 'min' }) }, icon('min')), max, h('button', { 'aria-label': 'Close', onclick: () => send('win', { op: 'close' }) }, icon('x')));
 
@@ -316,6 +318,7 @@ function update(m) {
   back.disabled = !s.back; fwd.disabled = !s.forward;
   if (reload._on !== !!t.loading) { reload._on = !!t.loading; reload.replaceChildren(icon(t.loading ? 'x' : 'reload')); reload.title = t.loading ? 'Stop' : 'Reload (Ctrl+R)'; }
   home.hidden = s.look['look.home'] !== 'true';
+  apps.hidden = s.look['look.google'] !== 'true';
   bot.hidden = s.look['ai.on'] !== 'true';
   const a = s.account || { name: 'Personal', color: 'ice' }, look = a.color + a.name;
   if (who._look !== look) { who._look = look; who.replaceChildren(face(a, 24)); who.title = `Account: ${a.name} (Ctrl+Shift+M)`; who.setAttribute('aria-label', who.title); }

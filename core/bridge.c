@@ -13,3 +13,5 @@ void kb_verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) { api->ve
 int64_t kb_protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t cap) {
   return api->protect(seal, in, n, out, cap);
 }
+int64_t kb_wait_file(int64_t ms) { return api->next_file(ms, &held); }
+int64_t kb_opinion(const uint8_t* path, size_t n, uint8_t* out, size_t cap) { return api->opinion(path, n, out, cap); }

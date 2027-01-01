@@ -44,7 +44,7 @@ const DRAW = {
     show('', ...(s.update ? [row('reload', s.update === 'ready' ? `Restart to update to ${s.update_to}` : `Get version ${s.update_to}`, act(s.update === 'ready' ? 'update_apply' : 'update_get')), sep()] : []), row('plus', 'New tab', act('tab_new'), 'Ctrl+T'), row('mask', 'New sealed tab', act('tab_new', { sealed: true }), 'Ctrl+Shift+N'), row('veil', 'New masked tab', act('mask_new'), 'Ctrl+Shift+K'), row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T'), sep(),
       h('div.zoom', null, h('span.grow', null, 'Zoom'), iconBtn('min', 'Smaller', () => send('zoom', { by: -1 })), h('b', null, pct + '%'), iconBtn('plus', 'Larger', () => send('zoom', { by: 1 })), iconBtn('max', 'Full screen', act('win', { op: 'full' }))),
       row('grid', 'All tabs', act('grid'), 'Ctrl+Shift+A'), row('find', 'Find in page', act('key', { key: 'C+F' }), 'Ctrl+F'), row('key', 'Fill in this page', act('you_fill'), 'Ctrl+Shift+F'), row('print', 'Print', act('key', { key: 'C+P' }), 'Ctrl+P'), sep(),
-      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('lock', 'Passwords', act('key_page')), row('key', 'Your details', act('you_page')), sep(),
+      row('clock', 'History', go('history'), 'Ctrl+H'), row('down', 'Downloads', go('downloads'), 'Ctrl+J'), row('star', 'Bookmarks', go('bookmarks'), 'Ctrl+Shift+O'), row('bag', 'Shopping list', go('shopping'), s.shop_news ? h('span.pow', null, s.shop_news + ' new') : null), row('apps', 'Google apps', act('pop', { kind: 'apps', x: 99999, w: 372 })), row('puzzle', 'Extensions', go('extensions')), row('shield', 'Threat monitor', go('shield')), row('lock', 'Passwords', act('key_page')), row('key', 'Your details', act('you_page')), sep(),
       row('people', 'Accounts', act('key', { key: 'CS+M' }), 'Ctrl+Shift+M'), row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
@@ -182,7 +182,7 @@ const DRAW = {
     const live = m.files.slice(0, 6);
     show('', ...(live.length ? live.map((f) => {
       const run = f.state === 'active' || f.state === 'paused';
-      const words = f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: ['Failed.', ...f.why].join(' '), canceled: 'Canceled' }[f.state];
+      const words = f.state === 'checking' ? 'Looking inside…' : f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: ['Failed.', ...f.why].join(' '), canceled: 'Canceled' }[f.state];
       return h('div.f', { title: f.name, ondblclick: () => send('download', { op: 'open', id: f.id }) }, icon(f.state === 'held' ? 'alert' : 'doc'), h('div.grow', null, h('div.cut', null, f.name), h('div.soft.cut', { style: f.state === 'held' ? 'color:var(--bad)' : '' }, words), run && f.size > 0 && h('div.bar', null, h('i', { style: `width:${100 * f.got / f.size}%` }))),
         run ? iconBtn('x', 'Cancel', () => send('download', { op: 'cancel', id: f.id })) : f.state === 'done' ? iconBtn('folder', 'Show in folder', () => send('download', { op: 'reveal', id: f.id })) : null);
     }) : [h('div.p', null, h('p', null, 'Nothing downloaded yet.'))]), sep(), row('down', 'All downloads', go('downloads')));
@@ -201,6 +201,7 @@ const DRAW = {
     show('', h('div.p', null, h('h3', null, 'Add an account'), h('p', null, 'It opens in its own window, with its own sign-ins, history, bookmarks and settings.'), name, dots(color, (c) => { color = c; }), h('div.acts', null, h('button.btn.main', { onclick: add }, 'Add'), h('button.btn', { onclick: () => DRAW.accounts(m) }, 'Back')), m.note && h('p', { style: 'color:var(--bad)' }, m.note)));
     name.focus();
   },
+  apps() { drawApps(true); },
   extensions(m) {
     show('', ...(m.list.length ? m.list.map((x) => row('puzzle', x.name, x.popup ? act('extension_open', { ext: x.id, page: x.popup }) : go('extensions'), h('span.pow.' + x.power, null, { low: 'Sees little', medium: 'Sees some', high: 'Sees a lot' }[x.power]))) : [h('div.p', null, h('p', null, 'No extensions installed.'))]), sep(), row('puzzle', 'Manage extensions', go('extensions')));
   },
@@ -274,9 +275,65 @@ function drawShut() {
   const hits = shut.map((t, back) => ({ ...t, back })).filter((t) => (t.title + ' ' + t.url).toLowerCase().includes(gridQ));
   $('#shut')?.replaceChildren(...(hits.length ? [h('h3', null, 'Recently closed'), h('div', null, ...hits.map((t) => h('button.old', { title: t.url, onclick: () => { close(); send('tab_reopen', { back: t.back }); } }, favicon(t.icon, hostOf(t.url)), h('span.cut', null, t.title || hostOf(t.url)))))] : []));
 }
+// ---- Google's apps ----
+// Asked for by name, these start something new in one press.
+const NEW = [['gmail', 'Email', 'mail.google.com/mail/?view=cm&fs=1'], ['docs', 'Doc', 'docs.google.com/document/create'], ['sheets', 'Sheet', 'docs.google.com/spreadsheets/create'], ['slides', 'Slides', 'docs.google.com/presentation/create'], ['calendar', 'Event', 'calendar.google.com/calendar/r/eventedit'], ['meet', 'Meeting', 'meet.google.com/new']];
+let allApps = false, appsLook = '', carried = '';
+function drawApps(fresh) {
+  const now = s.tabs.find((t) => t.id === s.active) || {}, apps = googleApps(s.look?.['look.apps']);
+  // From a sealed or masked tab the app opens the same way, so nothing leads back to a signed-in tab.
+  const same = (t) => !t.job && !t.masked && !now.masked && !!t.sealed === !!now.sealed;
+  const found = (a) => a.one && s.tabs.find((t) => same(t) && a.one.test(t.url.replace(/^https:\/\//, '')));
+  const key = [allApps, now.sealed, now.masked, ...apps.map((a) => a.id + (found(a)?.id || ''))].join();
+  if (carried || (!fresh && key === appsLook)) return;
+  appsLook = key;
+  const held = box.contains(document.activeElement) && document.activeElement.dataset.app;
+  const start = (url, a) => (e) => {
+    if (e.type === 'auxclick' && e.button !== 1) return;
+    const quiet = e.button === 1 || e.ctrlKey, tab = a && !quiet && found(a);
+    if (!quiet) close();
+    if (tab) send('tab_show', { id: tab.id }); else send('open', { url, sealed: !!now.sealed, background: quiet });
+  };
+  /** Puts one app in the place of another; the rest move up or down. */
+  const move = (id, to) => {
+    const ids = apps.map((a) => a.id), from = ids.indexOf(id);
+    if (from < 0 || to < 0 || to >= ids.length || from === to) return;
+    ids.splice(to, 0, ids.splice(from, 1)[0]);
+    s.look['look.apps'] = ids.join(); send('set', { key: 'look.apps', value: ids.join() }); drawApps(true);
+    $(`[data-app=${id}]`, box)?.focus({ preventScroll: true });
+  };
+  const tile = (a) => {
+    const at = found(a), i = apps.indexOf(a);
+    const e = h('button.app' + (at ? '.live' : ''), { title: at ? `Go to your ${a.name} tab` : '', draggable: true, onclick: start(a.url, a), onauxclick: start(a.url, a) }, appPic(a.id), h('span', null, a.name));
+    e.dataset.app = a.id;
+    e.onkeydown = (v) => {
+      const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }[v.key];
+      if (!by) return;
+      v.preventDefault(); v.stopPropagation();
+      const last = allApps ? apps.length : FIRST, to = i + by;
+      if (to < 0 || to >= last) return;
+      if (v.ctrlKey) move(a.id, to); else $(`[data-app=${apps[to].id}]`, box).focus();
+    };
+    e.ondragstart = (v) => { carried = a.id; v.dataTransfer.setData('text/plain', a.name); v.dataTransfer.effectAllowed = 'move'; e.classList.add('gone'); };
+    e.ondragover = (v) => { if (carried) { v.preventDefault(); e.classList.add('drop'); } };
+    e.ondragleave = () => e.classList.remove('drop');
+    e.ondrop = (v) => { v.preventDefault(); const id = carried; carried = ''; move(id, i); };
+    e.ondragend = () => { carried = ''; e.classList.remove('gone'); drawApps(); };
+    return e;
+  };
+  show('apps', h('div.top', null, h('h3.grow', null, 'Google apps'), h('span.soft', null, now.masked ? 'Opens masked' : now.sealed ? 'Opens sealed' : 'Drag to arrange')),
+    h('div.tiles', null, ...apps.slice(0, FIRST).map(tile)),
+    allApps && sep(), allApps && h('div.tiles', null, ...apps.slice(FIRST).map(tile)),
+    h('button.btn.more', { 'aria-expanded': String(allApps), onclick: () => { allApps = !allApps; drawApps(true); $('.more', box).focus({ preventScroll: true }); } }, allApps ? 'Show fewer' : 'More apps'), sep(),
+    h('div.top', null, h('h3.grow', null, 'Start something new')),
+    h('div.news', null, ...NEW.map(([id, name, u]) => h('button', { onclick: start('https://' + u), onauxclick: start('https://' + u), 'aria-label': 'New ' + name.toLowerCase() }, appPic(id), h('span', null, name)))), sep(),
+    row(appPic('google'), 'Your Google Account', start('https://myaccount.google.com/')));
+  if (held) $(`[data-app=${held}]`, box)?.focus({ preventScroll: true });
+}
+
 const pictures = new Map();
 on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'command') bar.again(); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
-on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'grid' && $('#panes')) drawAll(); });
+on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'apps') drawApps(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
   clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'keys' && m.kind !== 'peek') catching = false;
   if (kind === 'find' && m.kind !== 'find') send('find', { text: '' });
@@ -289,10 +346,10 @@ on('accounts', (m) => { if (kind === 'accounts') { if (m.note) DRAW.newAccount(m
 on('downloads', (m) => { if (kind === 'downloads') DRAW.downloads(m); });
 on('pop_closed', () => {
   if (kind === 'find') send('find', { text: '' });
-  kind = ''; clearTimeout(timer); box.replaceChildren(); $('#all').replaceChildren(); document.body.className = 'glass';
+  kind = ''; carried = ''; clearTimeout(timer); box.replaceChildren(); $('#all').replaceChildren(); document.body.className = 'glass';
   if (!catching && !holding) { url.value = ''; typing = false; bar.reset(); }
 });
 addEventListener('blur', () => { if (catching) setTimeout(() => { if (catching && !document.hasFocus()) { catching = false; url.value = ''; typing = false; } }, 250); else if (!holding) send('pop_blur'); });
-addEventListener('keydown', (e) => { if (e.key === 'Escape') { close(); send('focus_page'); } });
+addEventListener('keydown', (e) => { if (kind === 'apps' && /^Arrow/.test(e.key)) { e.preventDefault(); $('.app', box)?.focus(); } if (e.key === 'Escape') { close(); send('focus_page'); } });
 url.focus();
 send('ready');

@@ -8,6 +8,8 @@ pub extern service Host {
     fn take(mut out: [u8]) = "kb_take"
     fn send(msg: [u8]) = "kb_send"
     fn verdict(id: u64, code: i32, text: [u8]) = "kb_verdict"
+    fn wait_file(ms: i64) -> i64 = "kb_wait_file"
+    fn opinion(path: [u8], mut out: [u8]) -> i64 = "kb_opinion"
     fn protect(seal: i32, data: [u8], mut out: [u8]) -> i64 = "kb_protect"
 }
 
@@ -51,6 +53,25 @@ pub fn next_request(ms: i64) -> Option<Vec<str>> needs { Host } {
     let buf = Vec.zeroed_u8(n.to_u64())
     Host.take(mut buf)
     .Some(unpack(buf))
+}
+
+/// The next file to look into. Used by the scanner's thread only.
+pub fn next_file(ms: i64) -> Option<Vec<str>> needs { Host } {
+    let n = Host.wait_file(ms)
+    if n < 0 { return .None }
+    if n == 0 { return .Some([]) }
+    let buf = Vec.zeroed_u8(n.to_u64())
+    Host.take(mut buf)
+    .Some(unpack(buf))
+}
+
+/// What the operating system says about a file: lines of `virus=`, `sign=` and `by=`.
+pub fn opinion(path: str) -> str needs { Host } {
+    let out = Vec.zeroed_u8(1024)
+    let n = Host.opinion(path, mut out)
+    if n <= 0 { return "" }
+    out.truncate(n.to_u64())
+    std.text.from_utf8_lossy(out)
 }
 
 pub fn send(parts: [str]) needs { Host } { Host.send(pack(parts)) }

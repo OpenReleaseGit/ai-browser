@@ -103,7 +103,7 @@ class Queue {
   bool closed_ = false;
 };
 
-Queue g_events, g_requests, g_vault;
+Queue g_events, g_requests, g_vault, g_files;
 void Emit(Msg m) { g_events.Push(Pack(m)); }
 string S(int64_t v) { return std::to_string(v); }
 int64_t N(const string& s) { return std::strtoll(s.c_str(), nullptr, 10); }
@@ -1550,7 +1550,16 @@ void Send(const uint8_t* p, size_t n) {
   Msg m = Unpack(p, n);
   // Straight to its own thread, so that a last save still happens while the window closes.
   if (!m.empty() && m[0].rfind("vault_", 0) == 0) { g_vault.Push(string(reinterpret_cast<const char*>(p), n)); return; }
+  // The core sends "scan" and the scanner takes it from here, without a stop at the window's thread.
+  if (!m.empty() && m[0] == "scan") { g_files.Push(string(reinterpret_cast<const char*>(p), n)); return; }
   CefPostTask(TID_UI, base::BindOnce(&Run, m));
+}
+int64_t NextFile(int64_t ms, const uint8_t** p) { static thread_local string held; return g_files.Pop(ms, p, held); }
+int64_t SystemOpinion(const uint8_t* path, size_t n, uint8_t* out, size_t cap) {
+  const string s = Opinion(string(reinterpret_cast<const char*>(path), n));
+  if (s.size() > cap) return -1;
+  memcpy(out, s.data(), s.size());
+  return static_cast<int64_t>(s.size());
 }
 // The encrypted details. One request at a time, on a thread that may wait for the person.
 void VaultThread() {
@@ -1596,7 +1605,7 @@ void Verdict(uint64_t id, int32_t code, const uint8_t* t, size_t n) {
   if (code == 3) h.request->SetURL(text);
   h.callback->Continue();
 }
-const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect};
+const kh_api kApi = {NextEvent, NextRequest, Send, Verdict, Protect, NextFile, SystemOpinion};
 
 // ---- app -------------------------------------------------------------------------------------
 
@@ -1712,14 +1721,17 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   auto bind = reinterpret_cast<void (*)(uint64_t)>(CoreSymbol("kl_bind"));
   auto core = reinterpret_cast<void (*)()>(CoreSymbol("kl_core"));
   auto filter = reinterpret_cast<void (*)()>(CoreSymbol("kl_filter"));
-  if (!bind || !core || !filter) { fprintf(stderr, "lume: the core library is missing\n"); return 2; }
+  auto scan = reinterpret_cast<void (*)()>(CoreSymbol("kl_scan"));
+  if (!bind || !core || !filter || !scan) { fprintf(stderr, "lume: the core library is missing\n"); return 2; }
   bind(reinterpret_cast<uint64_t>(&kApi));
-  std::thread ct([core] { core(); }), ft([filter] { filter(); }), vt(VaultThread);
+  std::thread ct([core] { core(); }), ft([filter] { filter(); }), st([scan] { StepBack(); scan(); }), vt(VaultThread);
   CefRunMessageLoop();
   g_events.Close();
   g_requests.Close();
+  g_files.Close();
   ct.join();
   ft.join();
+  st.join();
   g_vault.Close();
   vt.join();
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }

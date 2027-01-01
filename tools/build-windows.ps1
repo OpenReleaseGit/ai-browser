@@ -13,6 +13,7 @@ $flags = "/nologo", "/std:c++20", "/O2", "/Z7", "/MT", "/EHsc", "/W3", "/DNDEBUG
 # The same compiler as the CEF wrapper below: clang passes CefRefPtr in a register and cl does not.
 cl @flags /c host\host.cc /Fobuild\obj\host.obj
 cl @flags /c host\platform_win.cc /Fobuild\obj\platform.obj
+cl @flags /c host\opinion_win.cc /Fobuild\obj\opinion.obj
 cl @flags /c host\vault_win.cc /Fobuild\obj\vault.obj
 
 # Any 64-bit processor, not only those with AVX2.
@@ -26,9 +27,11 @@ if (!(Test-Path build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib)) {
   cmake --build build\cef --target libcef_dll_wrapper
 }
 
-lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj build\obj\vault.obj `
+lld-link /nologo /dll /debug /opt:ref /opt:icf /pdb:build\obj\lume.pdb "/out:$Out\lume.dll" build\obj\host.obj build\obj\platform.obj build\obj\opinion.obj build\obj\vault.obj `
   build\cef\libcef_dll_wrapper\libcef_dll_wrapper.lib "$Cef\Release\libcef.lib" `
-  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+  /DELAYLOAD:libcef.dll delayimp.lib user32.lib shell32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib gdi32.lib comdlg32.lib wintrust.lib bcrypt.lib ncrypt.lib runtimeobject.lib
+
+cl @flags host\opinion_test.cc build\obj\opinion.obj /Fobuild\obj\opinion_test.obj /Febuild\obj\opinion_test.exe /link user32.lib ole32.lib crypt32.lib wintrust.lib
 
 # The vault guards people's details, so it proves itself on every build.
 cl @flags host\vault_test.cc build\obj\vault.obj /Fobuild\obj\vault_test.obj /Febuild\obj\vault_test.exe /link user32.lib ole32.lib oleaut32.lib crypt32.lib advapi32.lib bcrypt.lib ncrypt.lib runtimeobject.lib

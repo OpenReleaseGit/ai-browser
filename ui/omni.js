@@ -4,7 +4,7 @@
 const DO = [
   ['New tab', 'plus', 'tab_new', {}, 'Ctrl+T'], ['New sealed tab', 'mask', 'tab_new', { sealed: true }, 'Ctrl+Shift+N'], ['New masked tab', 'veil', 'mask_new', {}, 'Ctrl+Shift+K'], ['Reopen closed tab', 'reload', 'tab_reopen', {}, 'Ctrl+Shift+T'], ['Show all tabs', 'grid', 'grid', {}, 'Ctrl+Shift+A'],
   ['Settings', 'gear', 'open', { url: 'glasstide://settings/' }, 'Ctrl+,'], ['Downloads', 'down', 'open', { url: 'glasstide://downloads/' }, 'Ctrl+J'], ['History', 'clock', 'open', { url: 'glasstide://history/' }, 'Ctrl+H'], ['Bookmarks', 'star', 'open', { url: 'glasstide://bookmarks/' }, 'Ctrl+Shift+O'],
-  ['Shopping list', 'bag', 'open', { url: 'glasstide://shopping/' }],
+  ['Google apps', 'apps', 'pop', { kind: 'apps', x: 99999, w: 372 }], ['Shopping list', 'bag', 'open', { url: 'glasstide://shopping/' }],
   ['Switch account', 'people', 'key', { key: 'CS+M' }, 'Ctrl+Shift+M'], ['Extensions', 'puzzle', 'open', { url: 'glasstide://extensions/' }], ['Threat monitor', 'shield', 'open', { url: 'glasstide://shield/' }], ['Bookmark this page', 'star', 'mark', {}, 'Ctrl+D'], ['Find in page', 'find', 'key', { key: 'C+F' }, 'Ctrl+F'],
   ['Print', 'print', 'key', { key: 'C+P' }, 'Ctrl+P'], ['Full screen', 'max', 'win', { op: 'full' }, 'F11'], ['Check for updates', 'reload', 'update_check', {}], ['Developer tools', 'code', 'key', { key: 'F12' }, 'F12'],
 ];
@@ -81,11 +81,11 @@ function omni(input, list, { done = () => {}, resized = () => {}, idle = () => [
         return;
       }
       if (r.kind === 'sum') { out.push(h('button.sum.pick' + cls, how, h('span.cut', null, r.title), h('span.tag', null, r.note || 'Press to copy'))); return; }
-      const pic = r.kind === 'tab' || r.kind === 'mark' ? favicon(r.icon, hostOf(r.url)) : r.kind === 'ask' ? orb(18, true) : r.img ? h('img.app', { src: `/google/${r.img}.svg`, alt: '' }) : icon({ search: r.pic || 'find', history: 'clock', do: r.pic, go: 'globe' }[r.kind] || 'find');
+      const pic = r.kind === 'tab' || r.kind === 'mark' ? favicon(r.icon, hostOf(r.url)) : r.kind === 'ask' ? orb(18, true) : r.img ? h('img.mini', { src: `/google/${r.img}.svg`, alt: '' }) : icon({ search: r.pic || 'find', history: 'clock', do: r.pic, go: 'globe' }[r.kind] || 'find');
       const side = r.side ? h('span.tag', null, r.side) : r.kind === 'do' ? r.keys && h('kbd', null, r.keys) : r.kind === 'tab' ? h('span.tag', null, 'Switch to tab') : r.kind === 'ask' ? h('span.tag', null, 'Ask ChatGPT') : r.kind === 'search' || r.kind === 'go' ? null : h('span.soft.cut.from', null, short(r.url));
       out.push(h('button.o.pick' + cls, how, h('span.oi', null, pic), h('span.cut.ot', null, r.kind === 'ask' || i === 0 ? r.title || short(r.url) : marked(r.title || short(r.url))), h('span.grow'), side, h('span.enter', null, icon('enter'))));
     });
-    if (!idly) out.push(h('div.places', null, ...places().map((p) => h('button.place' + (p === place ? '.on' : ''), { tabIndex: -1, title: `Search ${p.name}`, onmousedown: (e) => e.preventDefault(), onclick: () => { place = p; at = 0; input.value = asked; build(got); } }, p.img ? h('img.app', { src: `/google/${p.img}.svg`, alt: '' }) : p.ask ? orb(16, true) : icon(p.pic), h('span', null, p.name))), h('span.grow'), h('kbd', null, 'Tab')));
+    if (!idly) out.push(h('div.places', null, ...places().map((p) => h('button.place' + (p === place ? '.on' : ''), { tabIndex: -1, title: `Search ${p.name}`, onmousedown: (e) => e.preventDefault(), onclick: () => { place = p; at = 0; input.value = asked; build(got); } }, p.img ? h('img.mini', { src: `/google/${p.img}.svg`, alt: '' }) : p.ask ? orb(16, true) : icon(p.pic), h('span', null, p.name))), h('span.grow'), h('kbd', null, 'Tab')));
     list.replaceChildren(...out);
     list.hidden = !out.length;
     resized();

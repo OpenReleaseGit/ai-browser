@@ -184,6 +184,8 @@
   // A frame from another site keeps the clicks it gets to itself, so one that cannot be seen goes before the first.
   const sheer = (f) => { const r = f.getBoundingClientRect(); if (!calm() && r.width > 9 && r.height > 9 && cover(f, r.left + r.width / 2, r.top + r.height / 2)) lift(f); };
   document.addEventListener('load', (e) => { if (e.target.localName === 'iframe') sheer(e.target); }, true);
+  // And before it has loaded, which can take long enough for a click to come first.
+  document.addEventListener('DOMContentLoaded', () => { for (const f of [...document.querySelectorAll('iframe')].slice(0, 60)) sheer(f); });
   K.listed = (hosts) => { hosts.split(' ').forEach((h) => bad.add(h)); hunt(); };
   K.easy = () => { easy = true; for (const [a, tag] of fakes) { tag.remove(); a.style.removeProperty('opacity'); a.style.removeProperty('filter'); } fakes.clear(); };
   {
@@ -249,6 +251,26 @@
   const media = () => [...document.querySelectorAll('video,audio')].some((m) => !m.paused && !m.muted && m.volume > 0);
   for (const ev of ['play', 'pause', 'ended', 'volumechange', 'emptied'])
     document.addEventListener(ev, () => send({ t: 'media', on: media() }), true);
+
+  // A page that says the computer is infected and gives a number to call. It is only read when it also takes over
+  // the screen, the pointer or the sound, so ordinary pages, and news about such scams, cost nothing here.
+  const PLIGHT = /virus|infect|malware|spyware|trojan|ransomware|hacked|compromised|infizier|infectad|infecté|infett|(computer|pc|access|system)[^.]{0,30}(blocked|locked|disabled|suspended)/i;
+  const CLAIM = /windows|microsoft|defender|apple|mac ?os|icloud|norton|mcafee|security (cent|alert|warning)|firewall/i;
+  const NUMBER = /(\+|\b)\d[\d\s().\u2010-\u2015-]{7,16}\d\b/;
+  const HELP = /call|dial|contact|support|help ?(line|desk)|toll.?free|llam|appel|anruf|chiam|lig(ue|ar)/i;
+  let scared = false;
+  const scare = (el) => {
+    if (scared || !el) return;
+    const words = (el.innerText || '').slice(0, 8000) + ' ' + document.title;
+    // Long texts are articles.
+    if (words.length > 6000 || !PLIGHT.test(words) || !CLAIM.test(words) || !NUMBER.test(words) || !HELP.test(words)) return;
+    scared = true;
+    send({ t: 'scare' });
+  };
+  const whole = () => { const f = document.fullscreenElement; if (f && !/^(VIDEO|IFRAME)$/.test(f.tagName)) setTimeout(() => document.fullscreenElement && scare(document.fullscreenElement), 250); };
+  document.addEventListener('fullscreenchange', whole, true);
+  document.addEventListener('pointerlockchange', () => document.pointerLockElement && scare(document.body), true);
+  document.addEventListener('play', (e) => { const m = e.target; if (m.localName === 'audio' && !m.controls && !m.muted) setTimeout(() => scare(document.body), 250); }, true);
 
   // What the assistant uses to read the page and find things in it.
   let refs = [];

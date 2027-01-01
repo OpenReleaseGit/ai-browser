@@ -42,3 +42,14 @@ body:not(.command) #cmd { position: fixed; left: -3000px; top: 0; width: 600px; 
 #shut h3 { font-size: 13px; font-weight: 600; color: var(--soft); margin: 34px 0 10px; } #shut > div { display: flex; flex-wrap: wrap; gap: 8px; }
 .old { display: flex; align-items: center; gap: 9px; height: 34px; max-width: 260px; padding: 0 14px 0 11px; border-radius: 12px; background: #ffffff0d; color: var(--soft); } .old:hover { background: #ffffff1c; color: var(--ink); }
 .logins { margin-top: 10px; max-height: 220px; overflow-y: auto; display: grid; gap: 6px; } .logins .r { min-height: 40px; background: #ffffff0d; } .logins .r:hover { background: var(--press); } .fresh { font: 600 15px/1.5 ui-monospace, Consolas, monospace; margin-top: 10px; padding: 9px 13px; border-radius: 13px; border: 1px solid var(--line); background: #ffffff0a; overflow-wrap: anywhere; } .al p b { color: var(--ink); font-weight: 600; }
+
+/* Google's apps. An app that is already open has light under its name, as the open tab does in the strip. */
+#in.apps { padding: 10px; } .apps .top { display: flex; align-items: baseline; padding: 6px 8px 8px; font-size: 12px; } .apps h3 { font: 600 14px/1.35 var(--display); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; }
+.app { position: relative; padding: 12px 2px 11px; border-radius: 16px; display: grid; justify-items: center; gap: 8px; font-size: 12px; color: var(--soft); } .app img { width: 32px; height: 32px; object-fit: contain; pointer-events: none; }
+.app:hover, .news button:hover { background: var(--hover); color: var(--ink); } .app.gone { opacity: .3; } .app.drop { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.app.live { color: var(--ink); } .app.live::after { content: ""; position: absolute; bottom: 5px; width: 26px; height: 2px; border-radius: 1px; background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+.moves .app img { transition: transform .22s cubic-bezier(.3,1.5,.5,1); } .app:hover img { transform: translateY(-2px); }
+.apps .more { width: calc(100% - 16px); margin: 8px 8px 6px; background: none; }
+.news { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; margin-bottom: 4px; } .news button { padding: 8px 0 7px; border-radius: 13px; display: grid; justify-items: center; gap: 6px; font-size: 11.500px; color: var(--soft); } .news img { width: 20px; height: 20px; object-fit: contain; }
+.apps .r img { width: 18px; height: 18px; }

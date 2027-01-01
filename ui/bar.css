@@ -58,6 +58,7 @@ body { background: #07080c; overflow: hidden; user-select: none; }
 .fresh::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ember); }
 @media (max-width: 900px) { #bot span { display: none; } #bot { padding: 0 5px; } }
 @media (max-width: 1180px) { .spare { display: none; } }
+@media (max-width: 820px) { .roomy { display: none; } }
 @media (max-width: 1000px) { .site { font-size: 0; gap: 0; } .addr { padding: 0 2px; } }
 @media (max-width: 700px) { .extra { display: none; } }
 .icon.kept { color: var(--accent); }

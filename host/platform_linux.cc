@@ -4,6 +4,7 @@
 #include <signal.h>
 #include <spawn.h>
 #include <sys/file.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cstdio>
@@ -146,3 +147,5 @@ void LaunchSelf(const std::vector<std::string>& args) {
   if (posix_spawn(&p, exe, nullptr, nullptr, v.data(), environ) == 0) std::thread([p] { waitpid(p, nullptr, 0); }).detach();
 }
 void RunInstaller(const std::string& path, bool reopen) { fprintf(stderr, "installer: %s reopen=%d\n", path.c_str(), reopen); }
+void StepBack() { setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 15); }
+std::string Opinion(const std::string&) { return ""; }  // there is nobody to ask

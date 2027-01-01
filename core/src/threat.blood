@@ -14,7 +14,7 @@ pub struct Risk {
 pub const STOP: u64 = 70
 pub const CAUTION: u64 = 40
 
-priv fn Risk.add(mut r: Risk, score: u64, why: str) {
+pub fn Risk.add(mut r: Risk, score: u64, why: str) {
     r.score = std.num.min(r.score + score, 100)
     r.reasons.push(why.clone())
 }
@@ -57,6 +57,13 @@ priv fn brands() -> Vec<Brand> {
         Brand { label: "usps", sites: " usps.com " },
         Brand { label: "fedex", sites: " fedex.com " },
     ]
+}
+
+/// Sites whose pages really come from a well-known company, not ones where anybody can put a page.
+pub fn is_brand(site: str) -> bool {
+    if " googleusercontent.com googleapis.com amazonaws.com github.io github.dev githubusercontent.com dropboxusercontent.com ".contains(" $site ") { return false }
+    for b in brands() { if b.sites.contains(" $site ") { return true } }
+    false
 }
 
 /// The same word as a person reads it: look-alike letters from other alphabets, digits that stand
@@ -263,6 +270,10 @@ test "real sites are left alone" {
     assert judge_url("https://www.amazon.de/").score == 0
     assert judge_url("https://pineapple.com").score == 0
     assert judge_url("https://purchase.com/").score == 0
+}
+
+test "a company's own pages, not those of its customers" {
+    assert is_brand("microsoft.com") && !is_brand("amazonaws.com") && !is_brand("example.com")
 }
 
 test "look-alikes are stopped" {

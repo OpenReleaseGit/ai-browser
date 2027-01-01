@@ -282,6 +282,7 @@ int64_t Protect(int32_t seal, const uint8_t* in, size_t n, uint8_t* out, size_t 
   LocalFree(o.pbData);
   return r;
 }
+void StepBack() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST); }
 CEF_BOOTSTRAP_EXPORT int RunWinMain(HINSTANCE instance, LPTSTR, int, void* sandbox, cef_version_info_t*) {
   return LumeRun(CefMainArgs(instance), sandbox);
 }

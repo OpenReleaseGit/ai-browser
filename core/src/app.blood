@@ -74,7 +74,7 @@ pub struct File {
     pub name: str
     pub url: str
     pub path: str = ""
-    /// `active`, `paused`, `done`, `failed`, `canceled` or `held`.
+    /// `active`, `paused`, `checking`, `done`, `failed`, `canceled` or `held`.
     pub state: str = "active"
     pub got: i64 = 0
     pub size: i64 = -1
@@ -86,7 +86,22 @@ pub struct File {
     pub tab: u64 = 0
     /// Came from a sealed or masked tab: its address is not written down, and a retry would go out in the open.
     pub hush: bool = false
+    /// The page built it itself, so no server ever sent it.
+    pub made: bool = false
+    /// Where it lies while the scanner looks into it.
+    pub wait: str = ""
+    /// Who looked: nothing, `lume`, or `both` when the computer's own antivirus did too.
+    pub by: str = ""
+    /// Who signed it, when that is certain.
+    pub signer: str = ""
 }
+
+/// A look through everything in the Downloads folder, one file at a time.
+@derive(std.Json)
+pub struct Sweep { pub on: bool = false, pub total: u64 = 0, pub seen: u64 = 0, pub at: i64 = 0, pub bad: Vec<Bad> = [] }
+
+@derive(std.Json)
+pub struct Bad { pub path: str, pub name: str, pub score: u64, pub why: Vec<str> }
 
 pub struct Ask { pub id: u64, pub tab: u64, pub site: str, pub what: str }
 
@@ -112,6 +127,9 @@ pub struct App {
     pub visits: Vec<Visit> = []
     pub visit_at: Map<str, u64>
     pub files: Vec<File> = []
+    pub sweep: Sweep = Sweep {}
+    pub sweep_left: Vec<str> = []
+    pub sweep_now: str = ""
     pub alerts: Vec<Alert> = []
     pub acts: Vec<glasstide.activity.Act> = []
     pub save_acts: bool = false

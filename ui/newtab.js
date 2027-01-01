@@ -1,7 +1,12 @@
 'use strict';
-const APPS = [['Gmail', 'gmail', 'mail.google.com'], ['Drive', 'drive', 'drive.google.com'], ['Docs', 'docs', 'docs.google.com/document/'], ['Sheets', 'sheets', 'docs.google.com/spreadsheets/'], ['Slides', 'slides', 'docs.google.com/presentation/'], ['Calendar', 'calendar', 'calendar.google.com'], ['Meet', 'meet', 'meet.google.com'], ['Chat', 'chat', 'chat.google.com'], ['Photos', 'photos', 'photos.google.com'], ['YouTube', 'youtube', 'www.youtube.com'], ['Maps', 'maps', 'www.google.com/maps'], ['Keep', 'keep', 'keep.google.com']];
 const open = (u) => (e) => { const to = 'https://' + u.replace(/^https:\/\//, ''); if (e.button === 1 || e.ctrlKey) send('open', { url: to, background: true }); else send('go', { text: to }); };
-$('#apps').append(...APPS.map(([name, pic, u]) => h('button', { onclick: open(u), onauxclick: open(u) }, h('img', { src: `/google/${pic}.svg`, alt: '', draggable: false }), name)));
+let shown = '';
+function drawApps(order) {
+  if (shown === 'x' + order) return;
+  shown = 'x' + order;
+  $('#apps').replaceChildren(...googleApps(order).slice(0, FIRST).map((a) => h('button', { onclick: open(a.url), onauxclick: open(a.url) }, appPic(a.id), a.name)));
+}
+drawApps('');
 $('#made').append(madeBy());
 const url = $('#url'), list = $('#list');
 $('#box').prepend(icon('find'));
@@ -14,6 +19,7 @@ function tick() {
 }
 tick();
 on('state', (m) => {
+  drawApps(m.look['look.apps'] || '');
   const art = m.look['look.art'] || 'dawn', want = art === 'plain' ? 'none' : `url(/art/${art}.webp)`;
   if ($('#art')._u !== want) $('#art').style.backgroundImage = $('#art')._u = want;
   time.hidden = m.look['look.greeting'] !== 'true';

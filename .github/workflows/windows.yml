@@ -78,6 +78,28 @@ jobs:
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1
+      - name: Try the antivirus on good and bad files
+        timeout-minutes: 6
+        run: |
+          New-Item -ItemType Directory -Force build\shots | Out-Null
+          # GitHub's machines come with the antivirus asleep. With it awake, the second opinion is tried for real.
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false -DisableScriptScanning $false -DisableIOAVProtection $false -ErrorAction Stop
+            $skip = (Get-MpPreference).ExclusionPath; Write-Host "it was told to skip: $skip"
+            if ($skip) { Remove-MpPreference -ExclusionPath $skip -ErrorAction Stop }
+            Start-Sleep 10
+          } catch { Write-Host $_ }
+          $on = try { (Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { Write-Host $_; $false }
+          Write-Host "antivirus on: $on"
+          Set-Content build\obj\sample.txt ("AMSI Test Sample: " + "7e72c3ce-861b-4339-" + "8740-0ac1484c1386") -NoNewline
+          build\obj\opinion_test.exe build\obj\sample.txt README.md (Get-Command node).Source
+          Get-ChildItem HKLM:\SOFTWARE\Microsoft\AMSI\Providers -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "provider $($_.PSChildName) $((Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\$($_.PSChildName)\InprocServer32" -ErrorAction SilentlyContinue).'(default)')" }
+          $env:LUME_ANTIVIRUS = if ($on) { "1" } else { "0" }
+          node tools\try-antivirus.mjs build\windows\lume.exe build\shots
+          $ended = $LASTEXITCODE
+          # Back to how the machine came, so that the steps after this keep their pace.
+          Set-MpPreference -DisableRealtimeMonitoring $true -DisableScriptScanning $true -DisableIOAVProtection $true -ErrorAction SilentlyContinue
+          exit $ended
       - name: Try pop-ups, fake buttons and files from other sites
         timeout-minutes: 8
         run: node tools\try-popups.mjs build\windows\lume.exe

@@ -32,6 +32,10 @@ priv fn patience(a: glasstide.app.App) -> i64 needs { std.sys.Clock } {
     if a.save_session || a.save_visits || a.save_acts { std.num.min(w, 4100) } else { std.num.min(w, 20000) }
 }
 
+/// Looks into finished downloads. Sleeps until there is one.
+@export("kl_scan")
+pub fn scan_thread() { provide { std.sys.SystemFs, glasstide.bridge.Host } { glasstide.scan.work() } }
+
 /// Answers "may this request leave?" for every request a page makes.
 @export("kl_filter")
 pub fn filter_thread() {

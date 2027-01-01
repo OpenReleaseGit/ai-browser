@@ -1,41 +1,46 @@
 body { background: #07080c; overflow: hidden; user-select: none; }
-#strip { height: 56px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; -webkit-app-region: drag; position: relative; }
-#strip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ffffff12; pointer-events: none; }
-#strip button, .tab { -webkit-app-region: no-drag; }
+/* The heights of the rows are in core/src/app.blood too: 50 for the address, 38 for the tabs, 32 for bookmarks. */
+#strip { height: 50px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 10px; -webkit-app-region: drag; position: relative; }
+#strip button, #capsule, #tabs, #shelf button { -webkit-app-region: no-drag; }
 #left, #right { display: flex; gap: 2px; flex: none; align-items: center; }
 .icon { width: 34px; height: 34px; border-radius: 50%; }
 
-/* bar.js says where each tab goes: the open one in the middle of the window, the others on either side. */
-#tabs { height: 56px; flex: 1; min-width: 0; position: relative; }
-#tabs > * { position: absolute; top: 9px; left: 0; } #plus { top: 11px; }
-.moves #tabs.go .tab, .moves #tabs.go #plus, .moves #tabs.go #more { transition: left .26s cubic-bezier(.2,.9,.25,1), width .26s cubic-bezier(.2,.9,.25,1); }
-#more { height: 38px; width: 40px; border-radius: 19px; font-size: 12px; font-weight: 600; color: var(--soft); } #more:hover { background: var(--hover); color: var(--ink); }
-.tab { height: 38px; border-radius: 19px; display: flex; align-items: center; gap: 9px; padding: 0 11px 0 12px; color: var(--soft); overflow: hidden; font-size: 13px; z-index: 1; }
-.tab:hover { background: #ffffff0f; color: var(--ink); }
-.tab .pic { width: 16px; height: 16px; flex: none; display: grid; place-items: center; } .tab .pic svg.i { width: 16px; height: 16px; }
-.tab .name { flex: 1; min-width: 0; }
-.tab .x { width: 22px; height: 22px; border-radius: 50%; flex: none; display: none; place-items: center; margin-right: -4px; color: var(--soft); } .tab .x svg { width: 13px; height: 13px; }
-.tab:hover .x { display: grid; } .tab .x:hover { background: var(--press); color: var(--ink); }
-.tab.pinned .name, .tab.pinned .x { display: none !important; }
-.tab.asleep { opacity: .55; } .tab.sealed .pic { color: var(--accent); } .tab.masked .pic, .tab.masked .site { color: #c3b0ff; }
-.tab.tight .name { display: none; } .tab.tight { padding: 0; justify-content: center; } .tab.tight .x { display: none !important; }
-#tabs .tab.drag { z-index: 5; background: #1b1e28; color: var(--ink); box-shadow: 0 8px 22px #000a; transition: none !important; }
-.moves #tabs.sorting .tab { transition: transform .16s ease-out; }
-
-/* The tab you are on is also the address. */
-.tab.on { padding: 0 5px; gap: 4px; color: var(--ink); background: radial-gradient(120% 130% at 50% 118%, color-mix(in srgb, var(--tint, #8fdcff) 34%, transparent), transparent 68%), #ffffff0d; }
-.tab.on .x { display: grid; width: 28px; height: 28px; margin: 0; } .tab.on .x svg { width: 15px; height: 15px; }
-.tab.on > .pic, .tab.on > .name { display: none; }
-.tab:not(.on) .here { display: none; }
-.here { flex: 1; min-width: 0; display: flex; align-items: center; height: 100%; gap: 2px; }
+/* The address, in the middle of the window. bar.js says how wide. */
+#capsule { position: absolute; top: 6px; height: 38px; border-radius: 19px; display: flex; align-items: center; gap: 2px; padding: 0 5px; background: #ffffff0f; } #capsule:hover { background: #ffffff16; }
 .site { height: 28px; min-width: 30px; padding: 0 8px; border-radius: 14px; display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--soft); flex: none; }
-.site:hover, .star:hover { background: var(--hover); color: var(--ink); } .site svg.i { width: 16px; height: 16px; }
+.site:hover, .star:hover { background: var(--hover); color: var(--ink); } .site svg.i { width: 16px; height: 16px; } .masked .site { color: #c3b0ff; }
 .site.warn { color: var(--warn); background: var(--warn-soft); } .site.bad { color: var(--bad); background: var(--bad-soft); }
-.addr { flex: 1; min-width: 0; height: 100%; padding: 0 2px 0 28px; text-align: center; font-size: 13.500px; color: var(--faint); cursor: text; } .addr b { font-weight: 550; color: var(--ink); } .own .addr { padding-left: 2px; }
-.star { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--faint); } .star svg { width: 16px; height: 16px; } .star.on { color: var(--accent); } .star.on svg { fill: currentColor; }
+.addr { flex: 1; min-width: 0; height: 100%; padding: 0 2px; text-align: center; font-size: 13.500px; color: var(--faint); cursor: text; } .addr b { font-weight: 550; color: var(--ink); } .own .addr { padding-right: 30px; }
+/* At rest only the site's name shows. The rest of the address and the buttons come with the pointer. */
+.path, .star:not(.on) { opacity: 0; } #capsule:hover .path, #capsule:hover .star, .star:focus-visible { opacity: 1; } .path { display: none; } #capsule:hover .path { display: inline; } .moves .star { transition: opacity .12s; } .star.link { margin-left: -2px; } #capsule:not(.own) .addr { padding-left: 28px; }
+.star { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--faint); } .star[hidden] { display: none; } .star svg { width: 16px; height: 16px; } .star.on { color: var(--accent); } .star.on svg { fill: currentColor; }
+
+/* The tabs. bar.js gives each its place; the row scrolls once names would no longer fit. */
+#shelf { height: 38px; display: flex; align-items: center; gap: 4px; padding: 0 8px; -webkit-app-region: drag; position: relative; } #shelf .grow, #strip .grow { flex: 1; }
+#shelf::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: #ffffff12; pointer-events: none; }
+#tabs { height: 38px; flex: none; position: relative; overflow: auto hidden; scrollbar-width: none; } #tabs::-webkit-scrollbar { display: none; }
+#tabs > * { position: absolute; left: 0; } #tabs > [hidden] { display: none; } #size { top: 0; height: 1px; pointer-events: none; }
+#tabs.l { mask-image: linear-gradient(90deg, transparent, #000 26px); } #tabs.r { mask-image: linear-gradient(270deg, transparent, #000 26px); } #tabs.l.r { mask-image: linear-gradient(90deg, transparent, #000 26px calc(100% - 26px), transparent); }
+.moves #tabs.go > .tab, .moves #tabs.go > .chip, .moves #tabs.go > .line { transition: left .2s cubic-bezier(.2,.9,.25,1), width .2s cubic-bezier(.2,.9,.25,1); }
+#plus { width: 30px; height: 30px; flex: none; }
+#count { height: 28px; padding: 0 10px 0 8px; border-radius: 14px; display: flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 600; color: var(--soft); font-variant-numeric: tabular-nums; } #count:hover { background: var(--hover); color: var(--ink); } #count svg { width: 15px; height: 15px; }
+.tab { top: 3px; height: 31px; border-radius: 11px; display: flex; align-items: center; gap: 8px; padding: 0 5px 0 10px; color: var(--soft); overflow: hidden; font-size: 12.500px; z-index: 1; }
+.tab:hover { background: #ffffff0f; color: var(--ink); }
+.tab .pic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; border-radius: 6px; margin-left: -1px; } .tab .pic svg.i { width: 16px; height: 16px; } .tab .loud { color: var(--accent); } .tab .loud:hover { background: var(--press); color: var(--ink); }
+.tab .name { flex: 1; min-width: 0; }
+.tab .x { width: 21px; height: 21px; border-radius: 7px; flex: none; display: none; place-items: center; color: var(--soft); } .tab .x svg { width: 12px; height: 12px; }
+.tab:hover .x, .tab.on .x { display: grid; } .tab .x:hover { background: var(--press); color: var(--ink); }
+.tab.pinned { padding: 0; justify-content: center; } .tab.pinned .name, .tab.pinned .x { display: none; }
+.tab.asleep { opacity: .55; } .tab.sealed .pic { color: var(--accent); } .tab.masked .pic { color: #c3b0ff; }
+.tab.on { color: var(--ink); background: radial-gradient(120% 130% at 50% 118%, color-mix(in srgb, var(--tint, #8fdcff) 34%, transparent), transparent 68%), #ffffff14; opacity: 1; }
+.tab.sel { box-shadow: inset 0 0 0 1.500px color-mix(in srgb, var(--accent) 70%, transparent); background-color: #ffffff1c; color: var(--ink); }
+.tab.drag, .chip.drag { z-index: 5; transition: none !important; } .tab.drag { background: #1f2330; color: var(--ink); box-shadow: 0 6px 18px #000a; opacity: 1; }
+.chip { top: 8px; height: 21px; max-width: 150px; padding: 0 9px; border-radius: 8px; display: flex; align-items: center; gap: 6px; font-size: 11.500px; font-weight: 650; color: #07080c; background: var(--c); z-index: 1; } .chip:hover { filter: brightness(1.120); } .chip b { font-weight: 650; opacity: .62; }
+.chip.plain:not(.folded) { width: 21px; padding: 0; } .chip.plain span { display: none; }
+.line { bottom: 1px; height: 2px; border-radius: 1px; background: var(--c); opacity: .75; z-index: 0; pointer-events: none; }
 
 /* Light under the open tab. It takes the page's color, and sweeps while it loads. */
-#tabs > #beam { top: auto; bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; z-index: 2; pointer-events: none; overflow: hidden;
+#tabs > #beam { bottom: 0; width: 100px; height: 2px; transform-origin: 0 50%; z-index: 2; pointer-events: none; overflow: hidden;
   background: linear-gradient(90deg, transparent, var(--tint, #8fdcff) 22%, #fff 50%, var(--tint, #8fdcff) 78%, transparent); }
 #beam::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #07080c 0 30%, transparent 48% 52%, #07080c 70%); opacity: 0; }
 #beam.load::after { opacity: .92; } .moves #beam.load::after { animation: sweep 1.05s ease-in-out infinite alternate; }

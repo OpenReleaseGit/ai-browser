@@ -145,7 +145,12 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
             let t = glasstide.json.flat(r)
             let id = a.next_id
             a.next_id += 1
-            a.tabs.push(glasstide.app.Tab { id, url: glasstide.json.get(t, "url"), title: glasstide.json.get(t, "title"), icon: glasstide.json.get(t, "icon"), pinned: glasstide.json.yes(t, "pinned"), asleep: true, seen: glasstide.app.now_ms() })
+            let group = glasstide.json.int(t, "group").to_u64()
+            if group > 0 && glasstide.tabs.find(a, group).is_none() {
+                a.groups.push(glasstide.tabs.Group { id: group, name: glasstide.json.get(t, "group_name"), color: glasstide.json.get(t, "group_color"), folded: glasstide.json.yes(t, "folded") })
+                a.next_group = std.num.max(a.next_group, group + 1)
+            }
+            a.tabs.push(glasstide.app.Tab { id, url: glasstide.json.get(t, "url"), title: glasstide.json.get(t, "title"), icon: glasstide.json.get(t, "icon"), pinned: glasstide.json.yes(t, "pinned"), group, asleep: true, seen: glasstide.app.now_ms() })
             if glasstide.json.yes(t, "active") || show == 0 { show = id }
         }
         if show > 0 && a.first_url.is_empty() { a.show(show) }
@@ -252,6 +257,8 @@ priv fn let_in(mut a: glasstide.app.App, id: u64, opener: u64) needs { glasstide
         let seal = if a.at(opener) is .Some(o) { a.tabs[o].sealed } else { false }
         let who = if a.at(opener) is .Some(o) { a.tabs[o].who } else { 0u64 }
         a.tabs.push(glasstide.app.Tab { id, opener, seen: glasstide.app.now_ms(), sealed: seal, who, ready: true })
+        // Beside the page that opened it, and in the same group.
+        if a.at(opener) is .Some(o) { let g = a.tabs[o].group; glasstide.tabs.move_to(mut a, [id], o + 1, .Some(g)) }
     }
     prepare(mut a, id)
     a.changed = true
@@ -453,12 +460,12 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "CS+N" => new_tab(mut a, true)
         "CS+K" => masked_tab(mut a)
         "C+W" => a.close(id)
-        "CS+T" => reopen(mut a)
+        "CS+T" => glasstide.tabs.reopen(mut a, 0)
         "C+L" | "F6" => command(mut a, true, true)
         "C+E" => toggle_panel(mut a)
         "C+K" => command(mut a, false, true)
         "CS+A" => all_tabs(mut a)
-        "CS+M" => if a.pop == "accounts" { a.close_pop() } else { open_pop(mut a, "accounts", a.window_w - 420, -1, 320, true); pop_content(mut a, "accounts", id) }
+        "CS+M" => if a.pop == "accounts" { a.close_pop() } else { open_pop(mut a, "accounts", a.window_w - 420, glasstide.app.ADDRESS_ROW, 320, true); pop_content(mut a, "accounts", id) }
         "C+R" | "F5" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "CS+R" => glasstide.bridge.send(["reload", glasstide.app.n(id), "1"])
         "C+F" => find(mut a)
@@ -479,8 +486,10 @@ priv fn key(mut a: glasstide.app.App, combo: str) needs { glasstide.app.Live } {
         "C+Plus" | "CS+Plus" => zoom(mut a, 1)
         "C+Minus" => zoom(mut a, -1)
         "C+0" => zoom(mut a, 0)
-        "C+Tab" => step_tab(mut a, 1)
-        "CS+Tab" => step_tab(mut a, -1)
+        "C+Tab" | "C+PageDown" => step_tab(mut a, 1)
+        "CS+Tab" | "C+PageUp" => step_tab(mut a, -1)
+        "CS+PageDown" => nudge(mut a, 1)
+        "CS+PageUp" => nudge(mut a, -1)
         "C+Q" => glasstide.bridge.send(["win", "close"])
         "Esc" => a.close_pop()
         _ => {
@@ -507,7 +516,7 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
         let w = std.num.min(684, a.window_w - 24)
         open_pop(mut a, "command", (a.window_w - w) / 2, std.num.max(a.bar_h + (a.window_h - a.bar_h) * 51 / 100 - 66, a.bar_h), w, focus)
     } else {
-        let w = std.num.min(std.num.max(a.cap_w, 620) + 24, a.window_w - 16)
+        let w = std.num.min(std.num.max(a.cap_w, 720) + 24, a.window_w - 16)
         open_pop(mut a, "command", a.cap_x + (a.cap_w - w) / 2, 0, w, focus)
     }
     a.pop_h = 90
@@ -519,6 +528,17 @@ priv fn command(mut a: glasstide.app.App, address: bool, focus: bool) needs { gl
     let u = a.current()
     o.flag("slim", !fresh)
     o.text("address", if fresh { "" } else { real(u) })
+    // The tabs used last, with their pictures, to jump back to.
+    let row = a.tabs.clone()
+    row.retain { t => t.id != a.active }
+    row.sort_by { x, y => y.seen.cmp(x.seen) }
+    row.truncate(std.num.min(row.len(), 4))
+    let recent: Vec<str> = []
+    for t in row {
+        recent.push(glasstide.app.n(t.id))
+        if a.at(t.id) is .Some(i) { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } }
+    }
+    o.raw("recent", glasstide.json.list(recent))
     glasstide.app.to_page("pop", o.end())
 }
 
@@ -564,8 +584,21 @@ priv fn masked_tab(mut a: glasstide.app.App) needs { glasstide.app.Live } {
 priv fn step_tab(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
     let .Some(i) = a.at(a.active) else { return }
     let n = a.tabs.len().to_i64()
-    let id = a.tabs[((i.to_i64() + by + n) % n).to_u64()].id
+    let j = i.to_i64()
+    // Tabs in a folded group are passed over.
+    for _ in 0..n {
+        j = (j + by + n) % n
+        if !glasstide.tabs.hidden(a, j.to_u64()) { break }
+    }
+    let id = a.tabs[j.to_u64()].id
     a.show(id)
+}
+
+/// Moves the open tab one place along the row.
+priv fn nudge(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
+    let .Some(i) = a.at(a.active) else { return }
+    let to = i.to_i64() + by
+    if to >= 0 && to < a.tabs.len().to_i64() { glasstide.tabs.move_to(mut a, [a.active], to.to_u64(), .None) }
 }
 
 priv fn zoom(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
@@ -573,11 +606,6 @@ priv fn zoom(mut a: glasstide.app.App, by: i64) needs { glasstide.app.Live } {
     a.tabs[i].zoom = if by == 0 { 0 } else { std.num.clamp(a.tabs[i].zoom + by, -8, 14) }
     glasstide.bridge.send(["zoom", glasstide.app.n(a.active), zoom_level(a.tabs[i].zoom)])
     a.changed = true
-}
-
-priv fn reopen(mut a: glasstide.app.App) needs { glasstide.app.Live } {
-    let url = try { a.closed.pop()? } catch { NotFound => { return } }
-    let _ = a.open(url, true, false, 0)
 }
 
 priv fn toggle_panel(mut a: glasstide.app.App) needs { glasstide.app.Live } {
@@ -661,27 +689,65 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         }
         "grid" => all_tabs(mut a)
         "peek" => if (a.pop.is_empty() || a.pop == "peek") && a.at(id) is .Some(i) {
-            if a.pop.is_empty() { open_pop(mut a, "peek", glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), false) }
+            if a.pop.is_empty() { open_pop(mut a, "peek", glasstide.json.int(m, "x"), if m.contains("y") { glasstide.json.int(m, "y") } else { -1 }, glasstide.json.int(m, "w"), false) }
             else { a.pop_x = std.num.max(std.num.min(glasstide.json.int(m, "x"), a.window_w - a.pop_w - 8), 8) }
             glasstide.app.to_page("pop", state(a))
             if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) }
             pop_content(mut a, "peek", id)
         }
         "tab_show" => a.show(id)
-        "tab_close" => a.close(id)
-        "tab_others" => { for t in a.tabs.clone() { if t.id != id && !t.pinned { a.close(t.id) } } }
+        "tab_close" => { let ids = glasstide.tabs.chosen(a, m); glasstide.tabs.close(mut a, ids); if a.pop == "grid" { grid_shut(a) } }
+        // Pinned tabs stay, whichever way the rest is closed.
+        "tab_others" | "tab_right" => {
+            let keep = glasstide.tabs.chosen(a, m)
+            let right = glasstide.json.get(m, "t") == "tab_right"
+            let ids: Vec<u64> = []
+            let past = false
+            for t in a.tabs { if keep.contains(t.id) { past = true; ids = if right { [] } else { ids }; continue }; if !t.pinned && (past || !right) { ids.push(t.id) } }
+            glasstide.tabs.close(mut a, ids)
+        }
+        "tab_twins" => { let ids = twins(a); glasstide.tabs.close(mut a, ids) }
         "tab_move" => {
-            let .Some(i) = a.at(id) else { return }
-            let to = std.num.min(glasstide.json.int(m, "to").to_u64(), a.tabs.len() - 1)
-            let t = try { a.tabs.remove(i)? } catch { NotFound => { return } }
-            a.tabs.insert(to, move t) catch { NotFound => {} }
+            let ids = glasstide.tabs.chosen(a, m)
+            glasstide.tabs.move_to(mut a, ids, std.num.max(glasstide.json.int(m, "to"), 0).to_u64(), if m.contains("group") { .Some(glasstide.json.int(m, "group").to_u64()) } else { .None })
+        }
+        "tab_pin" => {
+            let ids = glasstide.tabs.chosen(a, m)
+            let on = false
+            for t in a.tabs { if ids.contains(t.id) && !t.pinned { on = true } }
+            for i in 0..a.tabs.len() { if ids.contains(a.tabs[i].id) { a.tabs[i].pinned = on } }
+            glasstide.tabs.tidy(mut a)
+        }
+        "tab_mute" => {
+            let ids = glasstide.tabs.chosen(a, m)
+            let on = false
+            for t in a.tabs { if ids.contains(t.id) && !t.muted { on = true } }
+            for i in 0..a.tabs.len() { if ids.contains(a.tabs[i].id) { a.tabs[i].muted = on; glasstide.bridge.send(["mute", glasstide.app.n(a.tabs[i].id), if on { "1" } else { "0" }]) } }
+            a.changed = true
+        }
+        "tab_sleep" => for id in glasstide.tabs.chosen(a, m) { if a.at(id) is .Some(i) { if a.can_sleep(i) { a.sleep(i) } } }
+        "tab_copy" => if a.at(id) is .Some(i) { let u = a.tabs[i].url.clone(); let s = a.tabs[i].sealed; let _ = a.open(u, true, s, id) }
+        "tab_beside" => { a.close_pop(); new_tab(mut a, false); let new = a.active; if a.at(id) is .Some(i) { let g = a.tabs[i].group; glasstide.tabs.move_to(mut a, [new], i + 1, .Some(g)) } }
+        "tab_reopen" => glasstide.tabs.reopen(mut a, std.num.max(glasstide.json.int(m, "back"), 0).to_u64())
+        "tab_group" => {
+            let ids = glasstide.tabs.chosen(a, m)
+            if m.contains("group") { let g = glasstide.json.int(m, "group").to_u64(); glasstide.tabs.put(mut a, ids, if glasstide.tabs.find(a, g).is_some() { g } else { 0 }) }
+            else {
+                let g = glasstide.tabs.begin(mut a, ids, "")
+                // The row knows where it is, and opens the box to name it there.
+                if g > 0 { let o = glasstide.json.Obj.of("name_group"); o.num("id", g.to_i64()); glasstide.app.to_page("bar", o.end()) }
+            }
+        }
+        "group_set" => if glasstide.tabs.find(a, id) is .Some(g) {
+            if m.contains("name") { a.groups[g].name = std.text.trim(glasstide.json.get(m, "name")) }
+            if m.contains("color") && glasstide.tabs.COLORS.contains(glasstide.json.get(m, "color")) { a.groups[g].color = glasstide.json.get(m, "color") }
             a.changed = true
             a.save_session = true
         }
-        "tab_pin" => if a.at(id) is .Some(i) { a.tabs[i].pinned = !a.tabs[i].pinned; a.tabs.sort_by { x, y => (if x.pinned { 0u64 } else { 1u64 }).cmp(if y.pinned { 0u64 } else { 1u64 }) }; a.changed = true; a.save_session = true }
-        "tab_mute" => if a.at(id) is .Some(i) { a.tabs[i].muted = !a.tabs[i].muted; glasstide.bridge.send(["mute", glasstide.app.n(id), if a.tabs[i].muted { "1" } else { "0" }]); a.changed = true }
-        "tab_copy" => if a.at(id) is .Some(i) { let u = a.tabs[i].url.clone(); let s = a.tabs[i].sealed; let _ = a.open(u, true, s, id) }
-        "tab_reopen" => reopen(mut a)
+        "group_fold" => if glasstide.tabs.find(a, id) is .Some(g) { let on = !a.groups[g].folded; glasstide.tabs.fold(mut a, id, on) }
+        "group_free" => { let ids = glasstide.tabs.members(a, id); for t in ids { if a.at(t) is .Some(i) { a.tabs[i].group = 0 } }; glasstide.tabs.tidy(mut a) }
+        "group_close" => { let ids = glasstide.tabs.members(a, id); if id > 0 { glasstide.tabs.close(mut a, ids) } }
+        "group_new" => { let ids = glasstide.tabs.members(a, id); if id > 0 && ids.len() > 0 { a.close_pop(); new_tab(mut a, false); let new = a.active; glasstide.tabs.put(mut a, [new], id) } }
         "back" | "forward" | "stop" => glasstide.bridge.send([glasstide.json.get(m, "t"), glasstide.app.n(a.active)])
         "reload" => glasstide.bridge.send(["reload", glasstide.app.n(id), "0"])
         "home" => a.go(a.active, a.settings.get("start.home"))
@@ -710,7 +776,8 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
             if a.pop == kind { a.close_pop(); return }
             // Clicking the same button again means "close", and the click itself already did that.
             if a.pop_last == kind && glasstide.app.now_ms() - a.pop_last_at < 300 { a.pop_last = ""; return }
-            open_pop(mut a, kind, glasstide.json.int(m, "x"), -1, glasstide.json.int(m, "w"), true)
+            a.picked = glasstide.json.get(m, "ids")
+            open_pop(mut a, kind, glasstide.json.int(m, "x"), if m.contains("y") { glasstide.json.int(m, "y") } else { -1 }, glasstide.json.int(m, "w"), true)
             pop_content(mut a, kind, id)
         }
         "pop_size" => if !a.pop.is_empty() && a.pop != "grid" { a.pop_h = std.num.clamp(glasstide.json.int(m, "h"), 20, std.num.max(a.window_h - a.bar_h - 16, 60)); place_pop(a, false) }
@@ -901,11 +968,33 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
             o.text("place", a.settings.get("mask.place"))
         }
     }
+    if kind == "tab" { o.text("ids", a.picked); o.num("twins", twins(a).len().to_i64()); o.num("shut", a.closed.len().to_i64()) }
     if kind == "extensions" { o.raw("list", glasstide.plugins.list(a)) }
     if kind == "accounts" { glasstide.accounts.refresh(mut a); a.changed = true; o.text("me", a.account); o.raw("rows", std.json.encode(a.accounts)) }
-    if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "site" || kind == "apps" { glasstide.app.to_page("pop", state(a)) }
+    if kind == "menu" || kind == "grid" || kind == "find" || kind == "tab" || kind == "group" || kind == "site" || kind == "apps" { glasstide.app.to_page("pop", state(a)) }
     if kind == "grid" { for i in 0..a.tabs.len() { if !a.tabs[i].thumb.is_empty() { glasstide.app.to_page("pop", thumb(a, i)) } } }
     glasstide.app.to_page("pop", o.end())
+    if kind == "grid" { grid_shut(a) }
+}
+
+/// The closed tabs, for the page that shows every tab.
+priv fn grid_shut(a: glasstide.app.App) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.of("shut")
+    o.raw("rows", glasstide.tabs.shut(a))
+    glasstide.app.to_page("pop", o.end())
+}
+
+/// Tabs that show the same page as an earlier one. The one on screen is always kept, and so are pinned and private ones.
+priv fn twins(a: glasstide.app.App) -> Vec<u64> {
+    let seen: Vec<str> = []
+    let out: Vec<u64> = []
+    if a.at(a.active) is .Some(i) { if !a.tabs[i].sealed { seen.push(a.tabs[i].url.clone()) } }
+    for t in a.tabs { if t.pinned && !t.sealed { seen.push(t.url.clone()) } }
+    for t in a.tabs {
+        if t.id == a.active || t.pinned || t.sealed || t.typed || t.loading || !t.url.starts_with("http") { continue }
+        if seen.contains(t.url) { out.push(t.id) } else { seen.push(t.url.clone()) }
+    }
+    out
 }
 
 pub fn shield(a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
@@ -930,10 +1019,12 @@ pub fn state(a: glasstide.app.App) -> str {
         o.text("url", t.url)
         if !t.going.is_empty() { o.text("going", t.going) }
         o.text("icon", t.icon)
-        for (k, v) in [("job", glasstide.jobs.owns(a, t.id)), ("loading", t.loading), ("sealed", t.sealed), ("masked", t.who > 0), ("pinned", t.pinned), ("muted", t.muted), ("playing", t.playing), ("live", t.live), ("asleep", t.asleep)] { if v { o.flag(k, true) } }
+        for (k, v) in [("job", glasstide.jobs.owns(a, t.id)), ("loading", t.loading), ("sealed", t.sealed), ("masked", t.who > 0), ("pinned", t.pinned), ("muted", t.muted), ("playing", t.playing), ("live", t.live), ("asleep", t.asleep), ("restful", if a.at(t.id) is .Some(i) { a.can_sleep(i) } else { false })] { if v { o.flag(k, true) } }
+        if t.group > 0 { o.num("group", t.group.to_i64()) }
         tabs.push(o.end())
     }
     let o = glasstide.json.Obj.of("state")
+    if a.groups.len() > 0 { o.raw("groups", glasstide.tabs.groups(a)) }
     o.raw("tabs", glasstide.json.list(tabs))
     o.num("active", a.active.to_i64())
     if a.at(a.active) is .Some(i) {

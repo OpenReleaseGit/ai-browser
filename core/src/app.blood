@@ -17,6 +17,8 @@ pub struct Tab {
     pub forward: bool = false
     pub sealed: bool = false
     pub pinned: bool = false
+    /// The group it is in, or 0.
+    pub group: u64 = 0
     pub muted: bool = false
     pub playing: bool = false
     /// Uses the camera or microphone.
@@ -115,8 +117,12 @@ pub struct App {
     pub tabs: Vec<Tab> = []
     pub active: u64 = 0
     pub next_id: u64 = 1
-    /// Recently closed addresses, newest last.
-    pub closed: Vec<str> = []
+    pub groups: Vec<glasstide.tabs.Group> = []
+    pub next_group: u64 = 1
+    /// The tabs a menu is open for.
+    pub picked: str = ""
+    /// Recently closed tabs, newest last.
+    pub closed: Vec<glasstide.tabs.Shut> = []
     pub marks: Vec<Mark> = []
     pub visits: Vec<Visit> = []
     pub visit_at: Map<str, u64>
@@ -263,8 +269,11 @@ pub fn App.open_as(mut a: App, url: str, show: bool, sealed: bool, opener: u64, 
         where = i + 1
         while where < a.tabs.len() && a.tabs[where].opener == opener { where += 1 }
     }
-    let t = Tab { id, url: url.clone(), title: "", sealed, opener, who, seen: now_ms() }
+    // What a grouped tab opens stays in its group.
+    let group = if opener > 0 && a.at(opener) is .Some(i) { a.tabs[i].group } else { 0u64 }
+    let t = Tab { id, url: url.clone(), title: "", sealed, opener, who, group, seen: now_ms() }
     a.tabs.insert(where, move t) catch { NotFound => {} }
+    glasstide.tabs.tidy(mut a)
     glasstide.bridge.send(["tab_new", n(id), url.clone(), if sealed { "1" } else { "0" }, n(who)])
     if show { a.show(id) }
     a.changed = true
@@ -303,6 +312,7 @@ pub fn App.show(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Cloc
     }
     a.thaw(id)
     a.active = id
+    if glasstide.tabs.find(a, a.tabs[i].group) is .Some(g) { a.groups[g].folded = false }
     a.tabs[i].seen = now_ms()
     if a.tabs[i].thumb.is_empty() { a.shot_due = now_ms() + 350 }
     glasstide.bridge.send(["tab_show", n(id), if a.tabs[i].url == "glasstide://newtab/" { "0" } else { "1" }])
@@ -320,9 +330,11 @@ pub fn App.thaw(mut a: App, id: u64) needs { glasstide.bridge.Host } {
 
 pub fn App.close(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clock } {
     let .Some(i) = a.at(id) else { return }
+    let next = if a.active == id { glasstide.tabs.heir(a, [id]) } else { 0u64 }
+    let group = if glasstide.tabs.find(a, a.tabs[i].group) is .Some(g) { a.groups[g].clone() } else { glasstide.tabs.Group { id: 0 } }
     let t = try { a.tabs.remove(i)? } catch { NotFound => { return } }
     if !t.sealed && !t.url.starts_with("glasstide://") && !t.url.is_empty() {
-        a.closed.push(t.url.clone())
+        a.closed.push(glasstide.tabs.Shut { url: t.url.clone(), title: t.title.clone(), icon: t.icon.clone(), place: i, pinned: t.pinned, group })
         if a.closed.len() > 50 { a.closed.drop_front(1) }
     }
     if !t.asleep { glasstide.bridge.send(["tab_close", n(id)]) }
@@ -331,12 +343,10 @@ pub fn App.close(mut a: App, id: u64) needs { glasstide.bridge.Host, std.sys.Clo
         a.active = 0
         if a.tabs.len() == 0 { let _ = a.open("glasstide://newtab/", true, false, 0) }
         else {
-            let next = if t.opener > 0 && a.at(t.opener).is_some() { t.opener } else { a.tabs[std.num.min(i, a.tabs.len() - 1)].id }
-            a.show(next)
+            a.show(if t.opener > 0 && a.at(t.opener).is_some() { t.opener } else { next })
         }
     }
-    a.changed = true
-    a.save_session = true
+    glasstide.tabs.tidy(mut a)
 }
 
 /// Loads `url` in a tab. Lume pages and addresses the person typed both come through here.
@@ -360,6 +370,23 @@ pub fn App.go(mut a: App, id: u64, url: str) needs { glasstide.bridge.Host, std.
     a.changed = true
 }
 
+/// Gives back the memory of a tab. It loads again when it is shown.
+pub fn App.sleep(mut a: App, i: u64) needs { glasstide.bridge.Host } {
+    a.tabs[i].asleep = true
+    a.tabs[i].frozen = false
+    a.tabs[i].ready = false
+    a.tabs[i].world = ""
+    a.tabs[i].sized = false
+    glasstide.bridge.send(["tab_close", n(a.tabs[i].id)])
+    a.changed = true
+}
+
+/// Whether the person can send a tab to sleep: never one that would lose something.
+pub fn App.can_sleep(a: App, i: u64) -> bool {
+    let t = a.tabs[i].clone()
+    t.id != a.active && t.ready && !t.asleep && !t.typed && !t.sealed && !t.live && !t.playing && !t.loading && t.url.starts_with("http") && !glasstide.jobs.owns(a, t.id)
+}
+
 /// Puts quiet tabs to rest: first their scripts stop, later their memory goes back.
 pub fn App.rest(mut a: App) needs { glasstide.bridge.Host, std.sys.Clock } {
     let now = now_ms()
@@ -376,13 +403,7 @@ pub fn App.rest(mut a: App) needs { glasstide.bridge.Host, std.sys.Clock } {
         if keep { continue }
         let idle = now - std.num.min(now, a.tabs[i].seen)
         if sleep_ms > 0 && idle >= sleep_ms && !a.tabs[i].typed && !a.tabs[i].sealed {
-            a.tabs[i].asleep = true
-            a.tabs[i].frozen = false
-            a.tabs[i].ready = false
-            a.tabs[i].world = ""
-            a.tabs[i].sized = false
-            glasstide.bridge.send(["tab_close", n(id)])
-            a.changed = true
+            a.sleep(i)
         } else if freeze && idle >= 60000 && !a.tabs[i].frozen {
             a.tabs[i].frozen = true
             let _ = a.cdp(id, "Page.setWebLifecycleState", "{\"state\":\"frozen\"}")
@@ -476,6 +497,12 @@ pub fn App.save_tabs(a: App) needs { std.sys.Fs } {
         o.text("icon", t.icon)
         o.flag("pinned", t.pinned)
         o.flag("active", t.id == a.active)
+        if glasstide.tabs.find(a, t.group) is .Some(g) {
+            o.num("group", t.group.to_i64())
+            o.text("group_name", a.groups[g].name)
+            o.text("group_color", a.groups[g].color)
+            o.flag("folded", a.groups[g].folded)
+        }
         rows.push(o.end())
     }
     a.write("session.json", glasstide.json.list(rows))
@@ -594,8 +621,9 @@ pub fn App.tell_filter(a: App) needs { glasstide.bridge.Host } {
 
 // ---- layout ----
 
-/// One strip, the same height on every page, plus a row for bookmarks if the person wants them.
-pub fn App.strip_height(a: App) -> i64 { if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 88i64 } else { 56i64 } }
+/// The address row, the row of tabs under it, and a row for bookmarks if the person wants them. ui/bar.css has the same sizes.
+pub fn App.strip_height(a: App) -> i64 { ADDRESS_ROW + 38 + if a.settings.on("look.bookmarks") && a.marks.len() > 0 { 32i64 } else { 0i64 } }
+pub const ADDRESS_ROW: i64 = 50
 
 /// Tells the host where developer tools go and how much room they get.
 pub fn App.dock(a: App) needs { glasstide.bridge.Host } {

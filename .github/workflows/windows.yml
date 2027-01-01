@@ -75,6 +75,9 @@ jobs:
       - name: Download every kind of file
         timeout-minutes: 10
         run: tools\try-downloads.ps1
+      - name: Work the row of tabs
+        timeout-minutes: 5
+        run: node tools\try-tabs.mjs build\windows\lume.exe
       - name: Try the antivirus on good and bad files
         timeout-minutes: 6
         run: |

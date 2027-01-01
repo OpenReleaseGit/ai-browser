@@ -358,7 +358,7 @@ priv fn begin(mut a: glasstide.app.App) needs { glasstide.app.Live } {
             let rows: Vec<str> = []
             for t in a.tabs {
                 if t.sealed { continue }
-                rows.push("${t.id} ${t.title} | ${short(t.url)}${if t.id == a.active { " (showing)" } else { "" }}${if t.asleep { " (asleep)" } else { "" }}${if t.playing { " (playing sound)" } else { "" }}")
+                rows.push("${t.id} ${t.title} | ${short(t.url)}${if t.id == a.active { " (showing)" } else { "" }}${if t.asleep { " (asleep)" } else { "" }}${if t.playing { " (playing sound)" } else { "" }}${if glasstide.tabs.find(a, t.group) is .Some(g) { " (group: ${a.groups[g].name})" } else { "" }}")
             }
             reply_page(mut a, "tab titles", std.text.join(rows, "\n"))
         }
@@ -572,6 +572,7 @@ priv fn describe(a: glasstide.app.App, s: glasstide.agent.Step) -> str {
         }
         "open_tab" => "Open ${short(told(s.args, "address"))}"
         "go_to" => "Go to ${short(told(s.args, "address"))}"
+        "group_tabs" => if told(s.args, "name").is_empty() { "Take tabs ${told(s.args, "tabs")} out of their group" } else { "Group tabs ${told(s.args, "tabs")} as ${told(s.args, "name")}" }
         "close_tabs" => "Close tabs ${told(s.args, "tabs")}"
         "change_setting" => "Change the setting ${told(s.args, "key")} to \"${told(s.args, "value")}\""
         "add_bookmark" => "Bookmark this page"
@@ -742,6 +743,19 @@ priv fn act(mut a: glasstide.app.App) needs { glasstide.app.Live } {
                 if a.at(id) is .Some(i) { if !a.tabs[i].pinned && !a.tabs[i].sealed && (a.ai.id == 0 || a.ai.tabs.contains(id)) { a.ai.tabs.retain { x => x != id }; a.close(id); closed += 1 } }
             }
             reply(mut a, "Closed $closed tabs. Pinned and sealed tabs are left alone.")
+        }
+        "group_tabs" => {
+            let ids: Vec<u64> = []
+            for t in glasstide.json.items(told(s.args, "tabs")) {
+                let id = glasstide.app.id_of(t)
+                if a.at(id) is .Some(i) { if !a.tabs[i].sealed && !a.tabs[i].pinned && !ids.contains(id) { ids.push(id) } }
+            }
+            let name = std.text.trim(told(s.args, "name"))
+            if ids.len() == 0 { reply(mut a, "None of these tabs can be grouped."); return }
+            if name.is_empty() { glasstide.tabs.put(mut a, ids, 0) }
+            else if a.groups.find_index({ g => g.name == name }) is .Some(g) { let id = a.groups[g].id; glasstide.tabs.put(mut a, ids, id) }
+            else { let _ = glasstide.tabs.begin(mut a, ids, name) }
+            reply(mut a, "Done, ${ids.len()} tabs. Pinned and sealed tabs are left alone.")
         }
         "change_setting" => {
             let key = told(s.args, "key")

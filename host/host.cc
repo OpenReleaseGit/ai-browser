@@ -458,7 +458,7 @@ string Combo(const CefKeyEvent& e) {
   int k = e.windows_key_code;
   string key = (k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9') ? string(1, static_cast<char>(k))
       : k == 9 ? "Tab" : k == 27 ? "Esc" : k == 37 ? "Left" : k == 39 ? "Right" : k == 187 ? "Plus"
-      : k == 189 ? "Minus" : k == 188 ? "Comma" : k >= 112 && k <= 123 ? "F" + S(k - 111) : "";
+      : k == 189 ? "Minus" : k == 188 ? "Comma" : k == 33 ? "PageUp" : k == 34 ? "PageDown" : k >= 112 && k <= 123 ? "F" + S(k - 111) : "";
   if (key.empty()) return key;
   string mods = string(e.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_COMMAND_DOWN) ? "C" : "") +
                 (e.modifiers & EVENTFLAG_SHIFT_DOWN ? "S" : "") + (e.modifiers & EVENTFLAG_ALT_DOWN ? "A" : "");
@@ -728,7 +728,7 @@ class Client : public CefClient, public CefLifeSpanHandler, public CefDisplayHan
         "C+T", "C+W", "C+L", "C+R", "C+F", "C+D", "C+H", "C+J", "C+K", "C+P", "C+0", "C+1", "C+2",
         "C+3", "C+4", "C+5", "C+6", "C+7", "C+8", "C+9", "C+Tab", "CS+Tab", "CS+T", "CS+N", "CS+K", "CS+B",
         "CS+I", "CS+J", "CS+C", "CS+F", "CS+A", "CS+M", "CS+O", "CS+R", "C+Plus", "CS+Plus", "C+Minus", "C+Comma", "A+Left", "A+Right", "F5",
-        "F11", "F12", "F6", "Esc", "C+E", "C+Q"};
+        "F11", "F12", "F6", "Esc", "C+E", "C+Q", "C+PageUp", "C+PageDown", "CS+PageUp", "CS+PageDown"};
     string combo = Combo(e);
     if (!known.count(combo)) return false;
     // Typing can start before the core has answered, so the box in the overlay takes the keyboard now.
@@ -952,7 +952,7 @@ class DevClient : public CefClient, public CefLifeSpanHandler, public CefKeyboar
         string(what == "inspect" ? "a.enterInspectElementMode()" : "a.showPanel('" + what + "')") + "})(50)", "", 0);
   }
   bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& e, CefEventHandle, bool*) override {
-    static const std::set<string> ours = {"F12", "CS+I", "CS+J", "CS+C", "C+T", "C+W", "CS+N", "C+Tab", "CS+Tab", "F11"};
+    static const std::set<string> ours = {"F12", "CS+I", "CS+J", "CS+C", "C+T", "C+W", "CS+N", "C+Tab", "CS+Tab", "C+PageUp", "C+PageDown", "F11"};
     if (e.type != KEYEVENT_RAWKEYDOWN) return false;
     string combo = Combo(e);
     if (!ours.count(combo)) return false;

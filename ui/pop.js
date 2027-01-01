@@ -2,6 +2,7 @@
 let s = { tabs: [] }, at = 0, timer = 0, kind = '';
 const box = $('#in');
 const cash = (n, cur) => { try { return new Intl.NumberFormat([], cur ? { style: 'currency', currency: cur } : { minimumFractionDigits: 2 }).format(n / 100); } catch { return `${(n / 100).toFixed(2)} ${cur}`; } };
+const groupOf = (id) => (s.groups || []).find((g) => g.id === id);
 const close = () => send('pop_close');
 const act = (t, more) => () => { close(); send(t, more); };
 const go = (page) => act('open', { url: `glasstide://${page}/` });
@@ -19,6 +20,7 @@ const DRAW = {
   command(m) {
     first = m.url && !url.value && !typing ? m.address : '';
     if (first) { url.value = first; url.select(); }
+    recent = m.recent || [];
     unhold(); url.focus();
     document.body.classList.toggle('slim', !!m.slim);
     if (url.value && !first) url.dispatchEvent(new Event('input')); else bar.draw();
@@ -46,10 +48,33 @@ const DRAW = {
       row('people', 'Accounts', act('key', { key: 'CS+M' }), 'Ctrl+Shift+M'), row('gear', 'Settings', go('settings'), 'Ctrl+,'), row('code', 'Developer tools', act('key', { key: 'F12' }), 'F12'), row('power', 'Quit', act('win', { op: 'close' })));
   },
   tab(m) {
-    const t = s.tabs.find((x) => x.id === m.id);
+    const t = s.tabs.find((x) => x.id === m.id), ids = String(m.ids || m.id), all = ids.split(',').map((i) => s.tabs.find((x) => x.id === +i)).filter(Boolean), many = all.length > 1;
     if (!t) return close();
-    show('', row('reload', 'Reload', act('reload', { id: t.id })), ...(/^https?:/.test(t.url) ? [row('doc', 'Copy address', () => { const c = h('input', { value: t.url }); document.body.append(c); c.select(); document.execCommand('copy'); c.remove(); close(); })] : []), row('plus', 'Duplicate', act('tab_copy', { id: t.id })), ...(t.masked ? [row('veil', 'Reload as someone new', act('mask_fresh', { id: t.id }))] : /^https?:/.test(t.url) ? [row('veil', 'Open in a masked tab', act('mask_this', { id: t.id }))] : []), row('pin', t.pinned ? 'Unpin' : 'Pin', act('tab_pin', { id: t.id })), row(t.muted ? 'sound' : 'mute', t.muted ? 'Unmute' : 'Mute', act('tab_mute', { id: t.id })), sep(),
-      row('x', 'Close', act('tab_close', { id: t.id }), 'Ctrl+W'), row('x', 'Close the others', act('tab_others', { id: t.id })), row('reload', 'Reopen closed tab', act('tab_reopen')));
+    const web = /^https?:/.test(t.url), them = { ids }, group = groupOf(t.group), at = s.tabs.indexOf(t), last = Math.max(...all.map((x) => s.tabs.indexOf(x)));
+    const others = s.tabs.filter((x) => !x.pinned && !all.includes(x)), right = s.tabs.slice(last + 1).filter((x) => !x.pinned && !all.includes(x));
+    const rest = all.filter((x) => x.restful), silent = all.every((x) => x.muted), pinned = all.every((x) => x.pinned), into = (s.groups || []).filter((g) => all.some((x) => x.group !== g.id));
+    const what = (one) => (many ? `${one} ${all.length} tabs` : one);
+    show('', ...[
+      !many && row('plus', 'New tab beside this one', act('tab_beside', { id: t.id })),
+      !many && row('reload', 'Reload', act('reload', { id: t.id })),
+      !many && web && row('doc', 'Copy address', () => { copy(t.url); close(); }),
+      !many && row('copy', 'Duplicate', act('tab_copy', { id: t.id })),
+      !many && (t.masked ? row('veil', 'Reload as someone new', act('mask_fresh', { id: t.id })) : web && row('veil', 'Open in a masked tab', act('mask_this', { id: t.id }))),
+      row('pin', what(pinned ? 'Unpin' : 'Pin'), act('tab_pin', them)), row(silent ? 'sound' : 'mute', what(silent ? 'Unmute' : 'Mute'), act('tab_mute', them)),
+      rest.length > 0 && row('moon', rest.length > 1 ? `Put ${rest.length} tabs to sleep` : 'Put to sleep', act('tab_sleep', them)), sep(),
+      row('shelf', what('New group with') + (many ? '' : ' this tab'), act('tab_group', them)), ...into.map((g) => row(h('i.spot.c-' + g.color), `Move to ${g.name || 'the unnamed group'}`, act('tab_group', { ...them, group: g.id }))),
+      all.some((x) => x.group) && row('enter', !many && group?.name ? `Take out of ${group.name}` : 'Take out of the group', act('tab_group', { ...them, group: 0 })), sep(),
+      row('x', what('Close'), act('tab_close', them), 'Ctrl+W'), right.length > 0 && row('x', `Close ${right.length} to the right`, act('tab_right', them)), others.length > right.length && row('x', `Close the other ${others.length}`, act('tab_others', them)),
+      m.twins > 0 && row('x', m.twins === 1 ? 'Close 1 duplicate' : `Close ${m.twins} duplicates`, act('tab_twins')), m.shut > 0 && row('reload', 'Reopen closed tab', act('tab_reopen'), 'Ctrl+Shift+T')].filter(Boolean));
+  },
+  group(m) {
+    const g = groupOf(m.id);
+    if (!g) return close();
+    const n = s.tabs.filter((t) => t.group === g.id).length;
+    const name = h('input.field', { value: g.name, placeholder: 'Name this group', maxLength: 40, spellcheck: false, 'aria-label': 'Group name', oninput: () => send('group_set', { id: g.id, name: name.value }), onkeydown: (e) => { if (e.key === 'Enter') close(); } });
+    show('', h('div.p', null, name, dots(g.color, (color) => send('group_set', { id: g.id, color }))), sep(),
+      row('plus', 'New tab in this group', act('group_new', { id: g.id })), row(g.folded ? 'grid' : 'min', g.folded ? 'Open the group' : 'Fold the group', act('group_fold', { id: g.id })), row('enter', 'Ungroup', act('group_free', { id: g.id })), row('x', n === 1 ? 'Close its tab' : `Close all ${n} tabs`, act('group_close', { id: g.id })));
+    name.focus(); name.select();
   },
   site(m) {
     if (!m.host) return show('', h('div.p', null, h('h3', null, 'A Lume page'), h('p', null, 'It is part of the browser and never leaves this computer.')));
@@ -182,15 +207,23 @@ const DRAW = {
   },
 };
 // ---- the command bar: its box is always there, so no key is lost while it opens ----
-const url = $('#url'); let typing = false, first = '', sought = '';
+const url = $('#url'); let recent = [], typing = false, first = '', sought = '';
 $('#box').prepend(icon('find'));
 const bar = omni(url, $('#list'), {
   done: () => close(),
   resized: () => { if (kind === 'command') requestAnimationFrame(() => send('pop_size', { h: String(Math.ceil($('#cmd').getBoundingClientRect().height) + 24) })); },
-  held: () => (kind === 'command' && first && url.value === first ? [{ kind: 'go', title: first.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''), url: first }] : null),
+  // The address as it stands is the first row, though it need not be shown: Enter loads it again.
+  held: () => (kind === 'command' && first && url.value === first ? [] : null),
+  picture: (id) => pictures.get(id),
+  about: () => {
+    const t = s.tabs.find((x) => x.id === s.active), web = t && /^https?:/.test(t.url), ai = s.look?.['ai.on'] === 'true';
+    if (!web || !document.body.classList.contains('slim')) return [];
+    return [{ pic: 'copy', title: 'Copy link', stay: true, f: () => { copy(t.url); close(); } }, { pic: 'star', title: s.marked ? 'Remove bookmark' : 'Bookmark', f: () => send('mark') }, { pic: 'find', title: 'Find in page', f: () => send('key', { key: 'C+F' }) },
+      ai && !t.sealed && { pic: 'chat', title: 'Ask about this page', f: () => send('ask_ai', { text: 'Summarize the page I am on.' }) }, !t.masked && { pic: 'veil', title: 'Open masked', f: () => send('mask_this', { id: t.id }) }].filter(Boolean);
+  },
   idle: () => {
-    const open = s.tabs.filter((t) => t.id !== s.active).slice(-5).reverse().map((t) => ({ kind: 'tab', id: t.id, title: t.title, url: t.url, icon: t.icon }));
-    return [...open, ...DO.slice(0, open.length > 3 ? 3 : 5).map(([title, pic, t, more, keys]) => ({ kind: 'do', title, pic, t, more, keys }))];
+    const open = recent.map((id) => s.tabs.find((t) => t.id === id)).filter((t) => t && t.id !== s.active).slice(0, 4).map((t) => ({ kind: 'tab', card: true, part: 'Jump back to', id: t.id, title: t.title, url: t.url, icon: t.icon }));
+    return [...open, ...DO.slice(0, open.length ? 3 : 5).map(([title, pic, t, more, keys]) => ({ kind: 'do', part: 'Do', title, pic, t, more, keys }))];
   },
 });
 url.addEventListener('input', () => {
@@ -214,10 +247,10 @@ function drawAll(fresh) {
   const all = $('#all');
   if (fresh) {
     const q = h('input', { placeholder: 'Find a tab', spellcheck: false, 'aria-label': 'Find a tab' });
-    q.oninput = () => { gridQ = q.value.toLowerCase(); drawAll(); };
+    q.oninput = () => { gridQ = q.value.toLowerCase(); drawAll(); drawShut(); };
     q.onkeydown = (e) => { if (e.key === 'Enter') $('.pane', all)?.click(); };
-    all.replaceChildren(h('header', null, icon('find'), q, h('span.soft', { id: 'much' }), iconBtn('x', 'Close (Esc)', close)), h('div', { id: 'panes' }));
-    all.onclick = (e) => { if (e.target === all || e.target.id === 'panes') close(); };
+    all.replaceChildren(h('header', null, icon('find'), q, h('span.soft', { id: 'much' }), iconBtn('x', 'Close (Esc)', close)), h('div', { id: 'panes' }), h('div', { id: 'shut' })); drawShut();
+    all.onclick = (e) => { if (e.target === all || e.target.id === 'panes' || e.target.id === 'shut') close(); };
     setTimeout(() => q.focus(), 30);
   }
   const hits = s.tabs.filter((t) => (t.title + ' ' + t.url).toLowerCase().includes(gridQ));
@@ -226,7 +259,7 @@ function drawAll(fresh) {
     const pic = pictures.get(t.id), own = t.url.startsWith('glasstide:');
     const e = h('div.pane' + (t.id === s.active ? '.on' : ''), { tabIndex: 0, role: 'button', title: t.title, onclick: () => { close(); send('tab_show', { id: t.id }); }, onkeydown: (v) => v.key === 'Enter' && e.click(), onauxclick: (v) => v.button === 1 && send('tab_close', { id: t.id }), draggable: !gridQ },
       h('div.shot', { style: pic ? `background-image:url(${pic})` : '' }, !pic && (own ? orb(52, true) : favicon(t.icon, hostOf(t.url)))),
-      h('div.name', null, t.pinned ? icon('pin') : own ? orb(16, true) : favicon(t.icon, hostOf(t.url)), h('span.cut.grow', null, t.title || hostOf(t.url)), h('button.icon', { title: 'Close tab', onclick: (v) => { v.stopPropagation(); send('tab_close', { id: t.id }); } }, icon('x'))));
+      h('div.name', null, t.group && h('i.spot.c-' + (groupOf(t.group)?.color || 'ice'), { title: groupOf(t.group)?.name || 'Group' }), t.pinned ? icon('pin') : own ? orb(16, true) : favicon(t.icon, hostOf(t.url)), h('span.cut.grow', null, t.title || hostOf(t.url)), h('button.icon', { title: 'Close tab', onclick: (v) => { v.stopPropagation(); send('tab_close', { id: t.id }); } }, icon('x'))));
     e.ondragstart = (v) => { v.dataTransfer.setData('text/plain', t.id); v.dataTransfer.effectAllowed = 'move'; };
     e.ondragover = (v) => { v.preventDefault(); e.classList.add('drop'); };
     e.ondragleave = () => e.classList.remove('drop');
@@ -235,6 +268,13 @@ function drawAll(fresh) {
   }), h('button.pane.add', { onclick: () => { close(); send('tab_new'); } }, icon('plus'), 'New tab'));
 }
 
+// The ones closed last, under the open ones.
+let shut = [];
+on('shut', (m) => { shut = m.rows; if (kind === 'grid') drawShut(); });
+function drawShut() {
+  const hits = shut.map((t, back) => ({ ...t, back })).filter((t) => (t.title + ' ' + t.url).toLowerCase().includes(gridQ));
+  $('#shut')?.replaceChildren(...(hits.length ? [h('h3', null, 'Recently closed'), h('div', null, ...hits.map((t) => h('button.old', { title: t.url, onclick: () => { close(); send('tab_reopen', { back: t.back }); } }, favicon(t.icon, hostOf(t.url)), h('span.cut', null, t.title || hostOf(t.url)))))] : []));
+}
 // ---- Google's apps ----
 // Asked for by name, these start something new in one press.
 const NEW = [['gmail', 'Email', 'mail.google.com/mail/?view=cm&fs=1'], ['docs', 'Doc', 'docs.google.com/document/create'], ['sheets', 'Sheet', 'docs.google.com/spreadsheets/create'], ['slides', 'Slides', 'docs.google.com/presentation/create'], ['calendar', 'Event', 'calendar.google.com/calendar/r/eventedit'], ['meet', 'Meeting', 'meet.google.com/new']];
@@ -292,7 +332,7 @@ function drawApps(fresh) {
 }
 
 const pictures = new Map();
-on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
+on('thumb', (m) => { pictures.set(m.id, m.data); if (kind === 'command') bar.again(); if (kind === 'grid') drawAll(); if (kind === 'peek') { const e = $('.shot', box); if (e && at === m.id) e.style.backgroundImage = `url(${m.data})`; } });
 on('state', (m) => { s = m; if (kind === 'menu') DRAW.menu(); if (kind === 'apps') drawApps(); if (kind === 'grid' && $('#panes')) drawAll(); });
 on('pop', (m) => {
   clearTimeout(timer); if (m.kind !== 'alert' && m.kind !== 'deal' && m.kind !== 'terms' && m.kind !== 'you' && m.kind !== 'keys' && m.kind !== 'peek') catching = false;

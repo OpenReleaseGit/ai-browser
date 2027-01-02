@@ -26,6 +26,10 @@ void RunInstaller(const std::string& path, bool reopen);
 // It runs in the folder of `settings`, and finds its country lists beside `exe`.
 void RunTor(const std::string& exe, const std::string& settings, std::function<void()> ended);
 void StopTor();
+// Runs a program without a window and passes on each line it writes, then its exit code, both from another thread. Its own
+// children end with it, and all of them end with this process. The first argument is the program's full path.
+void RunHelper(const std::string& id, const std::vector<std::string>& args, std::function<void(const std::string&)> line, std::function<void(int)> ended);
+void StopHelper(const std::string& id);  // "" stops them all
 void OpenSystemPage(const std::string& name);  // "wifi": where the computer hides its hardware address
 // Chrome's folder with all its profiles, or "" without one.
 std::string ChromeDir();

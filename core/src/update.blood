@@ -205,7 +205,7 @@ priv fn news_for_page(a: glasstide.app.App) -> str {
 }
 
 /// The SHA-256 of a file in lowercase hex, or nothing when it cannot be read to the end.
-priv fn sha_of(path: str) -> str needs { std.sys.Fs } {
+pub fn sha_of(path: str) -> str needs { std.sys.Fs } {
     let h = std.crypto.Sha256.new()
     let at: u64 = 0
     try {

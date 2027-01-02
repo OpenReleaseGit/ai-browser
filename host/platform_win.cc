@@ -7,9 +7,11 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 #include "include/cef_app.h"
 #include "include/cef_sandbox_win.h"
 #include "platform.h"
@@ -199,6 +201,87 @@ void StopTor() {
   WaitForSingleObject(tor, 3000);  // it holds its folder until it is gone
   CloseHandle(tor);
   tor = nullptr;
+}
+static std::mutex helper_mu;
+static std::map<std::string, HANDLE> helpers;  // a job for each, which ends everything in it once its handle closes
+// One argument the way Windows programs split their command line.
+static std::wstring Quoted(const std::wstring& s) {
+  std::wstring out = L"\"";
+  size_t slashes = 0;
+  for (wchar_t c : s) {
+    if (c == L'\\') { slashes++; continue; }
+    out.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+    slashes = 0;
+    out += c;
+  }
+  out.append(slashes * 2, L'\\');
+  return out + L"\"";
+}
+void RunHelper(const std::string& id, const std::vector<std::string>& args, std::function<void(const std::string&)> line, std::function<void(int)> ended) {
+  StopHelper(id);
+  const std::wstring exe = W(NativePath(args[0]));
+  std::wstring words = Quoted(exe);
+  for (size_t i = 1; i < args.size(); i++) words += L" " + Quoted(W(args[i]));
+  SECURITY_ATTRIBUTES open = {sizeof open, nullptr, TRUE};
+  HANDLE read = nullptr, write = nullptr, job = CreateJobObjectW(nullptr, nullptr);
+  HANDLE none = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &open, OPEN_EXISTING, 0, nullptr);
+  CreatePipe(&read, &write, &open, 0);
+  SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION rules = {};
+  rules.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  SetInformationJobObject(job, JobObjectExtendedLimitInformation, &rules, sizeof rules);
+  // It inherits these two and nothing else the browser has open.
+  SIZE_T size = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+  std::vector<char> room(size);
+  STARTUPINFOEXW si = {};
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = none;
+  si.StartupInfo.hStdOutput = si.StartupInfo.hStdError = write;
+  si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(room.data());
+  HANDLE both[] = {none, write};
+  InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+  UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, both, sizeof both, nullptr, nullptr);
+  PROCESS_INFORMATION pi = {};
+  const bool ok = CreateProcessW(exe.c_str(), words.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT,
+                                 nullptr, nullptr, &si.StartupInfo, &pi);
+  DeleteProcThreadAttributeList(si.lpAttributeList);
+  CloseHandle(write);
+  CloseHandle(none);
+  if (!ok) { CloseHandle(read); CloseHandle(job); ended(-1); return; }
+  AssignProcessToJobObject(job, pi.hProcess);
+  { std::lock_guard<std::mutex> l(helper_mu); helpers[id] = job; }
+  ResumeThread(pi.hThread);
+  CloseHandle(pi.hThread);
+  std::thread([=, process = pi.hProcess] {
+    std::string text;
+    char part[4096];
+    for (DWORD n = 0; ReadFile(read, part, sizeof part, &n, nullptr) && n;) {
+      text.append(part, n);
+      for (size_t end; (end = text.find('\n')) != std::string::npos; text.erase(0, end + 1)) line(text.substr(0, end && text[end - 1] == '\r' ? end - 1 : end));
+    }
+    if (!text.empty()) line(text);
+    CloseHandle(read);
+    WaitForSingleObject(process, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(process, &code);
+    CloseHandle(process);
+    {
+      std::lock_guard<std::mutex> l(helper_mu);
+      auto it = helpers.find(id);
+      if (it != helpers.end() && it->second == job) { helpers.erase(it); CloseHandle(job); }
+    }
+    ended(static_cast<int>(code));
+  }).detach();
+}
+void StopHelper(const std::string& id) {
+  std::lock_guard<std::mutex> l(helper_mu);
+  for (auto it = helpers.begin(); it != helpers.end();) {
+    if (!id.empty() && it->first != id) { ++it; continue; }
+    CloseHandle(it->second);
+    it = helpers.erase(it);
+  }
 }
 // Windows' own dialog, on a thread of its own so that the browser keeps running. Chromium's says "Upload" on its button.
 bool PickFolder(void* owner, const std::string& title, const std::string& start, std::function<void(const std::string&)> done) {

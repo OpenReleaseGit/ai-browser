@@ -5,11 +5,13 @@
 #include <spawn.h>
 #include <sys/file.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <thread>
 #include "include/cef_app.h"
@@ -116,6 +118,49 @@ void StopTor() {
   std::lock_guard<std::mutex> l(mu);
   if (tor > 0) { kill(tor, SIGTERM); for (int i = 0; i < 150 && kill(tor, 0) == 0; i++) usleep(20000); }  // it holds its folder until it is gone
   tor = 0;
+}
+static std::map<std::string, pid_t> helpers;  // each leads a process group of its own
+void RunHelper(const std::string& id, const std::vector<std::string>& args, std::function<void(const std::string&)> line, std::function<void(int)> ended) {
+  StopHelper(id);
+  chmod(args[0].c_str(), 0700);  // a fetched program arrives as a plain file
+  int out[2];
+  if (pipe2(out, O_CLOEXEC)) { ended(-1); return; }
+  std::vector<char*> v;
+  for (auto& s : args) v.push_back(const_cast<char*>(s.c_str()));
+  v.push_back(nullptr);
+  posix_spawn_file_actions_t act;
+  posix_spawn_file_actions_init(&act);
+  posix_spawn_file_actions_addopen(&act, 0, "/dev/null", O_RDONLY, 0);
+  posix_spawn_file_actions_adddup2(&act, out[1], 1);
+  posix_spawn_file_actions_adddup2(&act, out[1], 2);
+  posix_spawnattr_t how;
+  posix_spawnattr_init(&how);
+  posix_spawnattr_setflags(&how, POSIX_SPAWN_SETPGROUP);
+  pid_t p = 0;
+  const bool ok = posix_spawn(&p, v[0], &act, &how, v.data(), environ) == 0;
+  posix_spawn_file_actions_destroy(&act);
+  posix_spawnattr_destroy(&how);
+  close(out[1]);
+  if (!ok) { close(out[0]); ended(-1); return; }
+  { std::lock_guard<std::mutex> l(mu); helpers[id] = p; }
+  std::thread([=, from = out[0]] {
+    std::string text;
+    char part[4096];
+    for (ssize_t n; (n = read(from, part, sizeof part)) > 0;) {
+      text.append(part, static_cast<size_t>(n));
+      for (size_t end; (end = text.find('\n')) != std::string::npos; text.erase(0, end + 1)) line(text.substr(0, end));
+    }
+    if (!text.empty()) line(text);
+    close(from);
+    int code = 0;
+    waitpid(p, &code, 0);
+    { std::lock_guard<std::mutex> l(mu); auto it = helpers.find(id); if (it != helpers.end() && it->second == p) helpers.erase(it); }
+    ended(WIFEXITED(code) ? WEXITSTATUS(code) : -1);
+  }).detach();
+}
+void StopHelper(const std::string& id) {
+  std::lock_guard<std::mutex> l(mu);
+  for (auto& [name, p] : helpers) if (id.empty() || name == id) kill(-p, SIGKILL);
 }
 bool PickFolder(void*, const std::string&, const std::string&, std::function<void(const std::string&)>) { return false; }
 void OpenSystemPage(const std::string&) {}

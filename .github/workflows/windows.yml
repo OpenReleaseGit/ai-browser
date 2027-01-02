@@ -72,6 +72,10 @@ jobs:
       - name: Move in from a running Chrome
         timeout-minutes: 5
         run: tools\try-chrome.ps1 -Exe build\windows\lume.exe
+      - name: Save a video from YouTube
+        timeout-minutes: 8
+        continue-on-error: true  # it talks to the real YouTube, whose moods must not hold back a release
+        run: node tools\try-video.mjs build\windows\lume.exe --live
       - name: Go through the settings
         timeout-minutes: 4
         run: tools\try-settings.ps1

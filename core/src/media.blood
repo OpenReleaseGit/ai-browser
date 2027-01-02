@@ -1,0 +1,382 @@
+/// Saves the video on a YouTube page, or only its sound. YouTube hands a video out in pieces that only its own player puts
+/// together, so this is the work of yt-dlp, with FFmpeg to join picture and sound and QuickJS to answer YouTube's
+/// puzzles. They are fetched the first time they are needed, each checked against a SHA-256, and shared by all accounts.
+namespace glasstide.media
+
+priv const MAKER: str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download"
+/// YouTube changes often, and a yt-dlp that is a few weeks old stops working.
+priv const FRESH_S: i64 = 86400
+
+pub struct Media {
+    /// Files that wait for the tools.
+    pub waiting: Vec<u64> = []
+    /// Videos being fetched now.
+    pub running: Vec<Run> = []
+    /// The tool on its way, or nothing.
+    pub getting: str = ""
+    pub sha: str = ""
+}
+
+pub struct Run {
+    pub file: u64
+    /// Picture and sound arrive one after the other: what the finished ones came to, and how far the present one is.
+    pub before: i64 = 0
+    pub part: i64 = 0
+    pub made: str = ""
+    pub error: str = ""
+    pub stopped: bool = false
+}
+
+pub struct Tool { pub name: str, pub url: str, pub sha: str, pub mb: i64 }
+
+/// The programs, in the order they are fetched. The checksum of yt-dlp is published with each release.
+priv fn tools(a: glasstide.app.App, want: str) -> Vec<Tool> {
+    let win = a.platform == "windows"
+    let qjs = "https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0"
+    let ff = "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+    let out: Vec<Tool> = []
+    if win {
+        out.push(Tool { name: "yt-dlp.exe", url: "$MAKER/yt-dlp.exe", sha: "", mb: 18 })
+        out.push(Tool { name: "qjs.exe", url: "$qjs/qjs-windows-x86_64.exe", sha: "b1315b129faab4fd7fa466946289f33446917476e86cbb5ad523124318e6628c", mb: 2 })
+        if want != "m4a" { out.push(Tool { name: "ffmpeg.exe", url: "$ff/ffmpeg-win32-x64", sha: "04e1307997530f9cf2fe35cba2ca7e8875ca91da02f89d6c7243df819c94ad00", mb: 83 }) }
+    } else {
+        out.push(Tool { name: "yt-dlp_linux", url: "$MAKER/yt-dlp_linux", sha: "", mb: 41 })
+        out.push(Tool { name: "qjs", url: "$qjs/qjs-linux-x86_64", sha: "a3ccc5e977de30b9441a9100fa07479f2e307330d9df6cd62dec0ea7e14393cb", mb: 3 })
+        if want != "m4a" { out.push(Tool { name: "ffmpeg", url: "$ff/ffmpeg-linux-x64", sha: "e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99", mb: 80 }) }
+    }
+    out
+}
+
+priv fn folder(a: glasstide.app.App) -> str { "${a.root}/video-tools" }
+priv fn path(a: glasstide.app.App, t: Tool) -> str { "${folder(a)}/${t.name}" }
+priv fn part(a: glasstide.app.App, t: Tool) -> str { "${path(a, t)}.${a.account}.part" }
+/// Half a video lies here, never in Downloads.
+priv fn scratch(a: glasstide.app.App, id: u64) -> str { "${a.data}/video/$id" }
+priv fn here(p: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(p) ?? false }
+
+/// How much has to be fetched before `want` can be made.
+pub fn missing_mb(a: glasstide.app.App, want: str) -> i64 needs { std.sys.Fs } {
+    let n: i64 = 0
+    for t in tools(a, want) { if !here(path(a, t)) { n += t.mb } }
+    n
+}
+
+/// The id of the video a page plays, or nothing for any other page.
+pub fn video_of(url: str) -> str {
+    if !url.starts_with("https://") { return "" }
+    let host = glasstide.addr.host_of(url)
+    if host != "www.youtube.com" && host != "m.youtube.com" && host != "music.youtube.com" && host != "youtube.com" { return "" }
+    let rest = url.split("#")[0].split("$host/")
+    if rest.len() < 2 { return "" }
+    let tail = rest[1].clone()
+    let id = ""
+    for start in ["shorts/", "live/"] { if tail.starts_with(start) { let after = tail[start.len()..tail.len()].clone(); let q = after.split("?")[0].clone(); id = q.split("/")[0].clone() } }
+    if tail.starts_with("watch?") { let query = tail[6..tail.len()].clone(); for p in query.split("&") { if p.starts_with("v=") { id = p[2..p.len()].clone() } } }
+    // This ends up on a command line, so it has to be exactly what an id looks like.
+    if id.len() != 11 { return "" }
+    for i in 0..id.len() { if !"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".contains(id[i..i + 1]) { return "" } }
+    id
+}
+
+/// A tab's title without the count of notifications before it and the site's name after it.
+pub fn title_of(tab: str) -> str {
+    let t = tab.trim().clone()
+    if t.starts_with("(") && t.contains(") ") {
+        let e = t.find(") ") ?? 1
+        let inside = t[1..e].clone()
+        let rest = t[e + 2..t.len()].clone()
+        if (std.num.parse_i64(inside.replace("+", "")) ?? -1) >= 0 { t = rest }
+    }
+    for end in [" - YouTube", " - YouTube Music", " | YouTube Music"] { if t.ends_with(end) { t = t[0..t.len() - end.len()].clone() } }
+    if t == "YouTube" || t == "YouTube Music" { "" } else { t }
+}
+
+priv fn file_name(title: str, ending: str) -> str {
+    let out = ""
+    for c in title.chars() { if out.len() < 120 { out.push_char(c) } }
+    let n = out.replace("/", "-").replace("\\", "-").trim().clone()
+    glasstide.files.safe_name("${if n.is_empty() { "YouTube video" } else { n }}.$ending")
+}
+
+priv fn downloads(a: glasstide.app.App) -> str {
+    let dir = a.settings.get("files.folder")
+    if dir.trim().is_empty() { a.downloads.clone() } else { dir }
+}
+
+/// What was half done when the browser last closed is of no use.
+pub fn start(a: glasstide.app.App) needs { glasstide.app.Live } { let _ = try std.sys.Fs.remove_tree("${a.data}/video") }
+
+/// Starts on the video in the open tab. `want` is `best`, `1080`, `720`, `480`, `mp3` or `m4a`.
+pub fn get(mut a: glasstide.app.App, want: str) -> bool needs { glasstide.app.Live } {
+    if !" best 1080 720 480 mp3 m4a ".contains(" $want ") { return false }
+    let .Some(i) = a.at(a.active) else { return false }
+    let id = video_of(a.tabs[i].url)
+    // The tools go out in the open, so a masked tab's video is never theirs to fetch.
+    if id.is_empty() || a.tabs[i].who > 0 { return false }
+    let name = file_name(title_of(a.tabs[i].title), if want == "mp3" || want == "m4a" { want } else { "mp4" })
+    let hush = a.tabs[i].sealed
+    add(mut a, "https://www.youtube.com/watch?v=$id", name, want, hush)
+    true
+}
+
+priv fn add(mut a: glasstide.app.App, url: str, name: str, want: str, hush: bool) needs { glasstide.app.Live } {
+    let id = glasstide.app.now_ms() + 4_000_000_000_000
+    while a.files.find_index({ f => f.id == id }).is_some() { id += 1 }
+    a.files.push(glasstide.app.File { id, name: name.clone(), url: url.clone(), path: "${downloads(a)}/$name", media: want.clone(), hush, note: "Getting ready", at: glasstide.app.wall_s() })
+    a.media.waiting.push(id)
+    a.changed = true
+    a.save_files()
+    glasstide.files.tell_all(a)
+    let o = glasstide.json.Obj.of("download_started")
+    o.text("name", name)
+    glasstide.app.to_page("bar", o.end())
+    prepare(mut a)
+}
+
+// ---- the tools ----
+
+/// Fetches what is missing, one at a time, then lets the waiting videos go.
+priv fn prepare(mut a: glasstide.app.App) needs { glasstide.app.Live } {
+    if !a.media.getting.is_empty() || a.media.waiting.len() == 0 { return }
+    let all = false
+    for w in a.media.waiting { if a.files.find_index({ f => f.id == w && f.media != "m4a" }).is_some() { all = true } }
+    let list = tools(a, if all { "best" } else { "m4a" })
+    let note = glasstide.json.flat(std.sys.Fs.read_text("${folder(a)}/tools.json") ?? "")
+    let age = glasstide.app.wall_s() - glasstide.json.int(note, "checked")
+    if !here(path(a, list[0])) || age > FRESH_S || age < 0 {
+        a.media.getting = "sums"
+        let _ = a.fetch("media:sums", "GET", "$MAKER/SHA2-256SUMS", "", "")
+        return
+    }
+    for t in list[1..list.len()] { if !here(path(a, t)) { bring(mut a, t); return } }
+    let freed = std.mem.take(mut a.media.waiting)
+    for w in freed { launch(mut a, w) }
+}
+
+priv fn bring(mut a: glasstide.app.App, t: Tool) needs { glasstide.app.Live } {
+    let _ = try std.sys.Fs.make_dir_all(folder(a))
+    a.media.getting = t.name.clone()
+    let id = glasstide.app.n(a.next_net)
+    a.next_net += 1
+    a.nets.insert(id.clone(), "media:${t.name}")
+    glasstide.bridge.send(["net_file", id, t.url.clone(), part(a, t)])
+    fetching(mut a, 0)
+}
+
+pub fn fetching(mut a: glasstide.app.App, got: i64) needs { glasstide.app.Live } {
+    for t in tools(a, "best") {
+        if t.name != a.media.getting { continue }
+        let words = "Fetching the tools for this, once: ${got / 1000000} of ${t.mb} MB"
+        for f in mut a.files { if a.media.waiting.contains(f.id) { f.note = words.clone() } }
+    }
+    glasstide.files.tell_all(a)
+}
+
+priv fn give_up(mut a: glasstide.app.App, why: str) needs { glasstide.app.Live } {
+    a.media.getting = ""
+    let freed = std.mem.take(mut a.media.waiting)
+    for w in freed { flop(mut a, w, why) }
+}
+
+/// The line of a checksum list that belongs to `name`.
+priv fn sum_for(list: str, name: str) -> str {
+    for l in list.lines() {
+        let p = l.trim().split("  ")
+        if p.len() == 2 && p[1] == name && p[0].len() == 64 { return p[0].clone() }
+    }
+    ""
+}
+
+pub fn fetched(mut a: glasstide.app.App, what: str, status: i64, text: str) needs { glasstide.app.Live } {
+    let first = tools(a, "m4a")[0].clone()
+    let have = here(path(a, first))
+    if what == "sums" {
+        a.media.getting = ""
+        a.media.sha = if status == 200 { sum_for(text, first.name) } else { "" }
+        if a.media.sha.is_empty() {
+            // Without the news, the copy from before has to do.
+            if have { note_tool(a, old_sha(a)); prepare(mut a) } else { give_up(mut a, "I could not fetch the tools for this. Check your internet connection.") }
+            return
+        }
+        if have && old_sha(a) == a.media.sha { note_tool(a, a.media.sha); prepare(mut a) } else { bring(mut a, first) }
+        return
+    }
+    for t in tools(a, "best") {
+        if t.name != what { continue }
+        a.media.getting = ""
+        let want = if t.sha.is_empty() { a.media.sha.clone() } else { t.sha.clone() }
+        let good = status == 200 && !want.is_empty() && glasstide.update.sha_of(part(a, t)) == want
+        // A yt-dlp that is at work cannot be replaced. Then the old one stays, and tomorrow is another day.
+        let placed = good && (try std.sys.Fs.rename(part(a, t), path(a, t))).is_ok()
+        if !placed { let _ = try std.sys.Fs.remove(part(a, t)) }
+        if t.name == first.name && (placed || have) { note_tool(a, if placed { want } else { old_sha(a) }) }
+        if !placed && !(t.name == first.name && have) {
+            give_up(mut a, if status == 200 { "A tool for this did not match its published checksum, so I threw it away." } else { "I could not fetch the tools for this. Check your internet connection." })
+            return
+        }
+    }
+    prepare(mut a)
+}
+
+priv fn old_sha(a: glasstide.app.App) -> str needs { std.sys.Fs } { glasstide.json.get(glasstide.json.flat(std.sys.Fs.read_text("${folder(a)}/tools.json") ?? ""), "sha256") }
+priv fn note_tool(a: glasstide.app.App, sha: str) needs { glasstide.app.Live } {
+    let o = glasstide.json.Obj.new()
+    o.text("sha256", sha)
+    o.num("checked", glasstide.app.wall_s())
+    glasstide.app.put("${folder(a)}/tools.json", o.end())
+}
+
+// ---- the video ----
+
+/// What to ask yt-dlp for. Files that play on anything come before smaller ones of the same size on screen.
+priv fn wish(want: str) -> Vec<str> {
+    match want {
+        "m4a" => ["-f", "ba[ext=m4a]/ba/b", "-S", "lang,acodec:aac"]
+        "mp3" => ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0", "--embed-metadata"]
+        _ => ["-f", "bv*+ba/b", "-S", if want == "best" { "lang,res,fps,vcodec:h264,acodec:aac" } else { "lang,res:$want,fps,vcodec:h264,acodec:aac" }, "--merge-output-format", "mp4", "--remux-video", "mp4", "--embed-metadata"]
+    }
+}
+
+priv fn launch(mut a: glasstide.app.App, id: u64) needs { glasstide.app.Live } {
+    let .Some(i) = a.files.find_index({ f => f.id == id && f.state == "active" }) else { return }
+    a.files[i].note = "Asking YouTube for it"
+    let list = tools(a, "best")
+    let dir = downloads(a)
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    let _ = try std.sys.Fs.make_dir_all(scratch(a, id))
+    let m: Vec<str> = ["helper", glasstide.app.n(id), path(a, list[0]),
+        "--ignore-config", "--no-playlist", "--no-update", "--no-cache-dir", "--no-mtime", "--encoding", "utf-8", "--color", "never",
+        "--no-js-runtimes", "--js-runtimes", "quickjs:${path(a, list[1])}", "--ffmpeg-location", path(a, list[2]), "--match-filters", "!is_live",
+        "--quiet", "--progress", "--newline", "--no-simulate", "--progress-template", "download:LUME-AT %(progress.downloaded_bytes)s %(progress.speed)s",
+        "--print", "before_dl:LUME-IS %(.{title,filesize,filesize_approx})j", "--print", "after_move:LUME-AS %(.{filepath})j",
+        "--paths", "home:$dir", "--paths", "temp:${scratch(a, id)}", "-o", "lume-$id.%(ext)s"]
+    for w in wish(a.files[i].media) { m.push(w.clone()) }
+    m.push("--")
+    m.push(a.files[i].url.clone())
+    a.media.running.push(Run { file: id })
+    glasstide.bridge.send(m)
+    glasstide.files.tell_all(a)
+}
+
+priv fn whole(s: str) -> i64 { std.num.parse_i64(s.split(".")[0]) ?? 0 }
+
+/// A line from yt-dlp.
+pub fn said(mut a: glasstide.app.App, id: u64, line: str) needs { glasstide.app.Live } {
+    let .Some(r) = a.media.running.find_index({ r => r.file == id }) else { return }
+    if line.starts_with("ERROR:") { if a.media.running[r].error.is_empty() { a.media.running[r].error = line.clone() }; return }
+    if line.starts_with("LUME-AS ") { a.media.running[r].made = glasstide.json.get(glasstide.json.flat(line[8..line.len()]), "filepath").replace("\\", "/"); return }
+    let .Some(i) = a.files.find_index({ f => f.id == id && f.state == "active" }) else { return }
+    if line.starts_with("LUME-IS ") {
+        let v = glasstide.json.flat(line[8..line.len()])
+        let title = glasstide.json.get(v, "title")
+        if !title.is_empty() { a.files[i].name = file_name(title, ending_of(a.files[i].name)) }
+        let size = std.num.max(whole(glasstide.json.get(v, "filesize")), whole(glasstide.json.get(v, "filesize_approx")))
+        if size > 0 { a.files[i].size = size }
+    } else if line.starts_with("LUME-AT ") {
+        let p = line.split(" ")
+        if p.len() < 3 { return }
+        let got = whole(p[1])
+        if got < a.media.running[r].part { a.media.running[r].before += a.media.running[r].part }
+        a.media.running[r].part = got
+        a.files[i].got = a.media.running[r].before + got
+        a.files[i].speed = whole(p[2])
+        // The size was a guess, and joining the pieces takes a moment after the last one.
+        if a.files[i].size > 0 && a.files[i].got > a.files[i].size { a.files[i].size = a.files[i].got }
+        a.files[i].note = if a.files[i].size > 0 && a.files[i].got == a.files[i].size { "Putting it together" } else { "" }
+    } else { return }
+    glasstide.files.tell_all(a)
+}
+
+priv fn ending_of(name: str) -> str { let p = name.split("."); p[p.len() - 1].clone() }
+
+pub fn ended(mut a: glasstide.app.App, id: u64, code: i64) needs { glasstide.app.Live } {
+    let .Some(r) = a.media.running.find_index({ r => r.file == id }) else { return }
+    let run = try { a.media.running.remove(r)? } catch { NotFound => { return } }
+    let _ = try std.sys.Fs.remove_tree(scratch(a, id))
+    let .Some(i) = a.files.find_index({ f => f.id == id && f.state == "active" }) else {
+        if !run.made.is_empty() { let _ = try std.sys.Fs.remove(run.made) }  // stopped at the very last moment
+        return
+    }
+    if code != 0 || run.made.is_empty() || !here(run.made) { flop(mut a, id, if run.error.is_empty() && code == 0 { "This is a live video. It can be saved once it has ended." } else { reason(run.error) }); return }
+    // From here on it is a download like any other, and is looked into like one.
+    let stem = a.files[i].name[0..a.files[i].name.len() - ending_of(a.files[i].name).len()].clone()
+    let to = glasstide.files.free_path(downloads(a), "$stem${ending_of(run.made)}")
+    a.files[i].path = to.clone()
+    a.files[i].note = ""
+    let size = try std.sys.Fs.stat(run.made)
+    if size is .Ok(s) { a.files[i].got = s.len.to_i64(); a.files[i].size = s.len.to_i64() }
+    let _ = try std.sys.Fs.rename(run.made, "$to.checking")
+    glasstide.files.done(mut a, i, "$to.checking")
+    a.changed = true
+    a.save_files()
+    glasstide.files.tell_all(a)
+}
+
+priv fn flop(mut a: glasstide.app.App, id: u64, why: str) needs { glasstide.app.Live } {
+    let .Some(i) = a.files.find_index({ f => f.id == id && f.state == "active" }) else { return }
+    a.files[i].state = "failed"
+    a.files[i].note = ""
+    a.files[i].speed = 0
+    a.files[i].why = [why.clone()]
+    a.changed = true
+    a.save_files()
+    glasstide.files.tell_all(a)
+}
+
+/// Why yt-dlp gave up, in plain words.
+priv fn reason(error: str) -> str {
+    let e = std.text.ascii_lower_str(error)
+    for (sign, words) in [
+        ("not a bot", "YouTube wants to check that you are a person. Try again in a few minutes."),
+        ("confirm your age", "YouTube only shows this video to people who are signed in."),
+        ("private video", "This video is private."), ("members-only", "This video is for the channel's members."), ("join this channel", "This video is for the channel's members."),
+        ("drm", "This video is copy-protected."), ("premiere", "This video is not out yet."), ("in your country", "This video is not available in your country."), ("unavailable", "YouTube says this video is not available."),
+        ("http error 403", "YouTube cut the download off. Try again in a few minutes."), ("no space left", "The disk is full."), ("getaddrinfo", "The connection was lost."), ("timed out", "The connection was lost."),
+    ] { if e.contains(sign) { return words.clone() } }
+    "YouTube did not hand over this video. Try again later."
+}
+
+/// Buttons in the list of downloads. True if the press was for a video and is dealt with.
+pub fn act(mut a: glasstide.app.App, op: str, i: u64) -> bool needs { glasstide.app.Live } {
+    let f = a.files[i].clone()
+    match op {
+        "pause" | "resume" => true
+        "cancel" => {
+            if f.state != "active" { return true }
+            a.files[i].state = "canceled"
+            a.files[i].note = ""
+            a.media.waiting.retain { w => w != f.id }
+            glasstide.bridge.send(["helper_stop", glasstide.app.n(f.id)])
+            true
+        }
+        "retry" => {
+            if f.hush || f.state == "active" { return true }
+            a.files.retain { x => x.id != f.id }
+            add(mut a, f.url, f.name, f.media, false)
+            true
+        }
+        _ => false
+    }
+}
+
+test "only a page that plays a video has one" {
+    assert video_of("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s") == "dQw4w9WgXcQ"
+    assert video_of("https://www.youtube.com/watch?list=PL1&v=dQw4w9WgXcQ#x") == "dQw4w9WgXcQ"
+    assert video_of("https://www.youtube.com/shorts/a-b_c9WgXcQ?feature=share") == "a-b_c9WgXcQ"
+    assert video_of("https://music.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    for no in ["https://www.youtube.com/", "https://www.youtube.com/@name", "https://www.youtube.com/watch?v=short", "https://www.youtube.com/watch?v=a%22b4w9WgXc", "https://evil.example/www.youtube.com/watch?v=dQw4w9WgXcQ", "http://www.youtube.com/watch?v=dQw4w9WgXcQ"] { assert video_of(no) == "" }
+}
+
+test "a file is named after the video" {
+    assert title_of("(5) Is this the end? - YouTube") == "Is this the end?"
+    assert title_of("(Live) AC/DC - YouTube") == "(Live) AC/DC"
+    assert title_of("YouTube") == ""
+    assert file_name("AC/DC: Thunder?", "mp3") == "AC-DC_ Thunder_.mp3"
+    assert file_name("", "mp4") == "YouTube video.mp4"
+}
+
+test "a checksum is found by the exact name" {
+    let sha = "ab".repeat(32)
+    assert sum_for("${"cd".repeat(32)}  yt-dlp\n$sha  yt-dlp.exe\n", "yt-dlp.exe") == sha
+    assert sum_for("<html>", "yt-dlp.exe") == ""
+}

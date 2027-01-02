@@ -96,6 +96,10 @@ pub struct File {
     pub by: str = ""
     /// Who signed it, when that is certain.
     pub signer: str = ""
+    /// For a video from YouTube, what to make of it: see `glasstide.media`. The engine has no part in such a file.
+    pub media: str = ""
+    /// What it is busy with while nothing of the file has arrived yet.
+    pub note: str = ""
 }
 
 /// A look through everything in the Downloads folder, one file at a time.
@@ -221,6 +225,7 @@ pub struct App {
     pub login: glasstide.signin.Login
     pub mask: glasstide.mask.Route = glasstide.mask.Route {}
     pub shop: glasstide.shop.Shop = glasstide.shop.Shop {}
+    pub media: glasstide.media.Media = glasstide.media.Media {}
     pub you: glasstide.you.You
     pub move_in: glasstide.chrome.Move = glasstide.chrome.Move {}
     pub keys: glasstide.keys.Keys

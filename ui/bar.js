@@ -39,9 +39,10 @@ $('#win').append(h('button', { 'aria-label': 'Minimize', onclick: () => send('wi
 const site = h('button.site', { title: 'About this site', onclick: pop('site', 330) });
 const star = h('button.star', { onclick: () => send('mark') }, icon('star'));
 const link = h('button.star.link', { title: 'Copy link', onclick: () => { copy(place(here())); link.replaceChildren(icon('check')); setTimeout(() => link.replaceChildren(icon('copy')), 1400); } }, icon('copy'));
+const save = h('button.save', { title: 'Save this video or its sound', hidden: true, onclick: pop('media', 330) }, icon('down'), h('span', null, 'Download'));
 const addr = h('button.addr.cut', { 'aria-label': 'Address and search (Ctrl+L)', onclick: () => { unpeek(); send('command', { url: true }); } });
 const capsule = $('#capsule');
-capsule.append(site, addr, link, star);
+capsule.append(site, addr, link, star, save);
 /** In the exact middle of the window, as wide as the buttons on either side allow. */
 function seat() {
   const l = $('#left').getBoundingClientRect().right + 10, r = $('#right').getBoundingClientRect().left - 10, mid = innerWidth / 2;
@@ -282,7 +283,7 @@ function drawAddress(t) {
     site.className = 'site' + (s.risk >= 70 ? ' bad' : risk || http ? ' warn' : '');
     site.replaceChildren(icon(lock), ...(risk ? ['Be careful'] : http ? ['Not secure'] : t.masked ? ['Masked'] : []));
   }
-  link.hidden = star.hidden = own; star.classList.toggle('on', !!s.marked); star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
+  link.hidden = star.hidden = own; save.hidden = !s.video || !!t.going; star.classList.toggle('on', !!s.marked); star.title = s.marked ? 'Remove bookmark' : 'Bookmark this page (Ctrl+D)';
 }
 /** Lights the open tab. */
 function shine() {

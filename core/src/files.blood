@@ -34,7 +34,7 @@ priv fn begin(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     glasstide.app.to_page("bar", o.end())
 }
 
-priv fn leaf(path: str) -> str {
+pub fn leaf(path: str) -> str {
     let p = path.replace("\\", "/").split("/")
     p[p.len() - 1].clone()
 }
@@ -50,7 +50,7 @@ pub fn safe_name(name: str) -> str {
     if n.is_empty() { "download" } else { n }
 }
 
-priv fn free_path(dir: str, name: str) -> str needs { std.sys.Fs } {
+pub fn free_path(dir: str, name: str) -> str needs { std.sys.Fs } {
     let dot = name.rfind(".") ?? name.len()
     if dot == 0 { dot = name.len() }
     for i in 0..1000u64 {
@@ -114,7 +114,7 @@ priv fn reason(code: i64) -> str {
 }
 
 /// The file is here. It keeps its harmless ending until the scanner has looked into it.
-priv fn done(mut a: glasstide.app.App, i: u64, actual: str) needs { glasstide.app.Live } {
+pub fn done(mut a: glasstide.app.App, i: u64, actual: str) needs { glasstide.app.Live } {
     let f = a.files[i].clone()
     let from = if actual.is_empty() { "${f.path}.checking" } else { actual.replace("\\", "/") }
     let final_path = if from.ends_with(".checking") { f.path.clone() } else { from.clone() }
@@ -234,6 +234,7 @@ pub fn act(mut a: glasstide.app.App, op: str, id: u64) needs { glasstide.app.Liv
     if op == "clear" { a.files.retain { f => f.state == "active" || f.state == "paused" || f.state == "held" || f.state == "checking" }; a.save_files(); tell_all(a); return }
     let .Some(i) = a.files.find_index({ f => f.id == id }) else { return }
     let f = a.files[i].clone()
+    if !f.media.is_empty() && glasstide.media.act(mut a, op, i) { a.changed = true; a.save_files(); tell_all(a); return }
     match op {
         "cancel" => { glasstide.bridge.send(["dl_cancel", glasstide.app.n(id)]); a.files[i].state = "canceled" }
         "pause" => { glasstide.bridge.send(["dl_pause", glasstide.app.n(id)]); a.files[i].state = "paused" }
@@ -288,7 +289,7 @@ pub fn tell(a: glasstide.app.App, who: str) needs { glasstide.app.Live } {
     glasstide.app.to_page(who, o.end())
 }
 
-priv fn tell_all(a: glasstide.app.App) needs { glasstide.app.Live } {
+pub fn tell_all(a: glasstide.app.App) needs { glasstide.app.Live } {
     let o = glasstide.json.Obj.of("downloads")
     o.raw("files", list(a, 300))
     let json = o.end()

@@ -13,7 +13,9 @@ pub fn event(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live }
     if kind == "lead" { glasstide.update.lead(mut a); return }
     if kind == "ui" { from_page(mut a, at(m, 1), at(m, 2)); return }
     if kind == "net_data" { net_data(mut a, at(m, 1), at(m, 2)); return }
-    if kind == "net_got" { glasstide.update.progress(mut a, glasstide_int(at(m, 2))); return }
+    if kind == "net_got" { if (a.nets.get_cloned(at(m, 1)) ?? "").starts_with("media:") { glasstide.media.fetching(mut a, glasstide_int(at(m, 2))) } else { glasstide.update.progress(mut a, glasstide_int(at(m, 2))) }; return }
+    if kind == "helper" { glasstide.media.said(mut a, glasstide.app.id_of(at(m, 1)), at(m, 2)); return }
+    if kind == "helper_end" { glasstide.media.ended(mut a, glasstide.app.id_of(at(m, 1)), glasstide_int(at(m, 2))); return }
     if kind == "net_done" { net_done(mut a, at(m, 1), glasstide_int(at(m, 2)), glasstide_int(at(m, 3))); return }
     if kind == "engine" { a.mask.engine = at(m, 1); a.mask.engine_full = at(m, 2); return }
     if kind == "tor_end" { glasstide.mask.ended(mut a); return }
@@ -133,6 +135,7 @@ priv fn hello(mut a: glasstide.app.App, m: Vec<str>) needs { glasstide.app.Live 
     if !a.ai.key.is_empty() && !a.login.on() { glasstide.helper.check_key(mut a) }
     a.started = true
     glasstide.files.resume(a)
+    glasstide.media.start(a)
     a.dock()
     glasstide.keys.load(mut a)
     glasstide.you.start(a)
@@ -823,6 +826,7 @@ pub fn from_page(mut a: glasstide.app.App, who: str, body: str) needs { glasstid
         "bookmarks" => { let o = glasstide.json.Obj.of("bookmarks"); o.raw("rows", std.json.encode(a.marks)); glasstide.app.to_page(who, o.end()) }
         "import" => { let n = glasstide.memory.import_marks(mut a, glasstide.json.get(m, "html")); let o = glasstide.json.Obj.of("imported"); o.num("count", n.to_i64()); glasstide.app.to_page(who, o.end()) }
         "downloads" => glasstide.files.tell(a, who)
+        "media_get" => if who == "pop" && glasstide.media.get(mut a, glasstide.json.get(m, "as")) { a.pop = "downloads"; pop_content(mut a, "downloads", id) }
         "download" => glasstide.files.act(mut a, glasstide.json.get(m, "op"), id)
 
         "shield" => { shield(a, who); glasstide.files.tell_sweep(a) }
@@ -952,6 +956,11 @@ priv fn pop_content(mut a: glasstide.app.App, kind: str, id: u64) needs { glasst
     let o = glasstide.json.Obj.of("pop")
     o.text("kind", kind)
     o.num("id", id.to_i64())
+    if kind == "media" {
+        o.text("title", if a.at(a.active) is .Some(i) { glasstide.media.title_of(a.tabs[i].title) } else { "" })
+        o.num("video_mb", glasstide.media.missing_mb(a, "best"))
+        o.num("audio_mb", glasstide.media.missing_mb(a, "m4a"))
+    }
     if kind == "downloads" { o.raw("files", glasstide.files.list(a, 6)) }
     if kind == "site" {
         if a.at(a.active) is .Some(i) {
@@ -1037,6 +1046,7 @@ pub fn state(a: glasstide.app.App) -> str {
         o.num("zoom", a.tabs[i].zoom)
         o.flag("marked", glasstide.memory.is_marked(a, a.tabs[i].url))
         o.text("host", glasstide.addr.host_of(a.tabs[i].url))
+        if a.tabs[i].who == 0 && !glasstide.media.video_of(a.tabs[i].url).is_empty() { o.flag("video", true) }
         if a.settings.on("shop.on") && !a.tabs[i].sealed {
             let on_list = glasstide.shop.knows(a, a.tabs[i].url)
             if a.tabs[i].product || on_list { o.text("shop", if on_list { "listed" } else { "sells" }) }
@@ -1078,6 +1088,7 @@ priv fn net_done(mut a: glasstide.app.App, id: str, status: i64, error: i64) nee
     let _ = a.net_data.remove(id)
     if why == "update" { glasstide.update.arrived(mut a, status, text); return }
     if why == "update_file" { glasstide.update.landed(mut a, if error == 0 { status } else { 0 }); return }
+    if why.starts_with("media:") { glasstide.media.fetched(mut a, why[6..why.len()].clone(), if error == 0 { status } else { 0 }, text); return }
     if why == "ai" { glasstide.jobs.finished(mut a, id, status, error); return }
     if why == "login" || why == "login_renew" { glasstide.signin.traded(mut a, why == "login", if error == 0 { status } else { 0 }, text); return }
     if why == "models" {

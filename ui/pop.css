@@ -53,3 +53,7 @@ body:not(.command) #cmd { position: fixed; left: -3000px; top: 0; width: 600px; 
 .apps .more { width: calc(100% - 16px); margin: 8px 8px 6px; background: none; }
 .news { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; margin-bottom: 4px; } .news button { padding: 8px 0 7px; border-radius: 13px; display: grid; justify-items: center; gap: 6px; font-size: 11.500px; color: var(--soft); } .news img { width: 20px; height: 20px; object-fit: contain; }
 .apps .r img { width: 18px; height: 18px; }
+
+/* Saving a video */
+.media h4 { display: flex; align-items: center; gap: 8px; margin: 16px 0 8px; font-size: 12px; font-weight: 600; color: var(--soft); } .media h4 svg { width: 16px; height: 16px; }
+.picks { display: flex; gap: 6px; } .picks .btn { flex: 1; padding: 0 4px; } .media h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; } .media .p .faint { font-size: 12px; margin-top: 14px; color: var(--faint); }

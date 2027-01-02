@@ -1368,6 +1368,9 @@ void Run(Msg m) {
   } else if (c == "tor") {  // program, settings file
     RunTor(arg(1), arg(2), [] { Emit({"tor_end"}); });
   } else if (c == "tor_stop") { StopTor();
+  } else if (c == "helper") {  // our name for it, program, arguments
+    RunHelper(arg(1), {m.begin() + 2, m.end()}, [id = arg(1)](const string& s) { Emit({"helper", id, s}); }, [id = arg(1)](int code) { Emit({"helper_end", id, S(code)}); });
+  } else if (c == "helper_stop") { StopHelper(arg(1));
   } else if (c == "system") { OpenSystemPage(arg(1));
   } else if (c == "default") {
     if (arg(1) == "set") ChooseStandardBrowser();
@@ -1784,6 +1787,7 @@ int LumeRun(const CefMainArgs& args, void* sandbox) {
   { std::lock_guard<std::mutex> l(g_held_mu); g_held.clear(); }
   g.net.clear(); g.perms.clear(); g.media.clear(); g.dl_begin.clear(); g.dl_live.clear(); g.tabs.clear(); g.masks.clear();
   StopTor();
+  StopHelper("");
   CefShutdown();
   // While another account is open its files are in use. That window takes over and installs it later.
   if (!g.install.empty() && (g.reopen || OtherOpenAccounts().empty())) RunInstaller(g.install, g.reopen);

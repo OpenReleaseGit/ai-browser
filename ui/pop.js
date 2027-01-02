@@ -178,11 +178,19 @@ const DRAW = {
     } else { lines('key', m.text, ''); stay = 7000; }
     timer = setTimeout(m.card === 'save' || m.card === 'make' ? say('key_no') : close, stay);
   },
+  // The video on the page, as a file. One press starts it, and the list of downloads takes this card's place.
+  media(m) {
+    const pick = (as, words, title) => h('button.btn', { title, onclick: () => send('media_get', { as }) }, words), mb = m.video_mb || m.audio_mb;
+    show('media', h('div.p', null, h('h3', null, m.title || 'This video'),
+      h('h4', null, icon('play'), 'Video'), h('div.picks', null, pick('best', 'Best', 'The highest quality there is'), pick('1080', '1080p', 'Up to 1080p'), pick('720', '720p', 'Up to 720p'), pick('480', '480p', 'Up to 480p, a small file')),
+      h('h4', null, icon('sound'), 'Audio only'), h('div.picks', null, pick('mp3', 'MP3', 'Plays everywhere'), pick('m4a', 'M4A', 'The original sound, and the quickest')),
+      mb > 0 && h('p.faint', null, m.audio_mb ? `The first time, I also fetch the tools for this: ${m.video_mb} MB, or ${m.audio_mb} MB for M4A.` : `The first video or MP3 also fetches a ${m.video_mb} MB tool.`)));
+  },
   downloads(m) {
     const live = m.files.slice(0, 6);
     show('', ...(live.length ? live.map((f) => {
       const run = f.state === 'active' || f.state === 'paused';
-      const words = f.state === 'checking' ? 'Looking inside…' : f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: ['Failed.', ...f.why].join(' '), canceled: 'Canceled' }[f.state];
+      const words = run && f.note ? f.note : f.state === 'checking' ? 'Looking inside…' : f.state === 'held' ? 'Held back: ' + f.why.join(' ') : f.state === 'done' ? size(f.size) : run ? `${size(f.got)}${f.size > 0 ? ' of ' + size(f.size) : ''}${f.speed ? ', ' + size(f.speed) + '/s' : ''}` : { failed: ['Failed.', ...f.why].join(' '), canceled: 'Canceled' }[f.state];
       return h('div.f', { title: f.name, ondblclick: () => send('download', { op: 'open', id: f.id }) }, icon(f.state === 'held' ? 'alert' : 'doc'), h('div.grow', null, h('div.cut', null, f.name), h('div.soft.cut', { style: f.state === 'held' ? 'color:var(--bad)' : '' }, words), run && f.size > 0 && h('div.bar', null, h('i', { style: `width:${100 * f.got / f.size}%` }))),
         run ? iconBtn('x', 'Cancel', () => send('download', { op: 'cancel', id: f.id })) : f.state === 'done' ? iconBtn('folder', 'Show in folder', () => send('download', { op: 'reveal', id: f.id })) : null);
     }) : [h('div.p', null, h('p', null, 'Nothing downloaded yet.'))]), sep(), row('down', 'All downloads', go('downloads')));
